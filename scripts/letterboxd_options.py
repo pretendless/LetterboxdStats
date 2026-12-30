@@ -3,7 +3,7 @@
 Wizard defaults (also the GitHub Actions defaults):
   top_n=20 (allowed 1–100),
   rating_scale=5 (allowed 5, 10, 100 — display × scale/5; internal 0.5–5),
-  pace_months=12 (allowed 2–120, or None for "all" — Viewing pace by month),
+  pace_months=12 (allowed 1–120, or None for "all" — Viewing pace),
   min_rated=4 (allowed 1–50),
   include_rewatch_in_averages=False (unique-film means),
   show_likes=True, show_reviews=True (♥ / ≡ on charts and search),
@@ -39,8 +39,8 @@ slots). Internal Letterboxd 0.5–5 values stay unchanged for color, ranking,
 thresholds, and fractional steps. Top review ★/½ glyphs still use the 5-point
 value. Counts, ♥/≡ totals, percentages, ranks, and years are not multiplied.
 
-pace_months (default 12) is how many months Viewing pace by month shows, up to the
-last month with a dated diary entry in the period. Its mean and title follow it.
+pace_months (default 12) is how many months Viewing pace shows, up to the latest dated
+diary entry in the period. Its step (day, week or month), mean and title follow it.
 None ("all") shows the whole period. No other chart or number uses it.
 
 Optional search keywords are separate: after all chart PNGs, each keyword
@@ -68,7 +68,7 @@ MIN_RATED_MAX = 50
 MIN_RATED_DEFAULT = 4
 RATING_SCALES = (5, 10, 100)
 RATING_SCALE_DEFAULT = 5
-PACE_MONTHS_MIN = 2
+PACE_MONTHS_MIN = 1
 PACE_MONTHS_MAX = 120
 PACE_MONTHS_DEFAULT = 12
 EXCLUDE_KEYWORDS_MAX = 20
@@ -135,7 +135,7 @@ def clamp_rating_scale(value, default: int = RATING_SCALE_DEFAULT) -> int:
 
 
 def clamp_pace_months(value, default: int = PACE_MONTHS_DEFAULT) -> int | None:
-    """Months on Viewing pace by month. "all" → None, the whole period."""
+    """Months on Viewing pace. "all" → None, the whole period."""
     if str(value or "").strip().lower() == "all":
         return None
     return _clamp_int(value, PACE_MONTHS_MIN, PACE_MONTHS_MAX, default)

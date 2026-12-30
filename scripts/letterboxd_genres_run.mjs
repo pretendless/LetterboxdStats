@@ -49,8 +49,7 @@ export function calendarCaptions(summary) {
     ...CALENDAR_CAPTIONS,
     "views_by_year.png": `Film watches ${phrase}`,
     "average_rating_by_year.png": `Average rating ${phrase}`,
-    "viewing_pace.png":
-      (summary && summary.viewing_pace_title) || (grain === "day" ? "Viewing pace by day" : "Viewing pace by month"),
+    "viewing_pace.png": (summary && summary.viewing_pace_title) || CALENDAR_CAPTIONS["viewing_pace.png"],
   };
 }
 
@@ -60,7 +59,7 @@ const CALENDAR_CAPTIONS = {
   "extra_stats_decade_rating.png": "Letterboxd extra stats",
   "average_rating_by_year.png": "Average rating by year",
   "average_rating_by_release_decade.png": "Average rating by release decade",
-  "viewing_pace.png": "Viewing pace by month",
+  "viewing_pace.png": "Viewing pace",
   "top_rewatches.png": "Most often in the diary",
   "watches_by_release_year.png": "Release years — more watches",
   "average_rating_by_release_year.png": "Release years — higher rating",

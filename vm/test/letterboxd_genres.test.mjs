@@ -957,39 +957,39 @@ const PACE_STATE = { step: "pace", fileId: "BQACAgIAAxkBAAI1234567890" };
 const paceSummary = (pace) =>
   `Tops: 20. Scale: 5. Threshold: 4. Rewatches: no. Likes: yes. Top review: yes. Exclude: none. Search: none. ${pace}Period: full.`;
 
-test("pace step: 6, 12, 24, All, or a typed number of months", () => {
+test("pace step: 1, 6, 12, 24, All, or a typed number of months", () => {
   const ask = advanceLetterboxdWizard({ ...PACE_STATE, step: "search" }, { kind: "callback", step: "search", value: false });
   assert.equal(ask.state.step, "pace");
   assert.match(ask.messages[0].text, /^<b>Pace<\/b>/);
-  assert.match(ask.messages[0].text, /For example: 6, 12, 24, all/);
+  assert.match(ask.messages[0].text, /For example: 1, 6, 12, 24, all/);
   assert.match(ask.messages[0].text, /Default: 12$/);
   const buttons = ask.messages[0].reply_markup.inline_keyboard.flat();
-  assert.deepEqual(buttons.map((button) => button.text), ["6", "12", "24", "All", "Default (12)"]);
+  assert.deepEqual(buttons.map((button) => button.text), ["1", "6", "12", "24", "All", "Default (12)"]);
   const picked = buttons.map((button) => {
     const next = advanceLetterboxdWizard(ask.state, { kind: "callback", ...parseLetterboxdCallback(button.callback_data) });
     assert.equal(next.state.step, "period");
     return next.state.pace;
   });
-  assert.deepEqual(picked, [6, 12, 24, "all", 12]);
+  assert.deepEqual(picked, [1, 6, 12, 24, "all", 12]);
 
-  for (const [text, pace] of [["2", 2], ["9", 9], [" 120 ", 120], ["all", "all"], ["All.", "all"], ["все", "all"]]) {
+  for (const [text, pace] of [["1", 1], ["2", 2], ["9", 9], [" 120 ", 120], ["all", "all"], ["All.", "all"], ["все", "all"]]) {
     const next = advanceLetterboxdWizard(PACE_STATE, { kind: "text", text });
     assert.equal(next.state.step, "period", text);
     assert.equal(next.state.pace, pace, text);
   }
-  for (const text of ["0", "1", "121", "9999", "-6", "6.5", "12 months", "year", ""]) {
+  for (const text of ["0", "121", "9999", "-6", "6.5", "12 months", "year", ""]) {
     const bad = advanceLetterboxdWizard(PACE_STATE, { kind: "text", text });
     assert.equal(bad.state.step, "pace", text);
     assert.equal(bad.state.pace, undefined, text);
     assert.equal(bad.dispatch, undefined, text);
-    assert.match(bad.messages[0].text, /from 2 to 120, or "all"/);
+    assert.match(bad.messages[0].text, /from 1 to 120, or "all"/);
     assert.ok(bad.messages[0].reply_markup);
   }
   for (const data of ["lb:pace:7", "lb:pace:", "lb:pace:ALL"]) assert.equal(parseLetterboxdCallback(data), null);
 });
 
 test("pace survives the saved wizard state and reaches the dispatch", () => {
-  for (const pace of [6, 12, 24, 37, "all"]) {
+  for (const pace of [1, 6, 12, 24, 37, "all"]) {
     const state = decodeAwaitLetterboxd(encodeAwaitLetterboxd({ ...PACE_STATE, step: "period", pace }));
     assert.equal(state.pace, pace);
     const done = advanceLetterboxdWizard(state, { kind: "callback", step: "period", choice: "full" });
@@ -1001,13 +1001,13 @@ test("pace survives the saved wizard state and reaches the dispatch", () => {
   assert.equal(advanceLetterboxdWizard(old, { kind: "callback", step: "period", choice: "full" }).dispatch.options.pace, 12);
   const defaults = advanceLetterboxdWizard({ ...PACE_STATE, step: "mode", pace: 24 }, { kind: "callback", step: "mode", choice: "defaults" });
   assert.equal(defaults.dispatch.options.pace, 12);
-  for (const pace of [undefined, null, "", 0, 1, 121, 6.5, "soon"]) {
+  for (const pace of [undefined, null, "", 0, 121, 6.5, "soon"]) {
     assert.equal(normalizeLetterboxdOptions({ pace }).pace, 12, String(pace));
   }
 });
 
 test("pace in the settings summary and in a pasted one", () => {
-  for (const [options, line] of [[{}, "Pace: 12."], [{ pace: 6 }, "Pace: 6."], [{ pace: "all" }, "Pace: all."]]) {
+  for (const [options, line] of [[{}, "Pace: 12."], [{ pace: 1 }, "Pace: 1."], [{ pace: 6 }, "Pace: 6."], [{ pace: "all" }, "Pace: all."]]) {
     const summary = formatLetterboxdSettingsSummary(options);
     assert.ok(summary.includes(`Search: none. ${line} Period: full.`), summary);
     assert.deepEqual(parseLetterboxdSettingsSummary(summary), normalizeLetterboxdOptions(options));
@@ -1027,7 +1027,7 @@ test("pace in the settings summary and in a pasted one", () => {
   assert.equal(parseLetterboxdSettingsSummary(keyword).pace, 6);
 
   const paste = { step: "paste_settings", fileId: PACE_STATE.fileId };
-  for (const value of ["0", "1", "121", "9999", "6.5", "-6", "12 months", "year", ""]) {
+  for (const value of ["0", "121", "9999", "6.5", "-6", "12 months", "year", ""]) {
     const text = paceSummary(`Pace: ${value}. `);
     assert.equal(parseLetterboxdSettingsSummary(text), null, value);
     const bad = advanceLetterboxdWizard(paste, { kind: "text", text });
@@ -1043,6 +1043,7 @@ test("pace input is left out for the default, and the workflow has it with the s
     buildLetterboxdDispatch({ repo: "o/r", jobId: "lb-1", chatId: "7", options, ...extra }).body.inputs;
   assert.equal("pace" in inputs({}), false);
   assert.equal("pace" in inputs({ pace: 12 }), false);
+  assert.equal(inputs({ pace: 1 }).pace, "1");
   assert.equal(inputs({ pace: 6 }).pace, "6");
   assert.equal(inputs({ pace: "all" }).pace, "all");
   assert.equal(inputs({ pace: "all" }, { source: "library" }).pace, "all");
@@ -1187,16 +1188,14 @@ test("calendar captions name the watch-time grain", () => {
   const days = calendarCaptions({ watch_time_grain: "day" });
   assert.equal(days["views_by_year.png"], "Film watches by day");
   assert.equal(days["average_rating_by_year.png"], "Average rating by day");
-  assert.equal(days["viewing_pace.png"], "Viewing pace by day");
   const months = calendarCaptions({ watch_time_grain: "month" });
   assert.equal(months["views_by_year.png"], "Film watches by month");
-  assert.equal(months["viewing_pace.png"], "Viewing pace by month");
-  const paced = calendarCaptions({ watch_time_grain: "year", viewing_pace_title: "Viewing pace by month — last 12 months" });
-  assert.equal(paced["viewing_pace.png"], "Viewing pace by month — last 12 months");
+  const paced = calendarCaptions({ watch_time_grain: "year", viewing_pace_title: "Viewing pace by week — last 12 months" });
+  assert.equal(paced["viewing_pace.png"], "Viewing pace by week — last 12 months");
   assert.equal(paced["views_by_year.png"], "Film watches by year");
   const years = calendarCaptions({});
   assert.equal(years["views_by_year.png"], "Film watches by year");
-  assert.equal(years["viewing_pace.png"], "Viewing pace by month");
+  assert.equal(years["viewing_pace.png"], "Viewing pace");
 });
 
 test("formatTelegramError expands cause chain", () => {

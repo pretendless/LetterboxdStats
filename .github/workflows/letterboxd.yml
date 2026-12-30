@@ -64,7 +64,7 @@ on:
         default: "5"
         type: string
       pace:
-        description: Months on Viewing pace by month (2–120, or all for the whole period; default 12)
+        description: Months on Viewing pace (1–120, or all for the whole period; default 12). Up to 1 is by day, up to 12 by week
         required: false
         default: "12"
         type: string
