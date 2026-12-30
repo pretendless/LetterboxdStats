@@ -30,8 +30,7 @@ from letterboxd_history import Item, film_key
 MAX_FEED_BYTES = 5_000_000  # 50 long reviews stay well under 1 MB
 MAX_ELEMENTS = 20_000
 MAX_DEPTH = 32
-MISSES_TO_REMOVE = 2
-MISS_INTERVAL = timedelta(hours=1)
+MISS_AFTER = timedelta(hours=1)
 
 TOO_LARGE = "too large"
 NOT_XML = "not xml"
@@ -47,8 +46,8 @@ Entry = namedtuple(
     "Entry", "id kind name year watched_on rating rewatch liked body tmdb_id published logged_on"
 )
 # zip_key: the item key of the same entry in the export, None when it is not there.
-# seen_at: the last check that found the entry in the feed. misses: see apply_feed.
-Row = namedtuple("Row", "entry zip_key seen_at misses")
+# seen_at: the last check that found the entry in the feed.
+Row = namedtuple("Row", "entry zip_key seen_at")
 # rows: id → Row. checked_at: the last successful check, None before the first one.
 # gap_until: entries published before this moment may be missing, None when none are.
 Sync = namedtuple("Sync", "rows checked_at gap_until", defaults=({}, None, None))
@@ -281,9 +280,9 @@ def apply_feed(sync: Sync, entries: list[Entry], library: dict, exported_at: str
     """One successful check. now: when the request started, so nothing newer is assumed seen.
 
     Known entries are updated, new ones are matched with the export. An entry that only
-    the feed had is removed after two checks in a row without it, and only while the feed
-    still reaches further back than that entry. A check soon after the last one does not
-    count: both may have got the same outdated copy. Entries of the export are never removed.
+    the feed had is removed when it is missing, but only while the feed still reaches
+    further back than that entry. Within an hour of seeing it, the copy without it may be
+    an outdated one, so the entry stays. Entries of the export are never removed.
 
     A gap is possible when even the oldest entry in the feed is newer than the last check
     or export: others may have left the feed in between.
@@ -298,18 +297,15 @@ def apply_feed(sync: Sync, entries: list[Entry], library: dict, exported_at: str
     # The last item, not the oldest date: should an old entry ever move up in the feed, its
     # date would make everything between look deleted.
     edge = entries[-1].published
-    counts = int(not sync.checked_at or now - sync.checked_at >= MISS_INTERVAL)
     rows: dict[str, Row] = {}
     for id_, row in sync.rows.items():
         if id_ in seen:
-            rows[id_] = Row(seen[id_], row.zip_key, now, 0)
-            continue
-        misses = row.misses + counts if not row.zip_key and row.entry.published > edge else 0
-        if misses < MISSES_TO_REMOVE:
-            rows[id_] = row._replace(misses=misses)
+            rows[id_] = Row(seen[id_], row.zip_key, now)
+        elif row.zip_key or row.entry.published <= edge or now - row.seen_at < MISS_AFTER:
+            rows[id_] = row
     # Only entries never seen before are matched: an edit must not tie a new watch to an old one.
     new = [id_ for id_ in seen if id_ not in sync.rows]
-    rows.update((id_, Row(seen[id_], None, now, 0)) for id_ in new)
+    rows.update((id_, Row(seen[id_], None, now)) for id_ in new)
     rows = _link_new(rows, new, library, exported)
 
     oldest = min(entry.published for entry in entries)
@@ -323,7 +319,7 @@ def apply_export(sync: Sync, library: dict, exported_at: str) -> Sync:
     """A new full export was saved. It wins over everything the feed showed before it."""
     exported = export_moment(exported_at)
     keys = _zip_entries(library)
-    rows = {i: r._replace(zip_key=r.zip_key if r.zip_key in keys else None, misses=0) for i, r in sync.rows.items()}
+    rows = {i: r._replace(zip_key=r.zip_key if r.zip_key in keys else None) for i, r in sync.rows.items()}
     # Linked rows stay even when the export is newer: the link survives a later date edit.
     # The others go before matching: a deleted entry must not take the key of its replacement.
     rows = {i: r for i, r in rows.items() if r.zip_key or r.seen_at > exported}

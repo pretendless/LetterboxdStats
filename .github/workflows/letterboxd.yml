@@ -150,7 +150,8 @@ jobs:
           LETTERBOXD_SHOW_LIKES: ${{ inputs.show_likes }}
           LETTERBOXD_SHOW_REVIEWS: ${{ inputs.show_reviews }}
         run: node scripts/letterboxd_history.mjs compare
-      # /charts: check the owner's RSS feed first, in the same three steps as letterboxd-feed.yml.
+      # /charts: check the owner's RSS feed first. Three steps, because CLOUDFLARE_API_TOKEN can also
+      # deploy the worker: the step that reads data from outside gets no secret.
       # Whatever happens there, the charts use what is saved.
       - name: Find the feed to read
         id: targets
@@ -174,12 +175,11 @@ jobs:
         continue-on-error: true
         timeout-minutes: 3
         env:
-          LEBXDBOT_TOKEN: ${{ secrets.LEBXDBOT_TOKEN }}
           LETTERBOXD_OWNER_IDS: ${{ secrets.LETTERBOXD_OWNER_IDS }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           LETTERBOXD_D1_DATABASE_ID: af478048-65b8-4778-99dd-956a21da532c
-        run: node scripts/letterboxd_rss_poll.mjs
+        run: python3 scripts/letterboxd_rss_poll.py save
       # Writes a ZIP to the runner's temp folder. Without it there is nothing to chart, so a
       # failure ends the job. Never upload it as an artifact.
       - name: Rebuild the saved library

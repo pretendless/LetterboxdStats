@@ -8,8 +8,8 @@ export const HISTORY_WORKFLOW = "library-history.yml";
 export const historyText = {
   confirm:
     "This deletes your saved library: every export, every comparison and every entry added from your RSS feed. " +
-    "RSS checks and /charts stop until you send a new export ZIP. Charts already sent and your Letterboxd account " +
-    "are not affected. It cannot be undone.\n\nSend /forget yes to delete.",
+    "/charts stops working until you send a new export ZIP. Charts already sent and your Letterboxd account are not " +
+    "affected. It cannot be undone.\n\nSend /forget yes to delete.",
   starting: "Deleting your saved library history. A confirmation follows in about a minute.",
   failed: (status) => `Could not start: GitHub replied ${status}. Nothing was deleted. Try again later.`,
 };

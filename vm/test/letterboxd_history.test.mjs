@@ -6,8 +6,6 @@ import test from "node:test";
 import { isOwner, ownerIds } from "../letterboxd_owners.mjs";
 import { main as chartsMain, publicStderr } from "../../scripts/letterboxd_genres_run.mjs";
 import { main } from "../../scripts/letterboxd_history.mjs";
-import { main as saveFeed } from "../../scripts/letterboxd_rss_poll.mjs";
-import { startFeedPoll } from "../../worker/src/feed_poll.js";
 import { handle } from "../../worker/src/index.js";
 import { historyText } from "../../worker/src/library_history.js";
 
@@ -216,104 +214,29 @@ test("letterboxd.yml gives the Cloudflare token to owner steps only, never to th
   assert.doesNotMatch(steps.map(({ body }) => code(body)).join(""), /upload-artifact|actions\/cache/);
 });
 
-test("the step that reads the feed gets no secret, and both workflows run the same three", () => {
-  const code = (body) => body.replace(/^\s*#.*$/gm, "");
-  const checks = ["letterboxd-feed.yml", "letterboxd.yml"].map((file) =>
-    workflowSteps(file).steps.map(({ body }) => code(body)).filter((body) => body.includes("letterboxd_rss_poll")));
-  for (const steps of checks) {
-    assert.deepEqual(steps.map((body) => /run: (.*)/.exec(body)[1]), [
-      "python3 scripts/letterboxd_rss_poll.py targets",
-      "python3 scripts/letterboxd_rss_poll.py fetch",
-      "node scripts/letterboxd_rss_poll.mjs",
-    ]);
-    assert.doesNotMatch(steps[1], /secrets\.|env:|inputs\./);
-    assert.match(steps[1], /if: .*steps\.targets\.outputs\.ready == 'true'/);
-    assert.match(steps[2], /if: .*\.outcome == 'success'/);
-  }
-  const { head, steps } = workflowSteps("letterboxd-feed.yml");
-  assert.doesNotMatch(code(head), /inputs|run-name|secrets\.|schedule/); // all of these are public
-  assert.match(head, /workflow_dispatch:\n\n/);
-  assert.doesNotMatch(steps.map(({ body }) => code(body)).join(""), /upload-artifact|actions\/cache|inputs\./);
+test("the step that reads the feed gets no secret, and saving gets no bot token", () => {
+  const steps = workflowSteps("letterboxd.yml").steps
+    .map(({ body }) => body.replace(/^\s*#.*$/gm, ""))
+    .filter((body) => body.includes("letterboxd_rss_poll"));
+  assert.deepEqual(steps.map((body) => /run: (.*)/.exec(body)[1]), [
+    "python3 scripts/letterboxd_rss_poll.py targets",
+    "python3 scripts/letterboxd_rss_poll.py fetch",
+    "python3 scripts/letterboxd_rss_poll.py save",
+  ]);
+  assert.doesNotMatch(steps[1], /secrets\.|env:|inputs\./);
+  assert.match(steps[1], /if: .*steps\.targets\.outputs\.ready == 'true'/);
+  assert.match(steps[2], /if: .*\.outcome == 'success'/);
+  assert.doesNotMatch(steps.join(""), /LEBXDBOT_TOKEN/);
 });
 
-test("the save step sends each owner their own message and cleans up", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "feed-test-"));
-  const real = { fetch: globalThis.fetch, error: console.error };
-  const sent = [];
-  const log = [];
-  const run = async (script, telegram) => {
-    const RUNNER_TEMP = mkdtempSync(join(dir, "run-"));
-    const folder = join(RUNNER_TEMP, "letterboxd-feed");
-    mkdirSync(folder);
-    writeFileSync(join(folder, "all.json"), JSON.stringify([["1001", "<b>One</b>"], ["1002", "<b>Two</b>"]]));
-    sent.length = 0;
-    globalThis.fetch = async (url, init) => {
-      const body = JSON.parse(init.body);
-      sent.push([body.chat_id, body.text]);
-      return telegram(body.chat_id);
-    };
-    const ok = await saveFeed({ PATH: fakePython(RUNNER_TEMP, script), RUNNER_TEMP, LEBXDBOT_TOKEN: "t" });
-    assert.equal(existsSync(folder), false);
-    return ok;
-  };
-  const all = 'cd "$RUNNER_TEMP/letterboxd-feed" && test "$2" = save && cp all.json messages.json';
-  const both = [["1001", "<b>One</b>"], ["1002", "<b>Two</b>"]];
-  try {
-    console.error = (...args) => log.push(args.join(" "));
-    assert.equal(await run(all, () => Response.json({ ok: true })), true);
-    assert.deepEqual(sent, both);
-    assert.equal(await run(`${all}; exit 1`, () => Response.json({ ok: true })), false);
-    assert.deepEqual(sent, both);
-    // One chat fails, the other still gets its message.
-    const broken = (id) => { if (id === "1001") throw new Error("offline"); return Response.json({ ok: true }); };
-    assert.equal(await run(all, broken), false);
-    assert.deepEqual(sent, both);
-    assert.equal(await run("exit 1", () => assert.fail("nothing to send")), false);
-    assert.doesNotMatch(log.join("\n"), /1001|1002|One|Two/);
-  } finally {
-    globalThis.fetch = real.fetch;
-    console.error = real.error;
-    rmSync(dir, { recursive: true, force: true });
-  }
-});
-
-test("the schedule starts one feed check without inputs, and only when there are owners", async () => {
-  const calls = [];
-  const errors = [];
-  const real = console.error;
-  console.error = (...args) => errors.push(args.join(" "));
-  const answer = (status) => async (url, init) => {
-    calls.push([url, init.headers.authorization, JSON.parse(init.body)]);
-    if (!status) throw new Error("offline");
-    return new Response(null, { status });
-  };
-  // A binding of /tg2tm must not even be read here.
-  const env = new Proxy({ LETTERBOXD_OWNER_IDS: "1001,1002", GHLEBXD_DISPATCH_TOKEN: "gh" }, {
-    get(target, name) {
-      assert.doesNotMatch(String(name), /TG2TM|BOT_KV|UPLOADER|LOGIN_CHAT/);
-      return target[name];
-    },
-  });
-  try {
-    await startFeedPoll(env, { fetch: answer(204) });
-    assert.deepEqual(calls, [[
-      "https://api.github.com/repos/pretendless/LetterboxdStats/actions/workflows/letterboxd-feed.yml/dispatches",
-      "Bearer gh",
-      { ref: "main", inputs: {} },
-    ]]);
-    assert.deepEqual(errors, []);
-    for (const status of [403, 0]) await startFeedPoll(env, { fetch: answer(status) });
-    assert.equal(calls.length, 3); // no second try
-    assert.match(errors.join("\n"), /feed check did not start 403/);
-    for (const owners of ["", undefined, "nobody"]) {
-      await startFeedPoll({ LETTERBOXD_OWNER_IDS: owners, GHLEBXD_DISPATCH_TOKEN: "gh" }, { fetch: answer(204) });
-    }
-    assert.equal(calls.length, 3);
-  } finally {
-    console.error = real;
-  }
-  const toml = readFileSync(new URL("../../worker/wrangler.toml", import.meta.url), "utf8");
-  assert.match(toml, /^\[triggers\]\ncrons = \["\d+ \*\/6 \* \* \*"\]$/m);
+test("nothing reads the feed on a schedule", () => {
+  const read = (path) => readFileSync(new URL(`../../${path}`, import.meta.url), "utf8");
+  // Without this key a deploy keeps the trigger that is already on the worker.
+  assert.match(read("worker/wrangler.toml"), /^\[triggers\]\ncrons = \[\]$/m);
+  assert.doesNotMatch(read("worker/src/entry.js"), /scheduled/);
+  const files = readdirSync(new URL("../../.github/workflows/", import.meta.url));
+  assert.deepEqual(files.filter((file) => read(`.github/workflows/${file}`).includes("letterboxd_rss_poll")), ["letterboxd.yml"]);
+  for (const file of files) assert.doesNotMatch(read(`.github/workflows/${file}`), /^\s*schedule:/m);
 });
 
 async function command(text, { id = OWNER, chat = {}, env = {}, status = 204 } = {}) {

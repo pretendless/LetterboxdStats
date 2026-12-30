@@ -50,15 +50,14 @@ This file is for Cursor agents working in this repository. It is not user-facing
 
 ## RSS checks
 
-- The Cron Trigger in `worker/wrangler.toml` starts `letterboxd-feed.yml` every 6 hours (`worker/src/feed_poll.js`). It is the worker's only schedule: keep it away from `/tg2tm`. `letterboxd.yml` runs the same three steps before `/charts`. Change both together.
-- `targets` reads the usernames from D1, `fetch` makes the requests and parses the XML, `save` writes to D1 and sends messages. `fetch` gets no secret in its environment.
-- `letterboxd-feed.yml` has no inputs and no `run-name`, because both are public. It takes the owners from the secret.
-- One request per feed with the User-Agent `LetterboxdStats/1.0 (+repository URL)`. No retry. At most one redirect, only to https on `letterboxd.com`, and then the feed's own links must name the expected username. Never add a proxy, a browser User-Agent or anything else that gets around a refusal.
-- A refusal (any 4xx except 404, 408, 410 and 429, or a Cloudflare challenge with any status) or a missing feed (404, 410) sets `owner_feed.stopped` and sends one message. After a refusal the other feeds of that run are skipped. Only a new full export starts the checks again: `stopped` counts only while `base_export_id` is the latest export. There is no command or manual reset.
-- HTTP 429 is not a refusal at first, because runners share addresses. The other feeds of that run are skipped, `/charts` does not ask for 6 hours, and no run asks for any feed before the time in `Retry-After`. Three scheduled checks in a row with 429 stop the checks. `/charts` never counts, and any other answer to a scheduled check ends the row. A manual run of `letterboxd-feed.yml` counts as scheduled. The count is in `owner_feed.stopped` as `limited <count> <asked_at> <retry_at>`.
-- Everything else (another redirect, 408, 5xx, timeout, broken feed) stores no entries, sends no message and waits for the next check. So the message before the charts always gives the last successful check, and says that newer entries may be missing when it is more than a day old. Keep both.
-- A cached copy counts as made `Age` seconds ago, and one older than the last check is ignored. A missing entry counts as deleted only in checks at least an hour apart.
-- Gap and stop messages are sent after the save, so they can be lost but not repeated. `/charts` shows the same facts each time.
+- The feed is read only when an owner sends `/charts`: three steps of `letterboxd.yml` before `rebuild`. The owner decided this, so do not add a schedule. Keep `crons = []` in `worker/wrangler.toml`: a deploy without the key leaves the old trigger on the worker.
+- `targets` reads the username from D1, `fetch` makes the request and parses the XML, `save` writes to D1. `fetch` gets no secret in its environment. All three have `continue-on-error`: whatever happens, the charts use what is saved.
+- One request with the User-Agent `LetterboxdStats/1.0 (+repository URL)`. No retry. At most one redirect, only to https on `letterboxd.com`, and then the feed's own links must name the expected username. Never add a proxy, a browser User-Agent or anything else that gets around a refusal.
+- A refusal (any 4xx except 404, 408, 410 and 429, or a Cloudflare challenge with any status) or a missing feed (404, 410) sets `owner_feed.stopped`. Only a new full export starts the checks again: `stopped` counts only while `base_export_id` is the latest export. There is no command or manual reset.
+- HTTP 429 never stops the checks: runners share addresses, and each request is one `/charts` of the owner. A `Retry-After` is saved in `owner_feed.stopped` as `limited <retry_at>`, and no `/charts` of that owner asks before that time, not even after a new export.
+- Everything else (another redirect, 408, 5xx, timeout, broken or empty feed) stores nothing, and the next `/charts` asks again.
+- The message before the charts is the only one about RSS. It gives the last successful check and says when this run could not read the feed, when the feed is off, and when entries may be missing. `save` leaves the file `letterboxd-feed/read` in `RUNNER_TEMP` when it worked; without it the message says the feed could not be read. Keep that default.
+- A cached copy counts as made `Age` seconds ago, and one older than the last check is ignored. An entry that only the feed had is deleted by the first check without it, if the feed still reaches further back and the entry was last seen at least an hour ago. `owner_feed_entry.misses` is not used.
 - In the chart ZIP an entry that only the feed has gets the key `rss:<number>` and sorts after export entries of the same day.
 
 ## Worker secrets
@@ -71,7 +70,7 @@ On worker `t2t-box`:
 - `GHTG2TM_DISPATCH_TOKEN`
 - `WEBHOOK_SECRET` — shared by both webhook paths
 - `UPLOADER_SECRET`
-- `LETTERBOXD_OWNER_IDS` — comma-separated numeric Telegram ids of the owners. Enables `/charts`, `/forget`, `/logout` and the RSS checks. Empty or missing means nobody. A secret, not a var: this repository is public and a deploy drops vars that are not in `wrangler.toml`. Never commit a real owner id
+- `LETTERBOXD_OWNER_IDS` — comma-separated numeric Telegram ids of the owners. Enables `/charts`, `/forget` and `/logout`. Empty or missing means nobody. A secret, not a var: this repository is public and a deploy drops vars that are not in `wrangler.toml`. Never commit a real owner id
 
 Var `LOGIN_CHAT_IDS` = `8502935020,5513343655`.
 
@@ -86,9 +85,9 @@ Secrets:
 - `TMDB_BEARER_TOKEN`
 - `CLOUDFLARE_API_TOKEN` — deploys the worker and reads/writes D1
 - `CLOUDFLARE_ACCOUNT_ID`
-- `LETTERBOXD_OWNER_IDS` — same value as on the worker. Used by the owner steps of `letterboxd.yml` and by `letterboxd-feed.yml`
+- `LETTERBOXD_OWNER_IDS` — same value as on the worker. Used by the owner steps of `letterboxd.yml`
 
-Chart workflow: `letterboxd.yml`. RSS checks: `letterboxd-feed.yml`. **Deploy worker** publishes `t2t-box`.
+Chart workflow: `letterboxd.yml`. **Deploy worker** publishes `t2t-box`.
 
 `letterboxd.yml` masks `chat_id` and `file_id` before any step prints them. Keep that step first.
 

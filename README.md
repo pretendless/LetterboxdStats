@@ -136,11 +136,12 @@ For the Telegram ids in `LETTERBOXD_OWNER_IDS`, the bot also remembers the libra
 
 `/charts` builds the charts from this saved library, without a new ZIP. It asks the same questions as after a ZIP. If nothing is saved yet, it asks for a full export ZIP. These runs are not compared with anything.
 
-Between two exports the bot adds new diary entries from the owner's public Letterboxd RSS feed. It reads the feed every 6 hours and before each `/charts`. The username comes from the last export. Before the charts, the bot says when the last full export was made, when the feed was last read successfully, and how many entries it added. If that check is more than a day old, it warns that newer entries may be missing.
+Between two exports the bot adds new diary entries from the owner's public Letterboxd RSS feed. It reads the feed only when the owner sends `/charts`. The username comes from the last export. Before the charts, the bot says when the last full export was made, when the feed was last read successfully, and how many entries it added. If the feed could not be read this time, it says so and uses what is saved.
 
-- The feed has only the newest entries. If some may have left it before the bot read it, the bot says so once and asks for a new ZIP.
+- The feed shows only about 10 of the newest entries. After more than that between two `/charts`, some may be missing. The bot says so before the charts until it gets a new ZIP.
 - Only an export brings films marked watched without a diary entry, ratings and likes without one, removed likes, tags, and changes to older entries. A new export wins over everything the feed showed before it.
-- If Letterboxd refuses the request, answers “too many requests” to three scheduled checks in a row, or has no feed for that username, the checks stop and the owner gets one message. The next new export starts them again. After a change of username, send `/forget yes` first.
+- If Letterboxd refuses the request or has no feed for that username, the bot stops reading it and says so before the charts. The next new export turns it on again. After a change of username, send `/forget yes` first.
+- If Letterboxd answers “too many requests” and names a time, the bot does not ask again before it.
 
 For everyone else nothing is stored, and an unset `LETTERBOXD_OWNER_IDS` turns the feature off.
 
@@ -181,12 +182,12 @@ GitHub Actions secrets on this repository:
 
 | Secret | Used by |
 | --- | --- |
-| `LEBXDBOT_TOKEN` | Chart workflow `letterboxd.yml` (download the ZIP and send the PNGs), messages of **Letterboxd feed** |
+| `LEBXDBOT_TOKEN` | Chart workflow `letterboxd.yml` (download the ZIP and send the PNGs) |
 | `WEBHOOK_SECRET` | **Set webhook** |
 | `TMDB_BEARER_TOKEN` | Chart workflow (TMDB Read Access Token, not an API key) |
-| `CLOUDFLARE_API_TOKEN` | **Deploy worker**, **Library history**, **Letterboxd feed** and the owners' steps of the chart workflow. Needs Account → D1 → Edit besides the deploy permissions |
-| `CLOUDFLARE_ACCOUNT_ID` | **Deploy worker**, **Library history**, **Letterboxd feed** and the owners' steps of the chart workflow |
-| `LETTERBOXD_OWNER_IDS` | Chart workflow and **Letterboxd feed**: Telegram ids that get the export comparison and the RSS checks, comma-separated. A secret, not a variable |
+| `CLOUDFLARE_API_TOKEN` | **Deploy worker**, **Library history** and the owners' steps of the chart workflow. Needs Account → D1 → Edit besides the deploy permissions |
+| `CLOUDFLARE_ACCOUNT_ID` | **Deploy worker**, **Library history** and the owners' steps of the chart workflow |
+| `LETTERBOXD_OWNER_IDS` | Chart workflow: Telegram ids that get the export comparison and `/charts`, comma-separated. A secret, not a variable |
 
 Cloudflare worker `t2t-box` secrets used by this bot:
 
@@ -194,8 +195,8 @@ Cloudflare worker `t2t-box` secrets used by this bot:
 | --- | --- |
 | `LEBXDBOT_TOKEN` | Telegram bot token |
 | `WEBHOOK_SECRET` | Check on `POST /lebxd` |
-| `GHLEBXD_DISPATCH_TOKEN` | Starts and cancels `letterboxd.yml`, starts `library-history.yml` and `letterboxd-feed.yml` |
-| `LETTERBOXD_OWNER_IDS` | Same ids as in Actions. Enables `/charts`, `/forget`, `/logout` and the RSS checks. Empty means nobody |
+| `GHLEBXD_DISPATCH_TOKEN` | Starts and cancels `letterboxd.yml`, starts `library-history.yml` |
+| `LETTERBOXD_OWNER_IDS` | Same ids as in Actions. Enables `/charts`, `/forget` and `/logout`. Empty means nobody |
 
 Do not put secret values in git.
 
@@ -239,11 +240,10 @@ Manual workflows, after merge to `main`:
 3. **Setup bot** — English BotFather profile and command menu. Run this after merge. It does not register the webhook.
 4. **Letterboxd** — the chart job. The worker starts it.
 5. **Library history** — `migrate` checks that `CLOUDFLARE_API_TOKEN` can read and write D1, then creates the tables in `db/migrations/`. Run it once before setting `LETTERBOXD_OWNER_IDS`, and again when a new file appears there. It is safe to repeat. `forget` deletes one owner's history; the worker starts it on `/forget yes`.
-6. **Letterboxd feed** — reads the owners' RSS feeds. The worker starts it every 6 hours.
 
 Layout:
 
 - `worker/` — webhook and wizard, then `workflow_dispatch` of `letterboxd.yml`.
 - `vm/letterboxd_genres.js` — wizard steps and date parsing.
 - `db/migrations/` — D1 tables for the export comparison and the RSS entries.
-- `scripts/` — calendar charts, TMDB charts, the export comparison, and the RSS checks. The job sends PNGs with `LEBXDBOT_TOKEN`.
+- `scripts/` — calendar charts, TMDB charts, the export comparison, and the RSS check. The job sends PNGs with `LEBXDBOT_TOKEN`.

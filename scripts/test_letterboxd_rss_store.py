@@ -150,10 +150,7 @@ def test_edit_and_removal_are_stored():
     check(db, 23, BETA._replace(kind="watch", body=None, rating=None, watched_on="2026-12-20"), ALPHA)
     row = s.load(db, ANN).sync.rows["2"].entry
     assert (row.kind, row.body, row.rating, row.watched_on) == ("watch", None, None, "2026-12-20")
-    # Two checks without it. The count survives between runs.
     check(db, 24, ALPHA)
-    assert s.load(db, ANN).sync.rows["2"].misses == 1
-    check(db, 25, ALPHA)
     assert list(s.load(db, ANN).sync.rows) == ["1"] and len(db.dump("owner_feed_entry")) == 1
 
 
@@ -188,10 +185,8 @@ def test_every_statement_names_the_owner():
     db.sent.clear()
     check(db, 22, BETA, ALPHA)
     check(db, 23, ALPHA)
-    check(db, 24, ALPHA)
     account = s.feed_account(db, ANN).account
-    s.record_limit(db, ANN, account, s.Limit(1, at(24), at(24)))
-    s.end_limit(db, ANN, account)
+    s.record_wait(db, ANN, account, at(24))
     s.record_stop(db, ANN, account, s.REFUSED)
     assert s.feed_account(db, ANN)[:2] == (account, s.REFUSED)
     h.forget(db, ANN)
@@ -281,7 +276,6 @@ def test_failure_at_any_point_changes_nothing():
     def ready():
         db = start()
         check(db, 22, BETA, ALPHA)
-        check(db, 23, ALPHA)
         return db
 
     probe = ready()

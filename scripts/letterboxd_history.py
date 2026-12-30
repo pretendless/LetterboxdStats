@@ -945,7 +945,7 @@ def library_note(reason: str) -> str:
 def rebuild(env, owner: str, zip_path, db=None) -> tuple[str, list[str]]:
     """Write the saved library, with the RSS entries, to zip_path. (public status word, private messages)."""
     from letterboxd_rss import merged_library  # These modules import this one.
-    from letterboxd_rss_poll import freshness
+    from letterboxd_rss_poll import freshness, was_read
     from letterboxd_rss_store import load
 
     try:
@@ -961,7 +961,7 @@ def rebuild(env, owner: str, zip_path, db=None) -> tuple[str, list[str]]:
             "The bot saves it, and /charts works from then on."
         ]
     write_chart_zip(merged_library(saved.library, saved.sync, saved.exported_at), zip_path)
-    return "rebuilt", [freshness(saved)]
+    return "rebuilt", [freshness(saved, was_read(env))]
 
 
 def run(action: str, env, zip_path: str | None = None, db=None) -> tuple[str, list[str]]:
