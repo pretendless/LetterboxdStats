@@ -211,26 +211,29 @@ def test_viewing_pace_by_week() -> None:
     old = [f"2024-05-{day:02d}" for day in range(1, 29)]
     pace = viewing_pace(_watches(*old, "2025-02-16", "2025-02-17", "2025-02-18", *late), 12)
     assert (pace["step"], pace["title"]) == ("week", "Viewing pace by week — last 12 months")
-    assert (pace["keys"][0], pace["keys"][-1], len(pace["keys"])) == ("week 2025-02-17", "week 2026-02-16", 53)
+    assert (pace["keys"][0], pace["keys"][-1], len(pace["keys"])) == ("2025-02-17", "2026-02-16", 53)
+    # In order, every week there, exactly 7 days apart: the animation reads the step from that.
+    assert pace["keys"] == [f"{day:%Y-%m-%d}" for day in pd.date_range("2025-02-17", periods=53, freq="7D")]
     # The first week counts from its Monday. The Sunday before belongs to the week before.
     seen = {key: count for key, count in zip(pace["keys"], pace["counts"]) if count}
-    assert seen == {"week 2025-02-17": 2, "week 2025-12-29": 2, "week 2026-01-05": 1, "week 2026-02-16": 1}
+    assert seen == {"2025-02-17": 2, "2025-12-29": 2, "2026-01-05": 1, "2026-02-16": 1}
     assert pace["mean"] == round(6 / 53, 2)
 
     # A period that starts on that Wednesday has no Monday and Tuesday to add.
     cut = viewing_pace(_watches("2025-02-19", *late), 12, "2025-02-19", "2026-12-31")
-    assert (cut["keys"][0], cut["counts"][0], cut["keys"][-1]) == ("week 2025-02-17", 1, "week 2026-02-16")
+    assert (cut["keys"][0], cut["counts"][0], cut["keys"][-1]) == ("2025-02-17", 1, "2026-02-16")
 
     # Less history than the window: its first week, and no number of months in the title.
     short = viewing_pace(_watches("2025-03-31", "2025-05-04"), 12, "2025-01-01", "2025-12-31")
     assert (short["title"], short["counts"]) == ("Viewing pace by week", [1, 0, 0, 0, 1])
-    assert short["keys"] == ["week 2025-03-31", "week 2025-04-07", "week 2025-04-14", "week 2025-04-21", "week 2025-04-28"]
+    assert short["keys"] == ["2025-03-31", "2025-04-07", "2025-04-14", "2025-04-21", "2025-04-28"]
 
 
 def test_viewing_pace_by_day() -> None:
     pace = viewing_pace(_watches("2020-01-01", "2026-01-20", "2026-01-21", "2026-02-20", "2026-02-20"), 1)
     assert (pace["step"], pace["title"]) == ("day", "Viewing pace by day — last month")
     assert (pace["keys"][0], pace["keys"][-1]) == ("2026-01-21", "2026-02-20")
+    assert pace["keys"] == [f"{day:%Y-%m-%d}" for day in pd.date_range("2026-01-21", periods=31)]
     assert pace["counts"] == [1, *[0] * 29, 2]
     assert pace["mean"] == round(3 / 31, 2)
     # One month back from the last day of a longer month than the one before.
@@ -262,8 +265,8 @@ def test_viewing_pace_by_month() -> None:
 def test_viewing_pace_needs_two_points(tmp: Path) -> None:
     path = tmp / "pace-points.png"
     for diary in (_watches("2026-01-10", "2026-01-10"), _watches("2026-01-10").iloc[0:0]):
-        assert chart_viewing_pace(viewing_pace(diary, 12), path) is False and not path.exists()
-    assert chart_viewing_pace(viewing_pace(_watches("2026-01-10", "2026-01-11"), 12), path) is True and path.is_file()
+        assert chart_viewing_pace(diary, path, months=12) is False and not path.exists()
+    assert chart_viewing_pace(_watches("2026-01-10", "2026-01-11"), path, months=12) is True and path.is_file()
 
 
 def test_viewing_pace_picture_and_caption_follow_the_setting(tmp: Path) -> None:
@@ -306,7 +309,7 @@ def test_viewing_pace_picture_and_caption_follow_the_setting(tmp: Path) -> None:
 
     # The last watch is on 10 Jun 2026. The first week starts on Monday 9 Jun 2025.
     year = {
-        "keys": ("week 2025-06-09", "week 2026-06-08", 53),
+        "keys": ("2025-06-09", "2026-06-08", 53),
         "text": ("Viewing pace by week — last 12 months", "Films per week", "mean 2.3/wk"),
         "mean": round(122 / 53, 2),
     }

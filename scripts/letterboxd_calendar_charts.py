@@ -1586,7 +1586,7 @@ PACE_STEPS = {
 
 
 def viewing_pace(
-    df: pd.DataFrame, months: int | None = None, period_start=None, period_end=None
+    df: pd.DataFrame, months: int | None = None, span_start=None, span_end=None
 ) -> dict | None:
     """What the Viewing pace chart shows: its step, keys, counts, mean and title.
 
@@ -1595,7 +1595,7 @@ def viewing_pace(
     month by day, up to 12 by week, longer by month. A window by day or week counts N months
     back from the latest watch; by month it is N calendar months. The first week is counted
     from its Monday, also when the window starts later in that week.
-    Only the whole period by month keeps the empty months at its edges (period_start/period_end).
+    Only the whole period by month keeps the empty months at its edges (span_start/span_end).
     """
     if df is None or df.empty or "Watched Date" not in df.columns:
         return None
@@ -1605,7 +1605,7 @@ def viewing_pace(
     first, last = dates.min(), dates.max()
 
     def back(count: int):
-        return last - pd.DateOffset(months=count) + pd.Timedelta(days=1)
+        return last - pd.DateOffset(months=count) + pd.offsets.Day()
 
     shown_from = max(first, back(months)) if months else first
     step = "day" if shown_from >= back(1) else "week" if shown_from >= back(12) else "month"
@@ -1617,23 +1617,26 @@ def viewing_pace(
         if begin <= window:
             begin = window
             title += " — last month" if months == 1 else f" — last {months} months"
-    elif step == "month" and period_start is not None and period_end is not None:
-        begin, end = (pd.Timestamp(day).to_period(freq) for day in (period_start, period_end))
+    elif step == "month" and span_start is not None and span_end is not None:
+        begin, end = (pd.Timestamp(day).to_period(freq) for day in (span_start, span_end))
     index = pd.period_range(begin, end, freq=freq)
     counts = dates.dt.to_period(freq).value_counts().reindex(index, fill_value=0).astype(int)
     return {
         "step": step,
         "title": title,
-        # A week has a word before its Monday: a bare date is the name of a day.
-        "keys": [f"week {p.start_time:%Y-%m-%d}" if step == "week" else str(p) for p in index],
+        # The animation reads the step from the distance between keys: no gaps, always in order.
+        "keys": [f"{p.start_time:%Y-%m-%d}" if step == "week" else str(p) for p in index],
         "labels": _grain_tick_labels([p.start_time for p in index], "month" if step == "month" else "day"),
         "counts": counts.tolist(),
         "mean": round(float(counts.mean()), 1 if step == "month" else 2),
     }
 
 
-def chart_viewing_pace(pace: dict | None, path: Path) -> bool:
-    """Line of diary watches per day, week or month, from viewing_pace."""
+def chart_viewing_pace(
+    df: pd.DataFrame, path: Path, *, months: int | None = None, span_start=None, span_end=None
+) -> bool:
+    """Line of diary watches per day, week or month. viewing_pace decides which."""
+    pace = viewing_pace(df, months, span_start, span_end)
     if pace is None or len(pace["keys"]) < 2:
         return False
     counts, labels, avg = pace["counts"], pace["labels"], pace["mean"]
@@ -2146,8 +2149,8 @@ def main(argv: list[str] | None = None) -> int:
             rating_scale=opts.rating_scale,
         )
         # Its step follows the months it shows, not the grain of the other charts.
-        pace = viewing_pace(diary, opts.pace_months, span_start, span_end)
-        made_pace = chart_viewing_pace(pace, Path("viewing_pace.png"))
+        pace_window = {"months": opts.pace_months, "span_start": span_start, "span_end": span_end}
+        made_pace = chart_viewing_pace(diary, Path("viewing_pace.png"), **pace_window)
         made_rewatch = chart_top_rewatches(
             diary,
             Path("top_rewatches.png"),
@@ -2181,7 +2184,7 @@ def main(argv: list[str] | None = None) -> int:
         summary["show_top_review"] = bool(opts.show_top_review)
         summary["rating_scale"] = int(opts.rating_scale)
         summary["watch_time_grain"] = grain
-        summary["viewing_pace_title"] = pace["title"] if pace else ""
+        summary["viewing_pace_title"] = (viewing_pace(diary, **pace_window) or {}).get("title", "")
         summary["exclude_keywords"] = list(opts.exclude_keywords or ())
         year_avgs = release_year_avg_lookup(ratings_for_catalog(catalog, film_ratings))
         made_release_count = chart_release_years_by_count(
