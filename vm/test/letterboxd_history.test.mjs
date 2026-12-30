@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { isOwner, ownerIds } from "../letterboxd_owners.mjs";
+import { main as chartsMain, publicStderr } from "../../scripts/letterboxd_genres_run.mjs";
 import { main } from "../../scripts/letterboxd_history.mjs";
 import { handle } from "../../worker/src/index.js";
 import { historyText } from "../../worker/src/library_history.js";
@@ -68,6 +69,102 @@ test("compare tells the owner when the export could not be read", async () => {
   assert.deepEqual((await step("compare")).sent, []);
 });
 
+/** A folder with a python3 that runs this shell script instead. $1 is the script, then its arguments. */
+function fakePython(dir, script) {
+  const bin = join(dir, "bin");
+  mkdirSync(bin);
+  writeFileSync(join(bin, "python3"), `#!/bin/sh\n${script}\n`, { mode: 0o755 });
+  return `${bin}:${process.env.PATH}`;
+}
+
+test("rebuild hands the chart step a file path, and nothing after a failure", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "rebuild-test-"));
+  const RUNNER_TEMP = join(dir, "temp");
+  mkdirSync(RUNNER_TEMP);
+  const result = join(dir, "result.json");
+  try {
+    const PATH = fakePython(dir, `echo zip > "$4"; cp "${result}" "$3"; test "$2" = rebuild && ! grep -q failed "${result}"`);
+    const env = { PATH, RUNNER_TEMP };
+
+    writeFileSync(result, JSON.stringify({ status: "rebuilt", messages: [] }));
+    const done = await step("rebuild", { env });
+    assert.deepEqual([done.ok, done.sent], [true, []]);
+    const [, zip] = /^zip=(.*)\n$/.exec(done.output);
+    assert.ok(zip.startsWith(RUNNER_TEMP) && existsSync(zip));
+    rmSync(join(zip, ".."), { recursive: true });
+
+    writeFileSync(result, JSON.stringify({ status: "failed", messages: ["Nothing is saved"] }));
+    const failed = await step("rebuild", { env });
+    assert.deepEqual([failed.ok, failed.output, failed.sent.map(({ text }) => text)], [false, "", ["Nothing is saved"]]);
+
+    rmSync(result); // the script died without a word
+    const died = await step("rebuild", { env });
+    assert.deepEqual([died.ok, died.output, died.sent.length], [false, "", 1]);
+    assert.match(died.sent[0].text, /no charts were made/);
+
+    writeFileSync(result, JSON.stringify({ status: "rebuilt", messages: [] }));
+    assert.deepEqual(await step("rebuild", { env, chatId: "7" }), { ok: false, sent: [], output: "" });
+    assert.deepEqual(readdirSync(RUNNER_TEMP), []);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("the public log gets places and error types, never error texts", () => {
+  const stderr = [
+    "/x/letterboxd_genre_charts.py:9: UserWarning: Glyph 26144 (\\N{CJK}) missing from font",
+    "  plt.savefig('Secret Title')",
+    "Traceback (most recent call last):",
+    '  File "/x/scripts/letterboxd_genre_charts.py", line 12, in main',
+    "    raise ValueError(title)",
+    "ValueError: Secret Title",
+    "2001 Secret Title",
+    "urllib.error.HTTPError: HTTP Error 404: Secret Title",
+    "KeyboardInterrupt",
+  ].join("\n");
+  assert.equal(
+    publicStderr(stderr),
+    "  letterboxd_genre_charts.py:12 in main\nValueError\nurllib.error.HTTPError\nKeyboardInterrupt",
+  );
+  assert.equal(publicStderr(""), "");
+});
+
+test("the chart job reads the library file, and a crash keeps titles in the chat only", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "charts-test-"));
+  const saved = { env: { ...process.env }, fetch: globalThis.fetch, error: console.error };
+  const urls = [];
+  const sent = [];
+  const log = [];
+  try {
+    const PATH = fakePython(dir, `echo "$2" > "${join(dir, "seen")}"; echo "ValueError: Secret Title" >&2; exit 1`);
+    Object.assign(process.env, {
+      PATH, LEBXDBOT_TOKEN: "t", TMDB_BEARER_TOKEN: "b", CHAT_ID: "1001", FILE_ID: "", LIBRARY_ZIP: "/temp/export.zip",
+      JOB_ID: `test-${process.pid}`,
+    });
+    globalThis.fetch = async (url, init) => {
+      urls.push(url.split("/").pop());
+      sent.push(JSON.parse(init.body).text);
+      return Response.json({ ok: true, result: {} });
+    };
+    console.error = (...args) => log.push(args.join(" "));
+    await assert.rejects(chartsMain(), { message: "calendar charts were not created" });
+    assert.equal(readFileSync(join(dir, "seen"), "utf8"), "/temp/export.zip\n");
+    assert.deepEqual(urls, ["sendMessage"]);
+    assert.match(sent[0], /Secret Title/);
+    assert.deepEqual(log, ["[letterboxd] calendar script: exit 1", "ValueError"]);
+
+    process.env.LIBRARY_ZIP = "";
+    await assert.rejects(chartsMain(), { message: "FILE_ID missing" });
+  } finally {
+    rmSync(join(tmpdir(), `letterboxd-test-${process.pid}`), { recursive: true, force: true });
+    for (const name of Object.keys(process.env)) if (!(name in saved.env)) delete process.env[name];
+    Object.assign(process.env, saved.env);
+    globalThis.fetch = saved.fetch;
+    console.error = saved.error;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("migrate fails without a token and never writes to a chat", async () => {
   const { ok, sent } = await step("migrate", { chatId: "" });
   assert.deepEqual([ok, sent], [false, []]);
@@ -80,18 +177,25 @@ function workflowSteps(file) {
   return { head, steps: steps.map((body) => ({ name: (/^name: (.*)$/m.exec(body) || [])[1] || "", body })) };
 }
 
-test("letterboxd.yml gives the Cloudflare token to the owner comparison step only", () => {
+test("letterboxd.yml gives the Cloudflare token to one owner step per job, never to the charts", () => {
   const { head, steps } = workflowSteps("letterboxd.yml");
   const code = (body) => body.replace(/^\s*#.*$/gm, "");
   assert.doesNotMatch(code(head), /CLOUDFLARE|OWNER_IDS/);
   const holders = steps.filter(({ body }) => /CLOUDFLARE_API_TOKEN/.test(code(body)));
-  assert.deepEqual(holders.map(({ name }) => name), ["Compare the export with the previous one"]);
-  assert.match(holders[0].body, /^ +if: steps\.owner\.outputs\.owner == 'true'$/m);
-  assert.match(holders[0].body, /^ +continue-on-error: true$/m);
-  assert.match(holders[0].body, /run: node scripts\/letterboxd_history\.mjs compare\n/);
+  assert.deepEqual(holders.map(({ name }) => name), ["Compare the export with the previous one", "Rebuild the saved library"]);
+  const [compare, rebuild] = holders.map(({ body }) => code(body));
+  assert.match(compare, /^ +if: steps\.owner\.outputs\.owner == 'true' && inputs\.source != 'library'$/m);
+  assert.match(compare, /^ +continue-on-error: true$/m);
+  assert.match(compare, /run: node scripts\/letterboxd_history\.mjs compare\n/);
+  assert.match(rebuild, /^ +if: steps\.owner\.outputs\.owner == 'true' && inputs\.source == 'library'$/m);
+  assert.doesNotMatch(rebuild, /continue-on-error/);
+  assert.match(rebuild, /run: node scripts\/letterboxd_history\.mjs rebuild\n/);
+
   const charts = steps.findIndex(({ body }) => body.includes("letterboxd_genres_run.mjs"));
-  assert.ok(charts > steps.indexOf(holders[0]));
+  assert.ok(charts > steps.indexOf(holders[1]));
   assert.doesNotMatch(code(steps[charts].body), /CLOUDFLARE|OWNER_IDS|D1/);
+  assert.match(steps[charts].body, /LIBRARY_ZIP: \$\{\{ steps\.library\.outputs\.zip \}\}/);
+  assert.doesNotMatch(steps.map(({ body }) => code(body)).join(""), /upload-artifact|actions\/cache/);
 });
 
 async function command(text, { id = OWNER, chat = {}, env = {}, status = 204 } = {}) {

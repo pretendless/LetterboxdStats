@@ -1,4 +1,5 @@
 # @lebxdbot /start → Letterboxd ZIP from Telegram file_id → Python charts → send PNGs.
+# source=library: an owner's saved library from D1 instead of a Telegram ZIP.
 # Secrets: LEBXDBOT_TOKEN, TMDB_BEARER_TOKEN (Read Access Token). Do not print tokens.
 # Do not use TG2TMBOT_TOKEN here.
 name: Letterboxd
@@ -15,9 +16,18 @@ on:
         required: true
         type: string
       file_id:
-        description: Telegram document file_id of the Letterboxd export ZIP
-        required: true
+        description: Telegram document file_id of the Letterboxd export ZIP (source zip)
+        required: false
+        default: ""
         type: string
+      source:
+        description: zip = the file above; library = the library saved from the owner's last export
+        required: false
+        default: zip
+        type: choice
+        options:
+          - zip
+          - library
       top_n:
         description: Positions in ranking charts (1–100; default 20; figure grows taller with N)
         required: false
@@ -116,9 +126,9 @@ jobs:
           python-version: "3.12"
       - name: Install Python deps
         run: pip install -r scripts/requirements-letterboxd.txt
-      # Owner exports only. CLOUDFLARE_API_TOKEN can also deploy the worker, so it exists in
-      # this one step: never in the chart step, which reads ZIPs from any user.
-      # Neither step may stop the charts.
+      # Owners only. CLOUDFLARE_API_TOKEN can also deploy the worker, so it exists in one of
+      # the next two steps: never in the chart step, which reads ZIPs from any user.
+      # The check and the comparison may not stop the charts.
       - name: Check for an owner export
         id: owner
         continue-on-error: true
@@ -126,7 +136,7 @@ jobs:
           LETTERBOXD_OWNER_IDS: ${{ secrets.LETTERBOXD_OWNER_IDS }}
         run: node scripts/letterboxd_history.mjs is-owner
       - name: Compare the export with the previous one
-        if: steps.owner.outputs.owner == 'true'
+        if: steps.owner.outputs.owner == 'true' && inputs.source != 'library'
         continue-on-error: true
         timeout-minutes: 5
         env:
@@ -139,12 +149,26 @@ jobs:
           LETTERBOXD_SHOW_LIKES: ${{ inputs.show_likes }}
           LETTERBOXD_SHOW_REVIEWS: ${{ inputs.show_reviews }}
         run: node scripts/letterboxd_history.mjs compare
+      # Writes a ZIP to the runner's temp folder. Without it there is nothing to chart, so a
+      # failure ends the job. Never upload it as an artifact.
+      - name: Rebuild the saved library
+        id: library
+        if: steps.owner.outputs.owner == 'true' && inputs.source == 'library'
+        timeout-minutes: 5
+        env:
+          LEBXDBOT_TOKEN: ${{ secrets.LEBXDBOT_TOKEN }}
+          LETTERBOXD_OWNER_IDS: ${{ secrets.LETTERBOXD_OWNER_IDS }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          LETTERBOXD_D1_DATABASE_ID: af478048-65b8-4778-99dd-956a21da532c
+        run: node scripts/letterboxd_history.mjs rebuild
       - name: Build charts and send to Telegram
         env:
           LEBXDBOT_TOKEN: ${{ secrets.LEBXDBOT_TOKEN }}
           TMDB_BEARER_TOKEN: ${{ secrets.TMDB_BEARER_TOKEN }}
           CHAT_ID: ${{ inputs.chat_id }}
           FILE_ID: ${{ inputs.file_id }}
+          LIBRARY_ZIP: ${{ steps.library.outputs.zip }}
           JOB_ID: ${{ inputs.job_id }}
           LETTERBOXD_TOP_N: ${{ inputs.top_n }}
           LETTERBOXD_MIN_RATED: ${{ inputs.min_rated }}

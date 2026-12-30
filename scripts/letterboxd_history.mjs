@@ -1,7 +1,7 @@
 // Runs letterboxd_history.py and sends its messages to the owner's own chat.
-//   is-owner, compare  steps of letterboxd.yml, before the chart step
-//   forget, migrate    library-history.yml
-// The steps that compare, forget and migrate hold CLOUDFLARE_API_TOKEN, which can also
+//   is-owner, compare, rebuild  steps of letterboxd.yml, before the chart step
+//   forget, migrate             library-history.yml
+// The steps that compare, rebuild, forget and migrate hold CLOUDFLARE_API_TOKEN, which can also
 // deploy the worker. Start no other child process here. Logs are public: fixed words only.
 import { spawnSync } from "node:child_process";
 import { appendFileSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
@@ -15,6 +15,9 @@ const SCRIPT = join(dirname(fileURLToPath(import.meta.url)), "letterboxd_history
 const FAILED =
   "<b>Library comparison</b>\nSomething went wrong, so this export was not compared. " +
   "Send the same ZIP again later. Charts are not affected.";
+const REBUILD_FAILED =
+  "<b>Saved library</b>\nSomething went wrong, so no charts were made. " +
+  "Try again later, or send the export ZIP.";
 
 /** Workflow inputs from the event file. A step's env is printed in the public log. */
 function eventInputs(env) {
@@ -49,23 +52,29 @@ export async function main(action, env = process.env) {
     return true;
   }
   if (action === "compare" && !owner) return true;
-  if (!["compare", "forget", "migrate"].includes(action)) throw new Error("action");
+  if (action === "rebuild" && !owner) return false;
+  if (!["compare", "rebuild", "forget", "migrate"].includes(action)) throw new Error("action");
 
   const token = env.LEBXDBOT_TOKEN;
   const dir = mkdtempSync(join(tmpdir(), "library-history-"));
+  // The chart step reads this file later, so it lives outside dir.
+  const libraryDir = action === "rebuild" ? mkdtempSync(join(env.RUNNER_TEMP || tmpdir(), "library-zip-")) : "";
   let result = { ok: false, messages: null };
   try {
     let zipPath = "";
     if (action === "compare") zipPath = await downloadTelegramFile(token, fileId, join(dir, "export.zip"));
+    if (libraryDir) zipPath = join(libraryDir, "export.zip");
     result = runHistory(action, chatId, env, dir, zipPath);
+    if (libraryDir && result.ok) appendFileSync(env.GITHUB_OUTPUT, `zip=${zipPath}\n`);
   } catch {
     console.error("library history: could not read the export");
   } finally {
     rmSync(dir, { recursive: true, force: true });
+    if (libraryDir && !result.ok) rmSync(libraryDir, { recursive: true, force: true });
   }
 
   let sent = true;
-  const messages = result.messages || (action === "compare" ? [FAILED] : []);
+  const messages = result.messages || { compare: [FAILED], rebuild: [REBUILD_FAILED] }[action] || [];
   for (const html of chatId ? messages : []) {
     sent = (await sendTelegramHtml(token, chatId, html, "library history")) && sent;
   }

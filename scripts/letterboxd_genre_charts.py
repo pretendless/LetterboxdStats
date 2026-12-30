@@ -221,6 +221,14 @@ class TelegramProgress:
             )
 
 
+def public_error(err):
+    """A TMDB failure in fixed words. Run logs are public, and an error text can hold the
+    request URL, which holds the film title."""
+    if isinstance(err, urllib.error.HTTPError):
+        return f"HTTP {err.code}"
+    return type(err).__name__
+
+
 def request_json(url):
     req = urllib.request.Request(url, headers={
         "Authorization": f"Bearer {TOKEN}",
@@ -238,7 +246,7 @@ def request_json(url):
             raise
         except (urllib.error.URLError, TimeoutError):
             time.sleep(2 + attempt * 2)
-    raise RuntimeError("TMDB request failed after retries: " + url)
+    raise RuntimeError("TMDB request failed after retries")
 
 def year_of_release(result):
     date = result.get("release_date", "")
@@ -339,7 +347,7 @@ def find_tmdb(name, year, cache):
             time.sleep(0.12)
             return out
         except Exception as e:
-            print(f"Deep-enrich failed for {name} ({year}): {e}")
+            print(f"TMDB details failed for one film: {public_error(e)}")
             existing = {**existing, "deep": True}
             existing.setdefault("countries", [])
             existing.setdefault("companies", [])
@@ -1401,7 +1409,7 @@ def main():
             # Always call: fills new titles and upgrades legacy genre-only cache.
             find_tmdb(name, year, cache)
         except Exception as e:
-            print(f"Error for {name} ({year}): {e}")
+            print(f"TMDB lookup failed for one film: {public_error(e)}")
             if key not in cache:
                 cache[key] = empty_tmdb_entry()
         done += 1

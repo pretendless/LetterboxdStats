@@ -134,6 +134,8 @@ For the Telegram ids in `LETTERBOXD_OWNER_IDS`, the bot also remembers the libra
 - Stored per owner: diary, watched films, ratings, likes, and reviews with their text. The watchlist, lists, comments, and profile details other than the username are not stored.
 - `/forget` deletes the saved history after a confirmation.
 
+The chart workflow can also build the charts from this saved library: `source` = `library` instead of a ZIP. No bot command starts that yet.
+
 For everyone else nothing is stored, and an unset `LETTERBOXD_OWNER_IDS` turns the feature off.
 
 ## Bot profile
@@ -182,8 +184,8 @@ GitHub Actions secrets on this repository:
 | `LEBXDBOT_TOKEN` | Chart workflow `letterboxd.yml` (download the ZIP and send the PNGs) |
 | `WEBHOOK_SECRET` | **Set webhook** |
 | `TMDB_BEARER_TOKEN` | Chart workflow (TMDB Read Access Token, not an API key) |
-| `CLOUDFLARE_API_TOKEN` | **Deploy worker**, **Library history** and the owners' comparison step. Needs Account → D1 → Edit besides the deploy permissions |
-| `CLOUDFLARE_ACCOUNT_ID` | **Deploy worker**, **Library history** and the owners' comparison step |
+| `CLOUDFLARE_API_TOKEN` | **Deploy worker**, **Library history** and the owners' steps of the chart workflow. Needs Account → D1 → Edit besides the deploy permissions |
+| `CLOUDFLARE_ACCOUNT_ID` | **Deploy worker**, **Library history** and the owners' steps of the chart workflow |
 | `LETTERBOXD_OWNER_IDS` | Chart workflow: Telegram ids that get the export comparison, comma-separated. A secret, not a variable |
 | `LEBXD_ACCOUNT_SECRET` | **Letterboxd account**. Same value as on the worker, at least 32 characters |
 | `LEBXD_SESSION_KEY` | **Letterboxd account**. Encrypts saved sign-ins, at least 32 characters. Actions only |
@@ -217,6 +219,12 @@ Export comparison against a local SQLite copy of the schema, with synthetic expo
 ```bash
 pip install -r scripts/requirements-letterboxd.txt
 python3 scripts/test_letterboxd_history.py
+```
+
+Charts from the saved library against charts from the export, with a fake TMDB (about a minute and a half):
+
+```bash
+python3 scripts/test_letterboxd_library.py
 ```
 
 ## Workflows

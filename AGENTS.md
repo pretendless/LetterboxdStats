@@ -30,6 +30,9 @@ This file is for Cursor agents working in this repository. It is not user-facing
 ## Owner export history (D1)
 
 - Module: `scripts/letterboxd_history.py` (ZIP, D1, comparison, copy), run by `scripts/letterboxd_history.mjs`. `letterboxd.yml` runs it in its own steps before the chart step: `is-owner`, then `compare` for owners only. Both have `continue-on-error`, so they cannot stop the charts.
+- `letterboxd.yml` with `source=library` runs `rebuild` instead of `compare`: it writes the saved library as a ZIP in the runner's temp folder, and the chart step reads it from `LIBRARY_ZIP`. The chart scripts do not know the difference. The ZIP has no `profile.csv`, so it can never be compared or saved. Never upload it as an artifact. No bot command starts this yet.
+- Diary and review rows of that ZIP follow Letterboxd's own order (`_row_order`). It decides ties such as two ratings of one film on one day.
+- The chart step's log is public too. `publicStderr` in `letterboxd_genres_run.mjs` passes on code locations and error types only; the full error goes to the chat. Never print a title in the chart scripts.
 - Owners: secret `LETTERBOXD_OWNER_IDS`, comma-separated Telegram ids, empty means nobody. Set it in Actions **and** on worker `t2t-box`. Never commit the ids and never use an Actions *variable*: variables are printed in the public log.
 - Database `letterboxd-film-catalog`, id `af478048-65b8-4778-99dd-956a21da532c`. Tables `owner_export` and `owner_export_change`, from `db/migrations/`. The taste tables `watch`, `rating`, `like`, `review`, `import_batch` have no owner column: never write owner data there.
 - The Worker has no D1 binding. The jobs use the HTTP API with `CLOUDFLARE_API_TOKEN` (needs Account, D1, Edit).
@@ -69,7 +72,7 @@ Secrets:
 - `TMDB_BEARER_TOKEN`
 - `CLOUDFLARE_API_TOKEN` — deploys the worker and reads/writes D1
 - `CLOUDFLARE_ACCOUNT_ID`
-- `LETTERBOXD_OWNER_IDS` — same value as on the worker. Used by the comparison steps of `letterboxd.yml`
+- `LETTERBOXD_OWNER_IDS` — same value as on the worker. Used by the owner steps of `letterboxd.yml`
 - `LEBXD_ACCOUNT_SECRET` — same value as on the worker
 - `LEBXD_SESSION_KEY` — encrypts owner sessions. Actions only; never put it on the worker
 
