@@ -6,6 +6,9 @@ with the owner's previous export in Cloudflare D1, stores the changes, and write
 chat messages to a JSON file. letterboxd_history.mjs runs this and sends them. Only this process and its parent get
 CLOUDFLARE_API_TOKEN.
 
+`rebuild` goes the other way: it writes the saved library as a ZIP that the chart scripts
+read like an export, so the chart step needs neither the token nor the database.
+
 Storage: see db/migrations/0001_owner_export_history.sql. Every statement is keyed by
 owner_id. New rows are staged under a random export_id and stay invisible until one
 UPDATE gives that export its seq. That UPDATE checks that every staged row arrived and
@@ -350,7 +353,7 @@ def forget(db, owner: str) -> bool:
 
 def _saved_exports(db, owner: str) -> list[dict]:
     return db.query(
-        "SELECT export_id, seq, account, zip_sha256, exported_at FROM owner_export "
+        "SELECT export_id, seq, account, zip_sha256, exported_at, change_count FROM owner_export "
         "WHERE owner_id = ?1 AND seq IS NOT NULL ORDER BY seq",
         [owner],
     )
@@ -382,6 +385,21 @@ def _state_after(exports: list[dict], changes: dict[str, list[dict]]) -> dict:
             else:
                 state[row["kind"]][row["item_key"]] = Item(*(row[f] for f in FIELDS))
     return state
+
+
+def load_library(db, owner: str) -> dict | None:
+    """The owner's library after the last saved export, or None when nothing is saved.
+
+    {kind: {item_key: Item}} for every kind in KINDS, the same shape as Snapshot.state.
+    """
+    exports = _saved_exports(db, owner)
+    if not exports:
+        return None
+    changes = _load_changes(db, owner)
+    # /forget may delete rows between the two reads. Never chart a part of a library.
+    if any(len(changes.get(e["export_id"], [])) != e["change_count"] for e in exports):
+        raise DbError("conflict")
+    return _state_after(exports, changes)
 
 
 def _change_rows(old: dict, new: dict) -> list[list]:
@@ -470,6 +488,57 @@ def _save(db, owner: str, snapshot: Snapshot, rows: list[list], seq: int, now: d
         return True
     _drop_stage(db, owner, export_id)
     return False
+
+
+# --- the saved library as a ZIP ---------------------------------------------
+
+_FILM = {"Date": "logged_on", "Name": "name", "Year": "year", "Letterboxd URI": None}
+_ENTRY = {**_FILM, "Rating": "rating", "Rewatch": "rewatch"}
+COLUMNS = {
+    "film": _FILM,
+    "diary": {**_ENTRY, "Tags": "tags", "Watched Date": "watched_on"},
+    "rating": {**_FILM, "Rating": "rating"},
+    "like": _FILM,
+    "review": {**_ENTRY, "Review": "body", "Tags": "tags", "Watched Date": "watched_on"},
+}
+
+
+def _row_order(kind: str, key: str, item: Item) -> tuple:
+    """Row order of a real export, which decides ties such as two ratings on one day.
+
+    Letterboxd sorts diary.csv by watched day and reviews.csv by logged day, then both by
+    entry. boxd.it codes count up in base 62 with the digits 0-9a-zA-Z; swapcase turns
+    that into ASCII order. The other files have no visible order, and none is needed.
+    """
+    day = item.watched_on if kind == "diary" else item.logged_on
+    return day or "", len(key), key.swapcase()
+
+
+def _cell(field: str | None, key: str, item: Item):
+    if field is None:
+        return key
+    value = getattr(item, field)
+    if field == "rewatch":
+        return "Yes" if value else ""
+    if field == "rating" and value is not None:
+        return f"{value:g}"  # 4, not 4.0, as in an export
+    return "" if value is None else value
+
+
+def write_chart_zip(state: dict, path) -> None:
+    """Write the library as the export files that the chart scripts read.
+
+    There is no profile.csv on purpose: read_snapshot refuses such a ZIP, so a rebuilt
+    library can never be saved as a new export.
+    """
+    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as zf:
+        for kind, columns in COLUMNS.items():
+            out = io.StringIO(newline="")
+            writer = csv.writer(out)
+            writer.writerow(columns)
+            for key, item in sorted(state[kind].items(), key=lambda row: _row_order(kind, *row)):
+                writer.writerow([_cell(field, key, item) for field in columns.values()])
+            zf.writestr(FILES[kind], out.getvalue())
 
 
 # --- comparison -------------------------------------------------------------
@@ -822,6 +891,36 @@ def db_note(reason: str) -> str:
     )
 
 
+LIBRARY_HEADER = "<b>Saved library</b>"
+
+
+def library_note(reason: str) -> str:
+    if reason in ACCESS_ERRORS or reason in ("no table", "not configured"):
+        return "The saved library is not set up, so no charts were made. You can still send the export ZIP."
+    if reason == "limit":
+        return (
+            "The library database reached its daily limit, so no charts were made. "
+            "Try again tomorrow, or send the export ZIP."
+        )
+    return "The saved library could not be read, so no charts were made. Try again later, or send the export ZIP."
+
+
+def rebuild(env, owner: str, zip_path, db=None) -> tuple[str, list[str]]:
+    """Write the owner's saved library to zip_path. (public status word, private messages)."""
+    try:
+        state = load_library(db or D1.from_env(env), owner)
+    except NotConfigured as err:
+        return f"failed ({err.args[0]} is missing)", [f"{LIBRARY_HEADER}\n{library_note('not configured')}"]
+    except DbError as err:
+        return f"failed (database: {err.reason})", [f"{LIBRARY_HEADER}\n{library_note(err.reason)}"]
+    if state is None:
+        return "failed (nothing saved)", [
+            f"{LIBRARY_HEADER}\nNothing is saved for this chat yet. Send your full Letterboxd export ZIP first."
+        ]
+    write_chart_zip(state, zip_path)
+    return "rebuilt", []
+
+
 def run(action: str, env, zip_path: str | None = None, db=None) -> tuple[str, list[str]]:
     """(public status word, private messages). Expected failures become a short note."""
     owner = str(env.get("CHAT_ID") or "").strip()
@@ -843,6 +942,8 @@ def run(action: str, env, zip_path: str | None = None, db=None) -> tuple[str, li
             ]
         if owner not in owner_ids(env.get("LETTERBOXD_OWNER_IDS")):
             return "skipped", []
+        if action == "rebuild":
+            return rebuild(env, owner, zip_path, db)
         snapshot = read_snapshot(zip_path)
         return process_export(db or D1.from_env(env), owner, snapshot, env)
     except UnreadableZip:

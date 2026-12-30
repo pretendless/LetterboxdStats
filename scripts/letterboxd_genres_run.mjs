@@ -456,6 +456,29 @@ export function mapScriptError(stderr, stdout, status) {
   return "";
 }
 
+/**
+ * What may go to the public run log from a chart script's stderr: code locations and
+ * error types. Error texts and warnings can quote film titles, ratings or reviews.
+ */
+export function publicStderr(stderr) {
+  const lines = [];
+  for (const line of String(stderr || "").split(/\r?\n/)) {
+    const place = /^ {2}File "([^"]+\.py)", line (\d+), in ([\w<>.]+)$/.exec(line);
+    if (place) lines.push(`  ${place[1].split("/").pop()}:${place[2]} in ${place[3]}`);
+    const type = /^([A-Za-z_][\w.]*(?:Error|Exception|Interrupt|Exit))(?::|$)/.exec(line);
+    if (type) lines.push(type[1]);
+  }
+  return lines.join("\n");
+}
+
+/** Counts and file names from stdout, then the public part of stderr. The chat gets the full reason. */
+function logScript(name, result) {
+  if (result.stdout) process.stdout.write(result.stdout);
+  if (result.status !== 0) console.error(`[letterboxd] ${name} script: exit ${result.status}`);
+  const errors = publicStderr(result.stderr);
+  if (errors) console.error(errors);
+}
+
 export function unmatchedFromWorkdir(workdir, stdout = "") {
   const csvPath = join(workdir, "tmdb_unmatched.csv");
   if (existsSync(csvPath)) {
@@ -665,12 +688,14 @@ export async function main() {
   const token = env("LEBXDBOT_TOKEN");
   const chatId = env("CHAT_ID") || env("INPUT_CHAT_ID");
   const fileId = env("FILE_ID") || env("INPUT_FILE_ID");
+  // An owner's saved library, written by the rebuild step of letterboxd.yml.
+  const libraryZip = env("LIBRARY_ZIP");
   const jobId = env("JOB_ID") || env("INPUT_JOB_ID") || "lb";
   const bearer = env("TMDB_BEARER_TOKEN");
 
   if (!token) throw new Error("LEBXDBOT_TOKEN missing");
   if (!chatId) throw new Error("CHAT_ID missing");
-  if (!fileId) throw new Error("FILE_ID missing");
+  if (!fileId && !libraryZip) throw new Error("FILE_ID missing");
   if (!bearer) {
     await sendTelegramText(
       token,
@@ -682,10 +707,10 @@ export async function main() {
 
   const workdir = join(tmpdir(), `letterboxd-${jobId}`);
   mkdirSync(workdir, { recursive: true });
-  const zipPath = join(workdir, "export.zip");
+  const zipPath = libraryZip || join(workdir, "export.zip");
 
   try {
-    await downloadTelegramFile(token, fileId, zipPath);
+    if (!libraryZip) await downloadTelegramFile(token, fileId, zipPath);
   } catch (err) {
     const msg = `Could not download the ZIP from Telegram: ${err && err.message ? err.message : err}`;
     await sendTelegramText(token, chatId, msg);
@@ -694,8 +719,7 @@ export async function main() {
 
   // 1) Light charts first (no TMDB) — summary + photos.
   const calendar = runPython(CALENDAR_SCRIPT, zipPath, workdir);
-  if (calendar.stdout) process.stdout.write(calendar.stdout);
-  if (calendar.stderr) process.stderr.write(calendar.stderr);
+  logScript("calendar", calendar);
 
   const calendarPngs = existingPngs(workdir, CALENDAR_PNGS);
   if (!calendarPngs.length) {
@@ -703,7 +727,7 @@ export async function main() {
       mapScriptError(calendar.stderr, calendar.stdout, calendar.status) ||
       "Calendar charts were not created. Check diary.csv.";
     await sendTelegramText(token, chatId, mapped);
-    throw new Error(mapped);
+    throw new Error("calendar charts were not created");
   }
 
   const diarySummary = readJsonFile(join(workdir, "diary_summary.json"));
@@ -713,8 +737,7 @@ export async function main() {
 
   // 2) Slow TMDB genre enrichment — script edits one progress message, then genre report + PNGs.
   const genres = runPython(GENRE_SCRIPT, zipPath, workdir);
-  if (genres.stdout) process.stdout.write(genres.stdout);
-  if (genres.stderr) process.stderr.write(genres.stderr);
+  logScript("genre", genres);
 
   const genrePngs = existingPngs(workdir, GENRE_PNGS);
   if (!genrePngs.length) {
@@ -722,7 +745,7 @@ export async function main() {
       mapScriptError(genres.stderr, genres.stdout, genres.status) ||
       "Genre charts were not created. Check TMDB_BEARER_TOKEN and diary.csv.";
     await sendTelegramText(token, chatId, mapped);
-    throw new Error(mapped);
+    throw new Error("genre charts were not created");
   }
 
   const unmatched = unmatchedFromWorkdir(workdir, genres.stdout);
