@@ -1776,8 +1776,8 @@ def chart_viewing_pace_stack(
 
     colors: {group: color} from the bottom of a column to its top, or a function that makes it
     from the groups shown. legend_columns: a fixed legend, as the groups in each of its columns.
-    It lists them all, also those without views in the window. Returns the title, or "" without a chart: fewer than two steps, or no
-    view with a group to show.
+    It lists them all, also those without views in the window. Returns the title, or
+    "" without a chart: fewer than two steps, or no view with a group to show.
     """
     pace = viewing_pace(df, months, span_start, span_end, by)
     if pace is None or len(pace["keys"]) < 2:
