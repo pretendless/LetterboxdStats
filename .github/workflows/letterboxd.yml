@@ -213,6 +213,13 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           LETTERBOXD_D1_DATABASE_ID: af478048-65b8-4778-99dd-956a21da532c
         run: node scripts/letterboxd_history.mjs rebuild
+      # Only when the chart step has an earlier library to compare with. Without ffmpeg that step
+      # sends pictures.
+      - name: Install ffmpeg
+        if: (inputs.source == 'library' || steps.compare.outputs.compared == 'true') && steps.previous.outputs.zip != ''
+        continue-on-error: true
+        timeout-minutes: 4
+        run: bash scripts/install_ffmpeg.sh
       # Every run, for everyone: the films TMDB already described, as a file for the chart step.
       # Without it the charts ask TMDB for every film. It never opens a ZIP.
       - name: Load the film cache
@@ -230,9 +237,11 @@ jobs:
           CHAT_ID: ${{ inputs.chat_id }}
           FILE_ID: ${{ inputs.file_id }}
           LIBRARY_ZIP: ${{ steps.library.outputs.zip }}
-          # Not read yet. Empty for a ZIP that was not saved as the next state of that library:
-          # the first, someone else's, a repeated or an older one.
+          # What the charts are animated from. Empty for a ZIP that was not saved as the next state
+          # of that library: the first, someone else's, a repeated or an older one.
           PREVIOUS_LIBRARY_ZIP: ${{ (inputs.source == 'library' || steps.compare.outputs.compared == 'true') && steps.previous.outputs.zip || '' }}
+          # "off" sends owners plain pictures, as everyone else gets.
+          LETTERBOXD_ANIMATIONS: "on"
           JOB_ID: ${{ inputs.job_id }}
           LETTERBOXD_TOP_N: ${{ inputs.top_n }}
           LETTERBOXD_MIN_RATED: ${{ inputs.min_rated }}

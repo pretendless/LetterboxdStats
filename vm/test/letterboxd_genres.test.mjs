@@ -48,6 +48,8 @@ import {
   escapeHtml,
   formatTelegramError,
   mapScriptError,
+  sendAlbums,
+  sendCaptionedPhotos,
   telegramFetch,
   unmatchedFromWorkdir,
 } from "../../scripts/letterboxd_genres_run.mjs";
@@ -1240,6 +1242,40 @@ test("telegramFetch is one-shot and labels failures", async () => {
     assert.equal(calls, 1);
   } finally {
     globalThis.fetch = previous;
+  }
+});
+
+test("animations and albums work for any charts, however many there are", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "albums-"));
+  const names = Array.from({ length: 34 }, (_, i) => `new_chart_${i}.png`);
+  for (const name of names) writeFileSync(join(dir, name), name);
+  writeFileSync(join(dir, "clip.mp4"), "video");
+  const captions = Object.fromEntries(names.map((name) => [name, `Chart <${name}>`]));
+  const clip = { path: join(dir, "clip.mp4"), changed: 0, new: 0, gone: 2, width: 10, height: 20, duration: 10 };
+  const real = globalThis.fetch;
+  let sent = [];
+  globalThis.fetch = async (url, { body }) => {
+    const media = body.get("media");
+    const shown = media ? JSON.parse(media).map((m) => body.get(m.media.replace("attach://", "")).name) : [body.get("photo")?.name];
+    sent.push([url.split("/").pop(), ...shown]);
+    return Response.json({ ok: true });
+  };
+  try {
+    for (const [count, sizes] of [[0, []], [1, [1]], [2, [2]], [10, [10]], [11, [10, 1]], [30, [10, 10, 10]], [34, [10, 10, 10, 4]]]) {
+      sent = [];
+      assert.deepEqual(await sendAlbums("t", 1, dir, names.slice(0, count), captions), []);
+      assert.deepEqual(sent.map(([method, ...shown]) => shown.length), sizes);
+      assert.deepEqual(sent.map(([method]) => method), sizes.map((n) => (n > 1 ? "sendMediaGroup" : "sendPhoto")));
+      assert.deepEqual(sent.flatMap(([, ...shown]) => shown), names.slice(0, count));
+    }
+    // A clip whose file is gone is a picture. So is a chart without a clip.
+    sent = [];
+    const clips = { [names[0]]: clip, [names[2]]: { ...clip, path: join(dir, "gone.mp4") } };
+    const result = await sendCaptionedPhotos("t", 1, dir, names.slice(0, 3), captions, clips, "1 May 2026");
+    assert.deepEqual(result, { sent: 3, failed: [], animated: [names[0]], total: 3 });
+    assert.deepEqual(sent, [["sendAnimation", undefined], ["sendPhoto", names[1]], ["sendPhoto", names[2]]]);
+  } finally {
+    globalThis.fetch = real;
   }
 });
 

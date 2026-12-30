@@ -280,7 +280,7 @@ def step_of(keys) -> tuple | None:
 
 @dataclass
 class Change:
-    changed: int  # rows of both charts with another value
+    changed: int  # rows of both charts with another value; of columns over time, those with another total
     new: int
     gone: int
 
@@ -385,6 +385,8 @@ class Morph:
         for tag in (self.a.steps | self.b.steps).keys():
             keys = [set(side.steps.get(tag, ())) for side in (self.a, self.b)]
             self.runs[tag] = sorted(keys[0] | keys[1]), keys[0] & keys[1]
+        # A group that joins a top 10 recolors old columns. The count is of columns with another total.
+        self.change.changed -= sum(self.stacked_over_time(row[0]) and self.total(self.a, row) == self.total(self.b, row) for row in self.changed)
         self.comparable = all(self.same_step(tag) for tag in self.runs)
         self.apart = {tag[0] for tag, (_, shared) in self.runs.items() if not shared}
         self.sliding = {tag[0] for tag, (keys, shared) in self.runs.items() if shared and self.slides(tag, keys, shared)}
@@ -393,6 +395,14 @@ class Morph:
                          min(self.b.span(r, "x0", "x1")[0] for r in self.b.boxes if r[0] == n)) for n in self.sliding}
         self.ranks = [self.rank(side) for side in (self.a, self.b)]
         self.plan()
+
+    def stacked_over_time(self, number: int) -> bool:
+        return (number, "columns", ()) in self.runs
+
+    def total(self, side: _Side, row) -> float:
+        """The height of a column, or the value of a point."""
+        boxes = side.boxes[row]
+        return round(sum(p["value"][1] for p in boxes) if self.stacked_over_time(row[0]) else boxes[0]["value"], 3)
 
     def same_step(self, tag) -> bool:
         """Months cannot turn into weeks. Points with gaps between them, such as days with a rating, have no step."""
@@ -791,10 +801,8 @@ class Morph:
         old, new = ({tag[1]: part["s"].strip("()") for tag, part in side.rows[row].items() if part["kind"] == "text"} for side in (self.a, self.b))
         shown = "count" if "count" in new else "mean"
         old, new = old.get(shown, ""), new.get(shown, "")
-        columns = (row[0], "columns", ()) in self.runs
-        if row in self.changed and (not new or columns and not old):  # a point or column without a label
-            total = lambda side: sum(p["value"][1] for p in side.boxes[row]) if columns else side.boxes[row][0]["value"]
-            old, new = (f"{round(total(side), 3):g}" for side in (self.a, self.b))
+        if row in self.changed and (not new or self.stacked_over_time(row[0]) and not old):  # a point or column without a label
+            old, new = (f"{self.total(side, row):g}" for side in (self.a, self.b))
         if old != new and all(NUMBER.fullmatch(v) for v in (old, new)):
             gain = float(new) - float(old)
             marks.append((f"{'+' if gain > 0 else '−'}{abs(gain):.{len(new.partition('.')[2])}f}", UP if gain > 0 else DOWN))

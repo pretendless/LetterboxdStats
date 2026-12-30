@@ -159,7 +159,9 @@ For the Telegram ids in `LETTERBOXD_OWNER_IDS`, the bot also remembers the libra
 - Stored per owner: diary, watched films, ratings, likes, and reviews with their text. The watchlist, lists, comments, and profile details other than the username are not stored.
 - `/forget` deletes the saved history and the RSS entries after a confirmation.
 
-`/charts` builds the charts from this saved library, without a new ZIP. It asks the same questions as after a ZIP. If nothing is saved yet, it asks for a full export ZIP. These runs are not compared with anything.
+`/charts` builds the charts from this saved library, without a new ZIP. It asks the same questions as after a ZIP. If nothing is saved yet, it asks for a full export ZIP. The text comparison comes only with a ZIP.
+
+When something changed since the owner's last `/charts` or full ZIP, the charts it changed come as short animations without sound, from the earlier chart to the new one. The caption says what happened, for example `Since 20 December 2026: 3 changed, 1 new, 1 left`. Charts that did not change come as pictures, and the sharp pictures of the animated ones follow in albums. Both charts are drawn with the settings of this run. An animation that could not be made in time, or that Telegram refused, is a picture as well. There are no animations for the first export, for a ZIP exported before the last feed check, or when nothing changed. To turn them off, set `LETTERBOXD_ANIMATIONS` to `"off"` in `.github/workflows/letterboxd.yml`.
 
 Between two exports the bot adds new diary entries from the owner's public Letterboxd RSS feed. It reads the feed only when the owner sends `/charts`. The username comes from the last export. Before the charts, the bot says when the last full export was made, when the feed was last read successfully, and how many entries it added. If the feed could not be read this time, it says so and uses what is saved.
 
@@ -283,6 +285,12 @@ Chart animation: redrawing every chart from its parts, moving rows, sliding days
 python3 scripts/test_letterboxd_animation.py
 ```
 
+The whole chart job with animations: what an owner gets, what everyone else gets, and every way back to pictures, with a local stand-in for Telegram (about eight minutes, needs Node.js and ffmpeg):
+
+```bash
+python3 scripts/test_letterboxd_animations.py
+```
+
 Film cache: chart runs with and without it, against a local server and a fake TMDB (about three minutes):
 
 ```bash
@@ -304,4 +312,4 @@ Layout:
 - `worker/` — webhook and wizard, then `workflow_dispatch` of `letterboxd.yml`.
 - `vm/letterboxd_genres.js` — wizard steps and date parsing.
 - `db/migrations/` — D1 tables for the export comparison, the RSS entries, and the film cache.
-- `scripts/` — calendar charts, TMDB charts, the export comparison, the RSS check, and the film cache. The job sends PNGs with `LEBXDBOT_TOKEN`.
+- `scripts/` — calendar charts, TMDB charts, the export comparison, the RSS check, the film cache, and the animations. The job sends the charts with `LEBXDBOT_TOKEN`.

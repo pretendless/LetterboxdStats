@@ -4,6 +4,7 @@ import { mkdirSync, readFileSync, writeFileSync, existsSync, readdirSync } from 
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { tmpdir } from "node:os";
+import { changeText, chartCommand, endAnimations, makeAnimations, startAnimations } from "./letterboxd_animations.mjs";
 
 // Genre PNGs: viewing pace (it needs TMDB, so it cannot go with the other pace charts) → watches → higher rating → (lower rating) → release decade → watch year.
 export const GENRE_PNGS = [
@@ -135,10 +136,25 @@ export function formatTelegramError(err) {
   return parts.join(" | cause: ");
 }
 
-/** One-shot Bot API fetch; wraps failures with step label (no retries). */
+/** A run with animations sends more, so after HTTP 429 it waits as long as Telegram asks, once per message. */
+const flood = { wait: false, maxSeconds: 300 };
+
+async function secondsToWait(res) {
+  if (!flood.wait || res.status !== 429) return 0;
+  const body = await res.clone().json().catch(() => null);
+  const seconds = Number(body && body.parameters && body.parameters.retry_after);
+  return seconds > 0 && seconds <= flood.maxSeconds ? seconds : 0;
+}
+
+/** One-shot Bot API fetch; wraps failures with step label (no retries, except after 429 with animations). */
 export async function telegramFetch(url, options, meta = {}) {
   const label = meta.label || "telegram";
   try {
+    const res = await fetch(url, options);
+    const seconds = await secondsToWait(res);
+    if (!seconds) return res;
+    console.error("[letterboxd] HTTP 429, waiting");
+    await new Promise((resolve) => setTimeout(resolve, seconds * 1000));
     return await fetch(url, options);
   } catch (err) {
     const detail = formatTelegramError(err);
@@ -557,6 +573,68 @@ async function sendTelegramPhoto(token, chatId, filePath, filename, caption = ""
   return true;
 }
 
+/** An MP4 without sound: Telegram plays it like a GIF. False when it was not accepted. */
+async function sendTelegramAnimation(token, chatId, clip, caption) {
+  try {
+    const form = new FormData();
+    form.set("chat_id", String(chatId));
+    form.set("caption", caption);
+    form.set("parse_mode", "HTML");
+    form.set("disable_notification", "true");
+    for (const name of ["width", "height", "duration"]) form.set(name, String(clip[name]));
+    form.set("animation", new Blob([readFileSync(clip.path)], { type: "video/mp4" }), "chart.mp4");
+    const res = await telegramFetch(
+      telegramApi(token, "sendAnimation"),
+      { method: "POST", body: form },
+      { label: "sendAnimation" },
+    );
+    if (!res.ok) console.error(`[letterboxd] sendAnimation HTTP ${res.status}`);
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
+const ALBUM_SIZE = 10;
+
+/** One message with 2 to 10 photos. False when it was not accepted. */
+async function sendTelegramAlbum(token, chatId, workdir, names, captions) {
+  try {
+    const form = new FormData();
+    form.set("chat_id", String(chatId));
+    const media = names.map((name, i) => ({
+      type: "photo",
+      media: `attach://photo${i}`,
+      caption: chartCaption(captions, name),
+      parse_mode: "HTML",
+    }));
+    form.set("media", JSON.stringify(media));
+    names.forEach((name, i) => {
+      form.set(`photo${i}`, new Blob([readFileSync(join(workdir, name))], { type: "image/png" }), name);
+    });
+    const res = await telegramFetch(
+      telegramApi(token, "sendMediaGroup"),
+      { method: "POST", body: form },
+      { label: "sendMediaGroup" },
+    );
+    if (!res.ok) console.error(`[letterboxd] sendMediaGroup HTTP ${res.status}`);
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
+/** The pictures of the charts that went out as animations. Returns what could not be sent. */
+export async function sendAlbums(token, chatId, workdir, names, captions) {
+  const failed = [];
+  for (let i = 0; i < names.length; i += ALBUM_SIZE) {
+    const album = names.slice(i, i + ALBUM_SIZE);
+    if (album.length > 1 && (await sendTelegramAlbum(token, chatId, workdir, album, captions))) continue;
+    failed.push(...(await sendCaptionedPhotos(token, chatId, workdir, album, captions)).failed);
+  }
+  return failed;
+}
+
 async function sendTelegramDocument(token, chatId, filePath, filename, caption = "") {
   const bytes = readFileSync(filePath);
   const form = new FormData();
@@ -575,15 +653,29 @@ async function sendTelegramDocument(token, chatId, filePath, filename, caption =
   return res.ok;
 }
 
+function chartCaption(captions, name) {
+  return captions[name] ? `<i>${escapeHtml(captions[name])}</i>` : "";
+}
+
 /**
  * Send charts one-by-one. On failure: log + notify that file, then continue
  * the rest of the batch (no retries — one ECONNRESET must not drop everything after).
+ * clips: animations that take the place of their picture, unless Telegram refuses them.
  */
-async function sendCaptionedPhotos(token, chatId, workdir, names, captions) {
+export async function sendCaptionedPhotos(token, chatId, workdir, names, captions, clips = {}, since = "") {
   let sent = 0;
   const failed = [];
+  const animated = [];
   for (const name of names) {
-    const caption = captions[name] ? `<i>${escapeHtml(captions[name])}</i>` : "";
+    const caption = chartCaption(captions, name);
+    if (clips[name]) {
+      const text = `${caption}\n${escapeHtml(changeText(since, clips[name]))}`;
+      if (await sendTelegramAnimation(token, chatId, clips[name], text)) {
+        sent += 1;
+        animated.push(name);
+        continue;
+      }
+    }
     try {
       const ok = await sendTelegramPhoto(token, chatId, join(workdir, name), name, caption);
       if (!ok) {
@@ -620,7 +712,7 @@ async function sendCaptionedPhotos(token, chatId, workdir, names, captions) {
       }
     }
   }
-  return { sent, failed, total: names.length };
+  return { sent, failed, animated, total: names.length };
 }
 
 export async function downloadTelegramFile(token, fileId, destPath) {
@@ -670,8 +762,8 @@ async function notifySendFailure(token, chatId, phase, err) {
   }
 }
 
-function runPython(script, zipPath, workdir) {
-  const result = spawnSync("python3", [script, zipPath], {
+function runPython(args, workdir) {
+  const result = spawnSync("python3", args, {
     cwd: workdir,
     encoding: "utf8",
     env: {
@@ -722,8 +814,27 @@ export async function main() {
     throw err;
   }
 
+  // Null for everyone but an owner whose library was saved before.
+  const animations = startAnimations({
+    before: env("PREVIOUS_LIBRARY_ZIP"),
+    after: zipPath,
+    saved: Boolean(libraryZip),
+    workdir,
+    setting: env("LETTERBOXD_ANIMATIONS"),
+  });
+  flood.wait = Boolean(animations);
+  try {
+    await sendCharts(token, chatId, zipPath, workdir, animations);
+  } finally {
+    endAnimations(animations);
+  }
+}
+
+async function sendCharts(token, chatId, zipPath, workdir, animations) {
+  const since = animations ? animations.dates[0] : "";
+
   // 1) Light charts first (no TMDB) — summary + photos.
-  const calendar = runPython(CALENDAR_SCRIPT, zipPath, workdir);
+  const calendar = runPython(chartCommand(animations, CALENDAR_SCRIPT, zipPath), workdir);
   logScript("calendar", calendar);
 
   const calendarPngs = existingPngs(workdir, CALENDAR_PNGS);
@@ -736,12 +847,14 @@ export async function main() {
   }
 
   const diarySummary = readJsonFile(join(workdir, "diary_summary.json"));
+  const captions = { ...calendarCaptions(diarySummary || {}), ...GENRE_CAPTIONS };
   await sendTelegramHtml(token, chatId, buildCalendarReportHtml(diarySummary || {}));
-  await sendCaptionedPhotos(token, chatId, workdir, calendarPngs, calendarCaptions(diarySummary || {}));
+  const calendarClips = makeAnimations(animations, CALENDAR_SCRIPT, workdir);
+  const { animated } = await sendCaptionedPhotos(token, chatId, workdir, calendarPngs, captions, calendarClips, since);
   await sendTelegramText(token, chatId, calendarReadyText());
 
   // 2) Slow TMDB genre enrichment — script edits one progress message, then genre report + PNGs.
-  const genres = runPython(GENRE_SCRIPT, zipPath, workdir);
+  const genres = runPython(chartCommand(animations, GENRE_SCRIPT, zipPath), workdir);
   logScript("genre", genres);
 
   const genrePngs = existingPngs(workdir, GENRE_PNGS);
@@ -750,6 +863,7 @@ export async function main() {
       mapScriptError(genres.stderr, genres.stdout, genres.status) ||
       "Genre charts were not created. Check TMDB_BEARER_TOKEN and diary.csv.";
     await sendTelegramText(token, chatId, mapped);
+    await sendAlbums(token, chatId, workdir, animated, captions);
     throw new Error("genre charts were not created");
   }
 
@@ -773,19 +887,17 @@ export async function main() {
       console.error(`[letterboxd] CONTINUE after fail: ${label}: ${detail}`);
     }
   }
-  const photoResult = await sendCaptionedPhotos(
-    token,
-    chatId,
-    workdir,
-    genrePngs,
-    { ...GENRE_CAPTIONS, ...(genreSummary && genreSummary.pace_titles) },
-  );
+  Object.assign(captions, genreSummary && genreSummary.pace_titles);
+  const genreClips = makeAnimations(animations, GENRE_SCRIPT, workdir);
+  const photoResult = await sendCaptionedPhotos(token, chatId, workdir, genrePngs, captions, genreClips, since);
   if (photoResult.failed.length) {
     batchFailures.push(...photoResult.failed);
     console.error(
       `[letterboxd] genre PNGs sent ${photoResult.sent}/${photoResult.total}; failed: ${photoResult.failed.join("; ")}`,
     );
   }
+
+  batchFailures.push(...(await sendAlbums(token, chatId, workdir, [...animated, ...photoResult.animated], captions)));
 
   // Search-keyword film lists after every chart PNG (skip when none were requested).
   const searchPayload = readJsonFile(join(workdir, "search_keyword_lists.json"));
