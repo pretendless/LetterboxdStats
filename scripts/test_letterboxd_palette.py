@@ -25,6 +25,7 @@ from letterboxd_palette import (
     RATING_VMIN,
     categorical_colors,
     categorical_positions,
+    country_color_map,
     genre_spectrum_color_map,
     genres_in_spectrum_order,
     oklab_to_srgb,
@@ -290,6 +291,22 @@ def test_genre_spectrum_color_map_stable_across_subsets():
     assert genre_spectrum_color_map([]) == {}
 
 
+def test_country_colors_stay_and_never_meet() -> None:
+    common = ["United States of America", "United Kingdom", "France", "Japan", "Italy"]
+    rare = ["Georgia", "Iran", "Senegal", "Chile", "Iceland"]
+    colors = country_color_map([*common, *rare])
+    assert len(set(colors.values())) == 10
+    # A known country keeps its color whatever else is in the chart. A rare one moves only when its place is taken.
+    for name in common:
+        assert country_color_map([name, "Peru"])[name] == colors[name]
+    assert country_color_map(reversed([*common, *rare])) == colors
+    assert len(set(country_color_map([f"Land {n}" for n in range(24)]).values())) == 24
+    # Red to violet, bottom to top, like the genres.
+    ordered = categorical_colors(24)[::-1]
+    places = [ordered.index(color) for color in colors.values()]
+    assert places == sorted(places)
+
+
 def test_brand_mark_hexes_match_logo_circles():
     """Outside-bar ♥/≡ and Top review ★/½ use Letterboxd brand logo hexes."""
     from letterboxd_palette import MARK_LIKE_HEX, MARK_REVIEW_HEX, MARK_STAR_HEX
@@ -366,6 +383,7 @@ if __name__ == "__main__":
     test_discrete_ranks_use_logo_knots_then_even_midpoints()
     test_rating_scale_uses_full_range_and_same_anchors()
     test_genre_spectrum_color_map_stable_across_subsets()
+    test_country_colors_stay_and_never_meet()
     test_brand_mark_hexes_match_logo_circles()
     test_inset_panel_uses_undated_charcoal_gradient()
     print("ok")

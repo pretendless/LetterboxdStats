@@ -313,6 +313,15 @@ class _Side:
                 self.rows.setdefault(row_of(tag), {})[tag] = part
         self.boxes = {row: [p for t, p in parts.items() if t[1] in ("bar", "segment", "point")] for row, parts in self.rows.items()}
         self.boxes = {row: parts for row, parts in self.boxes.items() if parts}
+        # The steps of every chart over time: of a line or area, and of stacked columns by day, week or month.
+        self.steps = {tag: part["keys"] for tag, part in self.parts.items() if tag[1] == "path"}
+        columns: dict[int, set] = {}
+        for tag in self.parts:
+            if tag[1] == "segment" and row_of(tag):
+                columns.setdefault(tag[0], set()).add(tag[2][0])
+        for number, keys in columns.items():
+            if all(isinstance(key, str) and len(key) > 4 for key in keys) and step_of(keys := sorted(keys)) and not self.horizontal(number):
+                self.steps[number, "columns", ()] = keys
 
     def horizontal(self, number: int) -> bool:
         """Do the bars of this chart start at its left edge?"""
@@ -373,27 +382,29 @@ class Morph:
         self.change = Change(len(self.changed), len(self.new), len(self.gone))
         self.same = not (self.changed or self.new or self.gone) and self.a.lists() == self.b.lists()
         self.runs = {}
-        for tag in (self.a.parts | self.b.parts).keys():
-            if tag[1] == "path":
-                keys = [set(side.parts[tag]["keys"]) if tag in side.parts else set() for side in (self.a, self.b)]
-                self.runs[tag] = sorted(keys[0] | keys[1]), keys[0] & keys[1]
+        for tag in (self.a.steps | self.b.steps).keys():
+            keys = [set(side.steps.get(tag, ())) for side in (self.a, self.b)]
+            self.runs[tag] = sorted(keys[0] | keys[1]), keys[0] & keys[1]
         self.comparable = all(self.same_step(tag) for tag in self.runs)
         self.apart = {tag[0] for tag, (_, shared) in self.runs.items() if not shared}
         self.sliding = {tag[0] for tag, (keys, shared) in self.runs.items() if shared and self.slides(tag, keys, shared)}
+        # Where the first picture ends and the second one begins, for the charts that slide.
+        self.ends = {n: (max(self.a.span(r, "x0", "x1")[1] for r in self.a.boxes if r[0] == n),
+                         min(self.b.span(r, "x0", "x1")[0] for r in self.b.boxes if r[0] == n)) for n in self.sliding}
         self.ranks = [self.rank(side) for side in (self.a, self.b)]
         self.plan()
 
     def same_step(self, tag) -> bool:
         """Months cannot turn into weeks. Points with gaps between them, such as days with a rating, have no step."""
-        a, b = (step_of(side.parts[tag]["keys"]) if tag in side.parts else None for side in (self.a, self.b))
+        a, b = (step_of(side.steps[tag]) if tag in side.steps else None for side in (self.a, self.b))
         return a is None or b is None or a[0] == b[0] and (None in (a[1], b[1]) or a[1] == b[1])
 
     def slides(self, tag, keys: list, shared: set) -> bool:
         """Is it a window, such as the last 12 months, that lost its oldest points and got new ones at the end?"""
         first, last = keys.index(min(shared)), keys.index(max(shared))
         lost, came = keys[:first], keys[last + 1 :]
-        return bool(lost and came) and lost == [k for k in keys if k not in self.b.parts[tag]["keys"]] and came == [
-            k for k in keys if k not in self.a.parts[tag]["keys"]]
+        return bool(lost and came) and lost == [k for k in keys if k not in self.b.steps[tag]] and came == [
+            k for k in keys if k not in self.a.steps[tag]]
 
     def rank(self, side: _Side) -> dict:
         """The place of every bar of the horizontal charts, from the top."""
@@ -434,17 +445,23 @@ class Morph:
         return lerp(x0, x1, share), lerp(y0, y1, share)
 
     def beyond(self, side: _Side, other: _Side, row, shared: list) -> tuple[float, float]:
-        """Where a point outside a window would be: as many steps from the edge as in the other picture."""
-        at = lambda s, r: s.boxes[r][0]["x"]
+        """Where a point or column outside a window would be: as many steps from the edge as in the other picture."""
+        at = lambda s, r: sum(s.span(r, "x0", "x1")) / 2
         edge = min(shared) if row < min(shared) else max(shared)
         steps = []
         for s in (side, other):
             first, *_, last = sorted(at(s, r) for r in s.boxes if r[0] == row[0])
             steps.append((last - first) / (len([r for r in s.boxes if r[0] == row[0]]) - 1))
         scale = steps[0] / steps[1]
-        frame, (low, high) = side.frames[row[0]], side.frames[row[0]]["y"]
-        height = (other.boxes[row][0]["value"] - low) / (high - low)
-        return at(side, edge) + (at(other, row) - at(other, edge)) * scale, lerp(frame["y0"], frame["y1"], height)
+        x = at(side, edge) + (at(other, row) - at(other, edge)) * scale
+        return x, self.level(side, other, row[0], other.span(row, "y0", "y1")[1])
+
+    def level(self, side: _Side, other: _Side, number: int, y: float) -> float:
+        """The height in one picture that has the value of height y in the other."""
+        here, there = side.frames[number], other.frames[number]
+        value = lerp(*there["y"], (y - there["y0"]) / (there["y1"] - there["y0"]))
+        low, high = here["y"]
+        return lerp(here["y0"], here["y1"], (value - low) / (high - low))
 
     def ghost(self, tag, part: dict, side: _Side, other: _Side) -> dict:
         """The part of the other picture as it would stand in this one."""
@@ -466,6 +483,9 @@ class Morph:
             along, across = ("x", "y") if self.horizontal[number] else ("y", "x")
             if row not in side.boxes:  # a new column opens between its neighbors
                 x = self.anchor(side, other, row)[0] or (part["x0"] + part["x1"]) / 2
+                if number in self.sliding:  # a column of a window waits outside it, or leaves, as it is
+                    half = (part["x1"] - part["x0"]) / 2
+                    return ghost | dict(x0=x - half, x1=x + half, **{k: self.level(side, other, number, part[k]) for k in ("y0", "y1")})
                 return ghost | dict(x0=x, x1=x, y0=frame["y0"], y1=frame["y0"])
             pieces = sorted((p[along + "0"], n, t) for n, (t, p) in enumerate(other.rows[row].items()) if t[1] == name)
             below = [side.parts[t] for start, _, t in pieces if start < part[along + "0"] + 1e-6 and t != tag and t in side.parts]
@@ -501,7 +521,7 @@ class Morph:
                 part.tone = DIM_ROW
             same_look = a.get("s") == b.get("s") and np.array_equal(a.get("color"), b.get("color")) and a.get("size") == b.get("size")
             same_image = a["kind"] != "sprite" or np.array_equal(a["image"], b["image"])
-            part.still = not fade and shift < 0.01 and same_look and same_image and b["kind"] != "path" and (part.layer[0] < 2 or self.outside(b))
+            part.still = not fade and shift < 0.01 and same_look and same_image and b["kind"] not in ("path", "dash") and (part.layer[0] < 2 or self.outside(b))
             self.order.append(part)
         moving = {row_of(part.tag) for part in self.order if not part.still}
         for part in self.order:  # a resting label would vanish under its own growing bar
@@ -584,14 +604,12 @@ class Morph:
         return text.get_window_extent(self.renderer)
 
     def plot(self, number: int, t: float, dot: float = 0) -> Bbox:
-        """Where lines and dots may be. A step of a long window is smaller than the margin of the plot,
-        so the last frame ends at the first point that stays, and the first frame at the last old one."""
+        """Where lines, dots and columns may be. A step of a long window is smaller than the margin of the plot,
+        so the last frame begins at the first point that stays, and the first frame ends at the last old one."""
         a, b = (dict(side.frames[number]) for side in (self.a, self.b))
         if number in self.sliding:
-            points = [[p for row, (p, *_) in side.boxes.items() if row[0] == number] for side in (self.a, self.b)]
             radius = dot * self.renderer.dpi / 144 + 1 if dot else 0
-            a["x1"] = max(p["x"] for p in points[0]) + radius
-            b["x0"] = min(p["x"] for p in points[1]) - radius
+            a["x1"], b["x0"] = self.ends[number][0] + radius, self.ends[number][1] - radius
         return Bbox.from_extents(*(lerp(a[k], b[k], t) for k in ("x0", "y0", "x1", "y1")))
 
     def dot(self, x, y, color, size, alpha=1.0, inside: Bbox | None = None) -> None:
@@ -614,7 +632,7 @@ class Morph:
             x, y = np.array(self.anchor(self.a, self.b, row)) * (1 - t) + np.array(self.anchor(self.b, self.a, row)) * t
             floor = lerp(self.a.frames[row[0]]["y0"], self.b.frames[row[0]]["y0"], t)
             return ease(fresh / 0.45) * min(1.0, max(0.0, (y - floor) / (24 * self.unit)))
-        if row and kind == "box" and part.tag[1] != "tickmark":
+        if row and kind == "box" and part.tag[1] != "tickmark" and part.tag[0] not in self.apart:
             return 1.0  # it grows
         if kind == "dot" and part.tag[0] not in self.apart:
             return 1.0 if part.tag[0] in self.sliding else min(1.0, 5 * fresh)
@@ -626,7 +644,7 @@ class Morph:
             row = row_of(part.tag) if part else None
             stacked = part is not None and part.tag[1] in ("bar", "segment")
             if pieces and (not stacked or row != group):
-                self.stack(pieces, group[0])
+                self.stack(pieces, group[0], t)
                 pieces = []
             if part is None:
                 break
@@ -640,7 +658,7 @@ class Morph:
             now = {k: lerp(a[k], b[k], t) for k in PLACES if k in b}
             color = now.get("color", 0) * part.tone
             which = part.tag[2][0] if part.tag[1] in ("grid", "tick", "tickmark") and not row else "x" if part.tag[0] in self.sliding and row else ""
-            if part.fade and which and part.tag[1] in ("grid", "tick", "tickmark", "name"):  # its place is outside the plot for now
+            if part.fade and which and part.tag[1] in ("grid", "tick", "tickmark", "name", "count"):  # its place is outside the plot for now
                 if not self.inside(part.tag[0], which, now[which] if which in now else (now[which + "0"] + now[which + "1"]) / 2, t):
                     continue
             if stacked:
@@ -675,9 +693,12 @@ class Morph:
         name = min(p["left"] for r, parts in side.rows.items() if r[0] == row[0] for p in parts.values() if p["kind"] == "text")
         self.paint(min(name - 4 * self.unit, lerp(a["x0"], b["x0"], t) + 1), y - half, lerp(a["x1"], b["x1"], t), y + half, to_rgb(BG), 0.92 * np.sin(np.pi * t) ** 0.5 * alpha)
 
-    def stack(self, pieces: list, number: int) -> None:
+    def stack(self, pieces: list, number: int, t: float) -> None:
         """Touching pieces of one bar. Each is painted from the start of the bar and the earlier ones cover it, so no seam shows."""
         along = "x" if self.horizontal[number] else "y"
+        if number in self.sliding:
+            plot = self.plot(number, t)
+            pieces = [(now | dict(x0=max(now["x0"], plot.x0), x1=min(now["x1"], plot.x1)), *look) for now, *look in pieces]
         pieces = [p for p in pieces if p[0][along + "1"] - p[0][along + "0"] > 0.01 and p[0]["x1"] - p[0]["x0"] > 0.01]
         if not pieces:
             return
@@ -770,8 +791,10 @@ class Morph:
         old, new = ({tag[1]: part["s"].strip("()") for tag, part in side.rows[row].items() if part["kind"] == "text"} for side in (self.a, self.b))
         shown = "count" if "count" in new else "mean"
         old, new = old.get(shown, ""), new.get(shown, "")
-        if not new and row in self.changed:  # a point without a label
-            old, new = (f"{side.boxes[row][0]['value']:g}" for side in (self.a, self.b))
+        columns = (row[0], "columns", ()) in self.runs
+        if row in self.changed and (not new or columns and not old):  # a point or column without a label
+            total = lambda side: sum(p["value"][1] for p in side.boxes[row]) if columns else side.boxes[row][0]["value"]
+            old, new = (f"{round(total(side), 3):g}" for side in (self.a, self.b))
         if old != new and all(NUMBER.fullmatch(v) for v in (old, new)):
             gain = float(new) - float(old)
             marks.append((f"{'+' if gain > 0 else '−'}{abs(gain):.{len(new.partition('.')[2])}f}", UP if gain > 0 else DOWN))
@@ -796,7 +819,7 @@ class Morph:
             y = max([y, *(p["top"] for p in texts)]) + 7 * self.unit
             for s, color in marks:
                 size = 11 * self.font * self.renderer.dpi / 72
-                place = Bbox.from_extents(x - 0.38 * size * len(s), y, x + 0.38 * size * len(s), y + size)
+                place = Bbox.from_extents(x - 0.42 * size * len(s), y, x + 0.42 * size * len(s), y + size)
                 if not any(place.overlaps(other) for other in taken):
                     taken.append(place)
                     self.write(s, x, y, color, points=11, ha="center", va="bottom", effects=_count_avg_stroke(), box=box)

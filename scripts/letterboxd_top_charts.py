@@ -2783,8 +2783,6 @@ def draw_swatch_legend_panel(
                 zorder=21,
             )
             tag(text_artist, "name", (title, name))
-            fig.canvas.draw()
-            renderer = fig.canvas.get_renderer()
             tb = text_artist.get_window_extent(renderer=renderer)
             y_disp = float(tb.y0) - row_gap_px
     return True

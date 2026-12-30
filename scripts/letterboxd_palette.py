@@ -36,6 +36,7 @@ inside the rounded contour. Seating keeps a clear margin from the axes edge
 from __future__ import annotations
 
 import math
+import zlib
 from typing import Any
 
 from letterboxd_capture import picture_saved, tag
@@ -60,6 +61,10 @@ ON_BAR = "#FFFFFF"
 MARK_LIKE_HEX = "#ff8000"  # ♥ everywhere (bars, tips, panels, titles, search)
 MARK_REVIEW_HEX = "#40bcf4"  # ≡ everywhere (same places); keep bold where already bold
 MARK_STAR_HEX = "#00e054"  # Top review ★ and ½ (entire rating string)
+
+# Pieces of a stack that belong to no group of their palette: the rest, and views without data.
+OTHER_HEX = "#99AABB"
+NO_DATA_HEX = "#445566"
 
 # Median sRGB of each circle's non-overlapping interior in the logo PNG.
 # A 12px erosion drops the white overlap lenses and the fringe; the median
@@ -304,6 +309,39 @@ def genre_spectrum_color_map(names) -> dict[str, tuple]:
         return {}
     colors = list(reversed(categorical_colors(len(ordered))))
     return {name: colors[i] for i, name in enumerate(ordered)}
+
+
+# Every country on the first line has a color far from the others there. The second line sits
+# between them. An alphabetical map would paint the United Kingdom like the United States.
+_COMMON_COUNTRIES = (
+    "United States of America, Italy, Japan, France, Australia, South Korea, Spain, United Kingdom, Canada, India, Germany, Russia",
+    "China, Sweden, Hong Kong, Denmark, Belgium, Mexico, Poland, Brazil, Soviet Union, Ireland, Norway, New Zealand",
+)
+_COUNTRY_PLACE = {
+    name: 2 * n + between
+    for between, line in enumerate(_COMMON_COUNTRIES)
+    for n, name in enumerate(line.split(", "))
+}
+
+
+def country_color_map(names) -> dict[str, tuple]:
+    """Colors for the countries of one chart, red→violet like genre_spectrum_color_map.
+
+    A country in _COMMON_COUNTRIES always has the same color. The others get a place from their
+    name and move on to the next free one, so that no two countries of a chart look the same.
+    """
+    size = len(_COUNTRY_PLACE)
+    names = stable_genre_names(names)
+    taken = {_COUNTRY_PLACE[name]: name for name in names if name in _COUNTRY_PLACE}
+    for name in names:
+        if name in _COUNTRY_PLACE:
+            continue
+        place = zlib.crc32(name.encode()) % size
+        while place in taken and len(taken) < size:
+            place = (place + 1) % size
+        taken[place] = name
+    colors = categorical_colors(size)[::-1]
+    return {taken[place]: colors[place] for place in sorted(taken)}
 
 
 def genres_in_spectrum_order(names, color_map: dict | None = None) -> list[str]:

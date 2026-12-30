@@ -14,6 +14,7 @@ Optional Telegram progress (chart job): LEBXDBOT_TOKEN + CHAT_ID.
 Edits one message "Loading TMDB details: N/total…" during enrichment; does not print tokens.
 
 Creates:
+  viewing_pace_genres.png / viewing_pace_countries.png
   genre_counts_by_viewing_year.png
   watches_by_genre.png
   average_rating_by_genre.png / worst_average_rating_by_genre.png
@@ -40,6 +41,7 @@ import pandas as pd
 import matplotlib.pyplot as plt
 import numpy as np
 
+from letterboxd_calendar_charts import chart_viewing_pace_stack, resolve_watch_bounds  # noqa: E402
 from letterboxd_capture import tag, tag_each  # noqa: E402
 from letterboxd_film_cache import CAST_TOP_BILLED, keep_new, saved_films  # noqa: E402
 from letterboxd_export import (  # noqa: E402
@@ -69,6 +71,7 @@ from letterboxd_options import (  # noqa: E402
 from letterboxd_palette import (  # noqa: E402
     FG,
     apply_dark_chart_theme,
+    country_color_map,
     genre_spectrum_color_map,
     genres_in_spectrum_order,
     save_dark_figure,
@@ -1487,6 +1490,36 @@ def main():
     genre_colors = genre_spectrum_color_map(
         set(all_genres_diary) | set(all_genres_catalog)
     )
+    # The pace charts of the calendar script, split by genre and by country.
+    span_start, span_end = resolve_watch_bounds(diary, opts.date_from, opts.date_to)
+    pace_window = {"months": opts.pace_months, "span_start": span_start, "span_end": span_end}
+    pace_titles = {
+        "viewing_pace_genres.png": chart_viewing_pace_stack(
+            diary,
+            Path("viewing_pace_genres.png"),
+            diary["Genre list"],
+            by="genre",
+            legend="10 most common genres",
+            missing="No genre",
+            colors=genre_colors,
+            top_n=10,
+            hidden=lambda name: not _chart_genres([name]),
+            **pace_window,
+        ),
+        "viewing_pace_countries.png": chart_viewing_pace_stack(
+            diary,
+            Path("viewing_pace_countries.png"),
+            diary["Countries"],
+            by="country",
+            legend="10 most common countries",
+            missing="No country",
+            colors=country_color_map,
+            top_n=10,
+            hidden=lambda name: (is_usa_country(name) and not opts.include_usa)
+            or label_matches_exclude_keywords(name, exclude_keywords),
+            **pace_window,
+        ),
+    }
     # Frequency picks which genres appear, by name when equal; stack/legend order is spectral.
     genre_counts = Counter(all_genres_diary)
     top_genres = genres_in_spectrum_order(
@@ -1883,7 +1916,9 @@ def main():
         "date_from": opts.date_from or "",
         "date_to": opts.date_to or "",
         "include_undated": bool(opts.include_undated and opts.has_window),
+        "pace_titles": pace_titles,
         "charts": {
+            **{name.removesuffix(".png"): bool(title) for name, title in pace_titles.items()},
             "average_rating_by_genre": bool(made_genre_best),
             "worst_average_rating_by_genre": bool(made_genre_worst),
             **{k: bool(v) for k, v in made_counts.items()},
@@ -1918,6 +1953,7 @@ def main():
 
     print("\nDone. Files created:")
     for f in [
+        *pace_titles,
         "genre_counts_by_viewing_year.png",
         "average_rating_by_genre.png",
         "worst_average_rating_by_genre.png",
