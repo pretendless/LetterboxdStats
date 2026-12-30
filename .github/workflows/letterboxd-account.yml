@@ -23,7 +23,8 @@ env:
 jobs:
   account:
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    # Up to 20 minutes for the public address, 15 for the window, 4 for the download.
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
         with:

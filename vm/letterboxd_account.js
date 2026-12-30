@@ -10,11 +10,13 @@ const JOB_ID_RE = /^la-[a-f0-9]{32}$/;
 
 export const JOB_TTL_S = 2 * 60 * 60;
 // Longer than the workflow timeout, so a lost run cannot block an owner for good.
-export const ACTIVE_TTL_S = 40 * 60;
+export const ACTIVE_TTL_S = 55 * 60;
 export const SESSION_TTL_S = 90 * 24 * 60 * 60;
 // Outlives every job that could still try to save a session after /logout.
 export const LOGOUT_TTL_S = 24 * 60 * 60;
 
+// How long a sign-in waits for its address to work before it gives up.
+export const REACH_MINUTES = 20;
 export const LINK_OPEN_MINUTES = 5;
 export const WINDOW_MINUTES = 15;
 // Bot API getFile refuses larger files, so the chart job could not read them.
@@ -47,9 +49,14 @@ export const accountText = {
   notConfigured: (name) => `Not configured: missing secret ${name}.`,
   busy: "A sign-in or export is already running. /stop cancels it.",
   loginStarting:
-    "Starting a sign-in window. A one-time link arrives here in a minute or two. " +
+    "Starting a sign-in window. A one-time link arrives here once the window can be reached, " +
+    `in a minute or two, or up to ${REACH_MINUTES} when Cloudflare is slow. ` +
     "After you sign in, your export is downloaded and the chart questions open. " +
     "Never send your Letterboxd password in this chat.",
+  linkSlow:
+    "The sign-in window is running, but its internet address does not work yet. " +
+    `This can take up to ${REACH_MINUTES} minutes. ` +
+    "The link arrives here as soon as it works. /stop cancels it.",
   exportStarting: "Downloading your Letterboxd export. This takes a minute or two. /stop cancels it.",
   notSignedIn: "No saved Letterboxd sign-in. Send /login first. /start still accepts a ZIP you export yourself.",
   dispatchFailed: (status) => `Could not start: GitHub replied ${status}. Try again later.`,
@@ -79,7 +86,8 @@ const RESULT_TEXT = {
     `${signedInText(name)}\n\nThe export did not download this time. Try /export. ${RETRY_UPLOAD}`,
   link_unused: () => "The sign-in link was not opened in time and no longer works. Send /login for a new one.",
   login_timeout: () => "The sign-in window closed before a sign-in finished. Nothing was saved. Send /login to try again.",
-  tunnel_failed: () => "The sign-in window could not be opened. Nothing was saved. Try /login again later.",
+  tunnel_failed: () =>
+    "The sign-in window could not be opened or reached from the internet, so no link was sent. Nothing was saved. Try /login again later.",
   expired: () => `Your Letterboxd sign-in has expired. Send /login to sign in again. ${RETRY_UPLOAD}`,
   unreadable: () => `The saved sign-in can no longer be read, so it was deleted. Send /login to sign in again. ${RETRY_UPLOAD}`,
   blocked: () =>

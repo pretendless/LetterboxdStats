@@ -72,7 +72,9 @@ const sameOrigin = (req) => {
 
 export function createGate({ upstreamPort, openMs, now = Date.now }) {
   const token = secret();
-  const expiresAt = now() + openMs;
+  const probe = { path: "/up", body: secret() };
+  // The link opens only after start(): the wait for a public address must not use up its time.
+  let expiresAt = 0;
   let pass = "";
   let viewer = null;
   const allowed = (req) => Boolean(pass) && same(cookieOf(req), pass);
@@ -95,6 +97,7 @@ export function createGate({ upstreamPort, openMs, now = Date.now }) {
       );
       return end(200, landing(nonce), "text/html");
     }
+    if (req.method === "GET" && pathname === probe.path) return end(200, probe.body);
     if (req.method === "POST" && pathname === "/open") {
       if (!sameOrigin(req)) return end(403);
       let raw = "";
@@ -156,6 +159,8 @@ export function createGate({ upstreamPort, openMs, now = Date.now }) {
 
   return {
     token,
+    probe,
+    start: () => (expiresAt = now() + openMs),
     opened: () => Boolean(pass),
     expired: () => !pass && now() >= expiresAt,
     listen: () =>
