@@ -103,7 +103,7 @@ function workflowOf(env) {
   return env.LETTERBOXD_WORKFLOW || LETTERBOXD_WORKFLOW;
 }
 
-async function cancelRun(fetchImpl, env, runId) {
+export async function cancelRun(fetchImpl, env, runId) {
   if (!runId || !env.GHLEBXD_DISPATCH_TOKEN) return 0;
   const res = await fetchImpl(cancelRunUrl(repoOf(env), runId), {
     method: "POST",
@@ -220,6 +220,22 @@ export async function handleLetterboxdCommand(env, message, deps = {}) {
   return true;
 }
 
+/** Ask the first wizard question for a ZIP that Telegram already holds. */
+export async function openLetterboxdWizard(env, chatId, fileId, { since } = {}, deps = {}) {
+  const prompt = letterboxdModePrompt();
+  const sent = await deps.send(env, chatId, prompt.text, { reply_markup: prompt.reply_markup });
+  const promptMessageId = sent && sent.message_id != null ? Number(sent.message_id) : null;
+  await env.BOT_KV.put(
+    awaitLetterboxdKey(chatId),
+    encodeAwaitLetterboxd({
+      since,
+      step: "mode",
+      fileId,
+      promptMessageId: Number.isFinite(promptMessageId) && promptMessageId > 0 ? promptMessageId : null,
+    }),
+  );
+}
+
 export async function handleLetterboxdDocument(env, message, deps = {}) {
   const send = deps.send;
   if (!send) throw new Error("send");
@@ -244,18 +260,7 @@ export async function handleLetterboxdDocument(env, message, deps = {}) {
     return true;
   }
 
-  const prompt = letterboxdModePrompt();
-  const sent = await send(env, chatId, prompt.text, { reply_markup: prompt.reply_markup });
-  const promptMessageId = sent && sent.message_id != null ? Number(sent.message_id) : null;
-  await kv.put(
-    awaitLetterboxdKey(chatId),
-    encodeAwaitLetterboxd({
-      since: awaiting.since,
-      step: "mode",
-      fileId,
-      promptMessageId: Number.isFinite(promptMessageId) && promptMessageId > 0 ? promptMessageId : null,
-    }),
-  );
+  await openLetterboxdWizard(env, chatId, fileId, { since: awaiting.since }, deps);
 
   const notify = () =>
     notifyLoginChatsOfUpload(

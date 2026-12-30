@@ -107,6 +107,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
+      # Run logs are public. Read the event file: an env entry would print the values here.
+      - name: Mask chat and file ids
+        run: jq -r '.inputs | .chat_id, .file_id | select(. != null and . != "") | "::add-mask::" + .' "$GITHUB_EVENT_PATH"
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
