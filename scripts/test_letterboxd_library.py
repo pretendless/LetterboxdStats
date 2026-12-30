@@ -108,7 +108,8 @@ def as_letterboxd_sorts(lib):
 
 def rebuilt(db, owner=ANN):
     path = TMP / f"rebuilt-{len(list(TMP.iterdir()))}.zip"
-    assert h.run("rebuild", {**ENV, "CHAT_ID": owner}, path, db) == ("rebuilt", [])
+    status, [text] = h.run("rebuild", {**ENV, "CHAT_ID": owner}, path, db)
+    assert status == "rebuilt" and "Full export: <b>" in text, (status, text)
     return path
 
 
@@ -192,6 +193,22 @@ def test_the_zip_holds_the_whole_library():
     assert h.run("compare", OWNER_ENV, path, db)[0] == "not compared" and db.dump() == before
 
 
+def test_the_owner_learns_how_fresh_the_charts_are():
+    db, lib = LocalDb(), ann()
+    send(db, lib.zip(D1))
+    lib.film("new", "New", 2026, "5")
+    send(db, lib.zip(D2))
+    _, [text] = h.run("rebuild", OWNER_ENV, TMP / "fresh.zip", db)
+    assert text == (
+        "<b>Saved library</b>\nFull export: <b>20 December 2026</b>.\nAnything you changed on Letterboxd since then is not in "
+        "these charts. To update, send /start, then the full Letterboxd export ZIP."
+    ), text
+    # Another source adds its facts and its own note without touching the first one.
+    assert h.freshness_message("2026-12-20T09:00:00Z", ["Added since the export: 14"], note="Likes may be older.") == (
+        "<b>Saved library</b>\nFull export: <b>20 December 2026</b>. Added since the export: 14.\nLikes may be older."
+    )
+
+
 def test_repeated_uris_and_missing_files():
     db, lib = LocalDb(), ann()
     for part in (lib.diary, lib.watched):
@@ -235,7 +252,7 @@ def test_nothing_partial_is_ever_written():
         assert not out.exists()
 
     db = LocalDb()
-    refused(db, "failed (nothing saved)", "Send your full Letterboxd export ZIP first")
+    refused(db, "failed (nothing saved)", "First send /start, then the full Letterboxd export ZIP")
     send(db, ann().zip(D1))
 
     # A staged export is invisible.

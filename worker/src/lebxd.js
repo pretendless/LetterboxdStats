@@ -11,6 +11,7 @@ import {
 import {
   cancelDispatchedLetterboxd,
   clearLetterboxdAwait,
+  handleChartsCommand,
   handleLetterboxdCallback,
   handleLetterboxdCommand,
   handleLetterboxdDocument,
@@ -198,6 +199,7 @@ async function answer(env, update, send, deps = {}) {
     }));
     return;
   }
+  if (cmd === "/charts" && (await handleChartsCommand(env, message, { ...deps, send }))) return;
   if (cmd === "/forget" && (await handleForgetCommand(env, message, { send, fetch: deps.fetch }))) return;
   if (cmd) return;
 
