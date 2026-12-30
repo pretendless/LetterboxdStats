@@ -1,5 +1,6 @@
 // @lebxdbot webhook on the shared t2t-box worker. Path: POST /lebxd.
 // Token: LEBXDBOT_TOKEN. Dispatch: GHLEBXD_DISPATCH_TOKEN. Same WEBHOOK_SECRET as /tg2tm.
+import { handleForgetCommand } from "./library_history.js";
 import {
   awaitLetterboxdKey,
   decodeAwaitLetterboxd,
@@ -176,6 +177,7 @@ async function answer(env, update, send, deps = {}) {
     }));
     return;
   }
+  if (cmd === "/forget" && (await handleForgetCommand(env, message, { send, fetch: deps.fetch }))) return;
   if (cmd) return;
 
   if (document) {
