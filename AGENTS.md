@@ -38,6 +38,9 @@ This file is for Cursor agents working in this repository. It is not user-facing
 - One written row per item. A secondary index on `owner_export_change` would double the write cost (Free plan: 100,000 rows written per day).
 - An owner's history is bound to the username in `profile.csv`, because owners also receive other people's ZIPs as forwards. Do not drop that check.
 - Logs are public: fixed words only, no ids, titles, ratings, review text, or database error text.
+- RSS layer: `scripts/letterboxd_rss.py` (parsing, matching, no I/O) and `scripts/letterboxd_rss_store.py` (D1). Tables `owner_feed` and `owner_feed_entry`, from `0002_owner_feed.sql`. Nothing polls the feed yet. A save is one `D1.batch`, guarded by the owner's latest export and by `owner_feed.version`: keep both guards in every write, or `/forget` and a new ZIP can be undone by a running check.
+- **Library history** → `migrate` runs every file in `db/migrations/` each time, so each statement must be safe to repeat (no `ALTER TABLE ADD COLUMN`). Run it after a merge that adds a file.
+- `/forget` deletes the RSS tables too, and works before `0002` has run.
 - `/forget`, then `/forget yes`, starts **Library history** (`library-history.yml`) with `forget`. Non-owners get no reply, and the command is not in the menu.
 
 ## Worker secrets

@@ -219,7 +219,8 @@ def _match(entries: list[Entry], library: dict, taken: set[str], exported: datet
     logged at the same time, else leave it.
     """
     films: dict[tuple, list[tuple[str, Item]]] = {}
-    for key, item in _zip_entries(library).items():
+    # Sorted, so that a tie does not depend on the order the database returned.
+    for key, item in sorted(_zip_entries(library).items()):
         if key not in taken:
             films.setdefault(_film(item), []).append((key, item))
 
@@ -327,7 +328,8 @@ def merged_library(library: dict, sync: Sync, exported_at: str) -> dict:
     """A new state dict: the export plus what the feed showed after it.
 
     Entries of the export keep their title, year, tags and logged day: the feed has no
-    tags, and films match across files by title and year. A like is only ever added.
+    tags, and films match across files by title and year. A like is only ever added, and
+    only by an entry published after the export: for older ones the export decides.
     """
     exported = export_moment(exported_at)
     out = {kind: dict(items) for kind, items in library.items()}
@@ -370,7 +372,7 @@ def merged_library(library: dict, sync: Sync, exported_at: str) -> dict:
         if film not in films:
             films.add(film)
             out["film"][rss_key] = undated
-        if entry.liked and film not in liked:
+        if entry.liked and entry.published > exported and film not in liked:
             liked.add(film)
             out["like"][rss_key] = undated
         # Without a watched day no diary row carries the rating, so the film has to.

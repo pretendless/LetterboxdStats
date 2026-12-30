@@ -400,6 +400,23 @@ def test_likes():
     assert [i.name for i in bot.merged["like"].values()] == ["Alpha"]
 
 
+def test_the_export_decides_likes_of_older_entries():
+    """Unliked before the export, or liked after it: the feed cannot tell these apart."""
+    lib = library(("u1", "Alpha", "2026-12-18", "2026-12-18", {}))
+    alpha = item(1, "Alpha", "2026-12-18", at(18), like=True)
+    late = item(2, "Beta", "2026-12-15", at(20, 8), like=True)  # not matched, but published before the export
+    bot = Bot(lib).check(21, late, alpha)
+    assert bot.merged["like"] == {} and len(bot.diary()) == 2
+    # A new entry of the same film, published after the export, does add it.
+    bot.check(22, item(3, "Alpha", "2026-12-21", at(21), like=True, rewatch=True), late, alpha)
+    assert [i.name for i in bot.merged["like"].values()] == ["Alpha"]
+    # Once a newer export covers that entry too, it decides again.
+    lib = library(*[(f"u{n}", "Alpha", f"2026-12-{d}", f"2026-12-{d}", {}) for n, d in ((1, 18), (3, 21))])
+    bot.export(lib, "2026-12-23T09:00:00")
+    bot.check(24, item(3, "Alpha", "2026-12-21", at(21), like=True, rewatch=True), alpha)
+    assert bot.merged["like"] == {}
+
+
 def test_new_export_wins():
     alpha, beta, gone = (
         item(1, "Alpha", "2026-12-21", at(21), rating="2"),
