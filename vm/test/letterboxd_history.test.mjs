@@ -121,6 +121,34 @@ test("rebuild hands the chart step a file path, and nothing after a failure", as
   }
 });
 
+test("previous leaves a file or nothing, and never writes to a chat", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "previous-test-"));
+  const RUNNER_TEMP = join(dir, "temp");
+  mkdirSync(RUNNER_TEMP);
+  const telegram = async () => assert.fail("must not call Telegram");
+  const run = async (name, script, options = {}) => {
+    mkdirSync(join(dir, name));
+    const PATH = fakePython(join(dir, name), script);
+    return step("previous", { env: { PATH, RUNNER_TEMP }, telegram, ...options });
+  };
+  const answer = `echo '{"status": "any", "messages": []}' > "$3"`;
+  try {
+    const kept = await run("kept", `echo zip > "$4"; ${answer}`);
+    const [, zip] = /^zip=(.*)\n$/.exec(kept.output);
+    assert.ok(kept.ok && zip.startsWith(RUNNER_TEMP) && existsSync(zip));
+    rmSync(join(zip, ".."), { recursive: true });
+
+    assert.deepEqual(await run("empty", answer), { ok: true, sent: [], output: "" });
+    for (const [name, script] of [["failed", `echo half > "$4"; ${answer}; exit 1`], ["died", `echo half > "$4"`]]) {
+      assert.deepEqual(await run(name, script), { ok: false, sent: [], output: "" });
+    }
+    assert.deepEqual(await run("other", "exit 1", { chatId: "7" }), { ok: true, sent: [], output: "" });
+    assert.deepEqual(readdirSync(RUNNER_TEMP), []);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("the public log gets places and error types, never error texts", () => {
   const stderr = [
     "/x/letterboxd_genre_charts.py:9: UserWarning: Glyph 26144 (\\N{CJK}) missing from font",
@@ -194,10 +222,16 @@ test("letterboxd.yml gives the Cloudflare token to owner steps and the film cach
   assert.doesNotMatch(code(head), /CLOUDFLARE|OWNER_IDS/);
   const holders = steps.filter(({ body }) => /CLOUDFLARE_API_TOKEN/.test(code(body)));
   assert.deepEqual(holders.map(({ name }) => name), [
-    "Compare the export with the previous one", "Find the feed to read", "Save the entries", "Rebuild the saved library",
+    "Keep the previous library", "Compare the export with the previous one", "Find the feed to read", "Save the entries",
+    "Rebuild the saved library",
     "Load the film cache", "Save new films to the cache",
   ]);
-  const [compare, find, save, rebuild] = holders.map(({ body }) => code(body));
+  const [previous, compare, find, save, rebuild] = holders.map(({ body }) => code(body));
+  // First of all, for both kinds of runs: later steps save something new. It cannot stop the charts or write to a chat.
+  assert.match(previous, /^ +if: steps\.owner\.outputs\.owner == 'true'$/m);
+  assert.match(previous, /^ +continue-on-error: true$/m);
+  assert.match(previous, /run: node scripts\/letterboxd_history\.mjs previous\n/);
+  assert.doesNotMatch(previous, /LEBXDBOT_TOKEN/);
   // The check comes first, for /charts only, and cannot stop the charts.
   assert.match(find, /^ +if: steps\.owner\.outputs\.owner == 'true' && inputs\.source == 'library'$/m);
   for (const body of [find, save]) assert.match(body, /^ +continue-on-error: true$/m);
@@ -209,8 +243,8 @@ test("letterboxd.yml gives the Cloudflare token to owner steps and the film cach
   assert.match(rebuild, /run: node scripts\/letterboxd_history\.mjs rebuild\n/);
 
   const charts = steps.findIndex(({ body }) => body.includes("letterboxd_genres_run.mjs"));
-  assert.equal(charts, steps.indexOf(holders[4]) + 1);
-  assert.equal(charts, steps.indexOf(holders[5]) - 1);
+  assert.equal(charts, steps.indexOf(holders[5]) + 1);
+  assert.equal(charts, steps.indexOf(holders[6]) - 1);
   assert.doesNotMatch(code(steps[charts].body), /CLOUDFLARE|OWNER_IDS|D1/);
   assert.match(steps[charts].body, /LIBRARY_ZIP: \$\{\{ steps\.library\.outputs\.zip \}\}/);
   assert.doesNotMatch(steps.map(({ body }) => code(body)).join(""), /upload-artifact|actions\/cache/);
