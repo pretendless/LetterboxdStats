@@ -2609,6 +2609,7 @@ def draw_swatch_legend_panel(
     title_fontsize: float = INSET_PANEL_TITLE_FONTSIZE,
     entries_per_column: int = 5,
     swatch_px: float = INSET_PANEL_SWATCH_PX,
+    columns: list | None = None,
 ) -> bool:
     """In-plot legend panel: colored swatches + labels (genre stacks, etc.).
 
@@ -2617,21 +2618,24 @@ def draw_swatch_legend_panel(
     with the panel bottom at the tallest bar top and raise only to clear
     bars/tips. ``entries`` is ``[(label, color), ...]`` in legend order
     (red→violet for genre stacks). Panel fill is the logo charcoal gradient
-    (same as No date bars).
+    (same as No date bars). ``columns`` replaces the column rules: the same
+    entries, column by column, in rows that line up.
     """
     from matplotlib.patches import Rectangle
 
     items = [(str(name), color) for name, color in (entries or []) if str(name or "")]
     if not items:
         return False
-    per_col = max(1, int(entries_per_column))
-    col_sizes = inset_panel_column_sizes(len(items), entries_per_column=per_col)
-    columns: list[list[tuple[str, object]]] = [[] for _ in col_sizes]
-    cursor = 0
-    for col_i, size in enumerate(col_sizes):
-        for _ in range(size):
-            columns[col_i].append(items[cursor])
-            cursor += 1
+    in_rows = columns is not None
+    if columns is None:
+        per_col = max(1, int(entries_per_column))
+        col_sizes = inset_panel_column_sizes(len(items), entries_per_column=per_col)
+        columns = [[] for _ in col_sizes]
+        cursor = 0
+        for col_i, size in enumerate(col_sizes):
+            for _ in range(size):
+                columns[col_i].append(items[cursor])
+                cursor += 1
     n_cols = len(columns)
 
     fig.canvas.draw()
@@ -2749,7 +2753,9 @@ def draw_swatch_legend_panel(
     for col_i, col in enumerate(columns):
         col_x_disp = x0_disp + pad_x_px + col_i * (col_w_px + col_gap_px)
         y_disp = line_y_disp
-        for name, color in col:
+        for row_i, (name, color) in enumerate(col):
+            if in_rows:  # a fixed step: text heights differ by a pixel
+                y_disp = line_y_disp - row_i * (row_h + row_gap_px)
             # Swatch centered on the text line.
             sw_y1 = y_disp - (row_h - swatch) / 2.0
             sw_y0 = sw_y1 - swatch

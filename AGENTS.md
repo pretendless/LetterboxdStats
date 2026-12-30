@@ -207,7 +207,7 @@ Wizard / Actions input `pace` / `ChartOptions.pace_months` (env `LETTERBOXD_PACE
 
 - A column is as high as its views. `pace_segments` splits a view equally between the genres or countries of its film, so heights are never catalog hits.
 - Genres and countries: the 10 with the most views in the window, by name when equal. The rest is `Other`, and so are names excluded in the settings. A view without data has a segment of its own (`No genre`, `No country`, `No year`, `Unrated`).
-- The rating is the one of the diary entry, never the merged film rating. Its legend follows the Scale setting. The decade comes from the year in the export, not from TMDB.
+- The rating is the one of the diary entry, never the merged film rating. Its legend is fixed (`RATING_LEGEND_COLUMNS`): all ten ratings and Unrated, also those without views in the window, halves on the left and whole ratings on the right by half-star value. The labels follow the Scale setting. The decade comes from the year in the export, not from TMDB.
 - Ratings and decades are drawn by the calendar script and sent right after `viewing_pace.png`. Genres and countries need TMDB, so the genre script draws them and they open the TMDB part. Do not hold the calendar charts back for them.
 - Titles and captions: `pace_titles` in `diary_summary.json` and `genre_summary.json`, by file name. An empty title means there is no chart.
 - Every group shown has a piece in every step, also an empty one, so the keys of the columns have no gaps. Totals above the columns are all there or, where one does not fit, all left out. No numbers inside the pieces.

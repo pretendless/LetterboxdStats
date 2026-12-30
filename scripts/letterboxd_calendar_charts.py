@@ -132,6 +132,8 @@ MONTH_NAMES = [
     "December",
 ]
 RATING_BINS = [round(x * 0.5, 1) for x in range(1, 11)]  # 0.5 … 5.0
+# Halves on the left, whole ratings on the right.
+RATING_LEGEND_COLUMNS = [[*(f"{n}.5" for n in range(5)), "Unrated"], [f"{n}.0" for n in range(1, 6)]]
 
 
 def format_calendar_date(ts) -> str:
@@ -1763,6 +1765,7 @@ def chart_viewing_pace_stack(
     missing: str,
     colors,
     label=str,
+    legend_columns=None,
     top_n: int | None = None,
     hidden=None,
     months: int | None = None,
@@ -1772,7 +1775,8 @@ def chart_viewing_pace_stack(
     """The pace chart with a column for every step, split into groups. See pace_segments.
 
     colors: {group: color} from the bottom of a column to its top, or a function that makes it
-    from the groups shown. Returns the title, or "" without a chart: fewer than two steps, or no
+    from the groups shown. legend_columns: a fixed legend, as the groups in each of its columns.
+    It lists them all, also those without views in the window. Returns the title, or "" without a chart: fewer than two steps, or no
     view with a group to show.
     """
     pace = viewing_pace(df, months, span_start, span_end, by)
@@ -1783,7 +1787,7 @@ def chart_viewing_pace_stack(
     if not named:
         return ""
     colors = colors(named) if callable(colors) else colors
-    colors = {**{g: c for g, c in colors.items() if g in named}, PACE_OTHER: OTHER_HEX, missing: NO_DATA_HEX}
+    colors = {**{g: c for g, c in colors.items() if g not in (PACE_OTHER, missing)}, PACE_OTHER: OTHER_HEX, missing: NO_DATA_HEX}
     order = [group for group in colors if group in shares]
     fig, ax = _pace_figure(pace)
     n = len(pace["keys"])
@@ -1812,7 +1816,8 @@ def chart_viewing_pace_stack(
     if max(total.get_window_extent().width for total in totals) > pitch:
         for total in totals:
             total.remove()
-    draw_swatch_legend_panel(fig, ax, [(label(g), colors[g]) for g in order], title=legend)
+    columns = [[(label(g), colors[g]) for g in column] for column in legend_columns or [order]]
+    draw_swatch_legend_panel(fig, ax, sum(columns, []), title=legend, columns=columns if legend_columns else None)
     save_dark_figure(fig, path, dpi=160)
     plt.close(fig)
     return pace["title"]
@@ -1829,6 +1834,7 @@ def chart_viewing_pace_by_rating(df: pd.DataFrame, path: Path, *, rating_scale: 
         missing="Unrated",
         colors={str(value): rating_color(value) for value in RATING_BINS},
         label=lambda group: group if group == "Unrated" else format_rating_compact(group, scale=rating_scale),
+        legend_columns=RATING_LEGEND_COLUMNS,
         **window,
     )
 
