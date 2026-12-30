@@ -171,7 +171,10 @@ test("the job API needs the account secret", async () => {
   assert.equal((await h.api("claim", body, "short")).status, 401);
   h.env.LEBXD_ACCOUNT_SECRET = SECRET;
   assert.equal((await h.api("claim", { job_id: `la-${"0".repeat(32)}` })).status, 404);
-  assert.equal((await h.api("claim", body)).status, 200);
+  const claimed = await h.api("claim", body);
+  assert.equal(claimed.status, 200);
+  assert.equal(claimed.body.id, undefined);
+  assert.deepEqual(Object.keys(claimed.body).sort(), ["chat_id", "mode"]);
   assert.equal((await h.api("claim", body)).status, 409);
 });
 
