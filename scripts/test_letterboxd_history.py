@@ -624,11 +624,11 @@ def test_http_client():
             assert status.startswith("failed. ") and words in status and messages == [], status
             assert "tok" not in status.replace("token", "").replace("TOKEN", "")
             assert not any("CREATE" in body["sql"] for _, body in seen) and not replies
-        replies[:] = [good] * 7
+        replies[:] = [good] * 8
         seen.clear()
         with contextlib.redirect_stdout(io.StringIO()):
             assert h.run("migrate", env) == ("migrated", [])
-        assert [body["sql"].split()[0] for _, body in seen] == ["SELECT", "DROP", *["CREATE"] * 5]
+        assert [body["sql"].split()[0] for _, body in seen] == ["SELECT", "DROP", *["CREATE"] * 6]
         replies[:] = [(401, denied)]
         status, [text] = h.run("compare", {**env, **ENV, "CHAT_ID": ANN}, ann().zip(D1))
         assert status == "failed (database: no access)" and "CLOUDFLARE_API_TOKEN cannot use the D1 database" in text

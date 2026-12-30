@@ -143,7 +143,16 @@ Between two exports the bot adds new diary entries from the owner's public Lette
 - If Letterboxd refuses the request or has no feed for that username, the bot stops reading it and says so before the charts. The next new export turns it on again. After a change of username, send `/forget yes` first.
 - If Letterboxd answers “too many requests” and names a time, the bot does not ask again before it.
 
-For everyone else nothing is stored, and an unset `LETTERBOXD_OWNER_IDS` turns the feature off.
+For everyone else nothing about them or their library is stored, and an unset `LETTERBOXD_OWNER_IDS` turns the feature off. The [film cache](#film-cache) is shared by all runs and holds only film details from TMDB.
+
+## Film cache
+
+The bot keeps what TMDB answered about a film in Cloudflare D1, so later chart runs do not ask for that film again, not even to find it by title and year. Only new films, incomplete answers and expired films go to TMDB. The cache works for every chart run, from a ZIP and from `/charts`.
+
+- Stored per film: title and year as in the export, TMDB id, title and year, genres, countries, studios, original language, directors, the top-5 billed actors, and the day it expires. Nothing says who watched it.
+- A film is kept for 170 days, because the [TMDB API terms](https://www.themoviedb.org/api-terms-of-use) do not allow more than 6 months. A film that TMDB does not have, or has without genres, countries or a director, is asked for again after 14 days. A failed request is never stored as “not found”. Each chart run deletes the expired films.
+- If the database does not answer or the table does not exist yet, the charts ask TMDB for every film.
+- The run page of **Letterboxd** shows the result, for example `TMDB cache: 3500 of 3500 films from the cache, 0 fetched, 0 failed. TMDB requests: 0`.
 
 ## Bot profile
 
@@ -185,8 +194,8 @@ GitHub Actions secrets on this repository:
 | `LEBXDBOT_TOKEN` | Chart workflow `letterboxd.yml` (download the ZIP and send the PNGs) |
 | `WEBHOOK_SECRET` | **Set webhook** |
 | `TMDB_BEARER_TOKEN` | Chart workflow (TMDB Read Access Token, not an API key) |
-| `CLOUDFLARE_API_TOKEN` | **Deploy worker**, **Library history** and the owners' steps of the chart workflow. Needs Account → D1 → Edit besides the deploy permissions |
-| `CLOUDFLARE_ACCOUNT_ID` | **Deploy worker**, **Library history** and the owners' steps of the chart workflow |
+| `CLOUDFLARE_API_TOKEN` | **Deploy worker**, **Library history**, and the owners' and film cache steps of the chart workflow. Needs Account → D1 → Edit besides the deploy permissions |
+| `CLOUDFLARE_ACCOUNT_ID` | **Deploy worker**, **Library history**, and the owners' and film cache steps of the chart workflow |
 | `LETTERBOXD_OWNER_IDS` | Chart workflow: Telegram ids that get the export comparison and `/charts`, comma-separated. A secret, not a variable |
 
 Cloudflare worker `t2t-box` secrets used by this bot:
@@ -231,6 +240,12 @@ Charts from the saved library against charts from the export, with a fake TMDB (
 python3 scripts/test_letterboxd_library.py
 ```
 
+Film cache: chart runs with and without it, against a local server and a fake TMDB (about three minutes):
+
+```bash
+python3 scripts/test_letterboxd_film_cache.py
+```
+
 ## Workflows
 
 Manual workflows, after merge to `main`:
@@ -245,5 +260,5 @@ Layout:
 
 - `worker/` — webhook and wizard, then `workflow_dispatch` of `letterboxd.yml`.
 - `vm/letterboxd_genres.js` — wizard steps and date parsing.
-- `db/migrations/` — D1 tables for the export comparison and the RSS entries.
-- `scripts/` — calendar charts, TMDB charts, the export comparison, and the RSS check. The job sends PNGs with `LEBXDBOT_TOKEN`.
+- `db/migrations/` — D1 tables for the export comparison, the RSS entries, and the film cache.
+- `scripts/` — calendar charts, TMDB charts, the export comparison, the RSS check, and the film cache. The job sends PNGs with `LEBXDBOT_TOKEN`.

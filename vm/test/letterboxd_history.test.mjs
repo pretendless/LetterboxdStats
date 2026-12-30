@@ -188,13 +188,14 @@ function workflowSteps(file) {
   return { head, steps: steps.map((body) => ({ name: (/^name: (.*)$/m.exec(body) || [])[1] || "", body })) };
 }
 
-test("letterboxd.yml gives the Cloudflare token to owner steps only, never to the charts", () => {
+test("letterboxd.yml gives the Cloudflare token to owner steps and the film cache, never to the charts", () => {
   const { head, steps } = workflowSteps("letterboxd.yml");
   const code = (body) => body.replace(/^\s*#.*$/gm, "");
   assert.doesNotMatch(code(head), /CLOUDFLARE|OWNER_IDS/);
   const holders = steps.filter(({ body }) => /CLOUDFLARE_API_TOKEN/.test(code(body)));
   assert.deepEqual(holders.map(({ name }) => name), [
     "Compare the export with the previous one", "Find the feed to read", "Save the entries", "Rebuild the saved library",
+    "Load the film cache", "Save new films to the cache",
   ]);
   const [compare, find, save, rebuild] = holders.map(({ body }) => code(body));
   // The check comes first, for /charts only, and cannot stop the charts.
@@ -208,10 +209,27 @@ test("letterboxd.yml gives the Cloudflare token to owner steps only, never to th
   assert.match(rebuild, /run: node scripts\/letterboxd_history\.mjs rebuild\n/);
 
   const charts = steps.findIndex(({ body }) => body.includes("letterboxd_genres_run.mjs"));
-  assert.ok(charts > steps.indexOf(holders.at(-1)));
+  assert.equal(charts, steps.indexOf(holders[4]) + 1);
+  assert.equal(charts, steps.indexOf(holders[5]) - 1);
   assert.doesNotMatch(code(steps[charts].body), /CLOUDFLARE|OWNER_IDS|D1/);
   assert.match(steps[charts].body, /LIBRARY_ZIP: \$\{\{ steps\.library\.outputs\.zip \}\}/);
   assert.doesNotMatch(steps.map(({ body }) => code(body)).join(""), /upload-artifact|actions\/cache/);
+});
+
+test("the film cache runs for everyone, cannot stop the charts, and is saved after a failure", () => {
+  const [load, save, ...more] = workflowSteps("letterboxd.yml").steps
+    .map(({ body }) => body.replace(/^\s*#.*$/gm, ""))
+    .filter((body) => body.includes("letterboxd_film_cache.py"));
+  assert.deepEqual(more, []);
+  assert.match(load, /run: python3 scripts\/letterboxd_film_cache\.py load\n/);
+  assert.doesNotMatch(load, /^ +if:/m);
+  assert.match(save, /run: python3 scripts\/letterboxd_film_cache\.py save\n/);
+  assert.match(save, /^ +if: always\(\)$/m);
+  for (const body of [load, save]) {
+    assert.match(body, /^ +continue-on-error: true$/m);
+    assert.match(body, /^ +timeout-minutes: 3$/m);
+    assert.doesNotMatch(body, /inputs\.|OWNER_IDS|TMDB_BEARER_TOKEN|LEBXDBOT_TOKEN/);
+  }
 });
 
 test("the step that reads the feed gets no secret, and saving gets no bot token", () => {

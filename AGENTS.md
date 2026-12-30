@@ -38,7 +38,7 @@ This file is for Cursor agents working in this repository. It is not user-facing
 - Owners: secret `LETTERBOXD_OWNER_IDS`, comma-separated Telegram ids, empty means nobody. Set it in Actions **and** on worker `t2t-box`. Never commit the ids and never use an Actions *variable*: variables are printed in the public log.
 - Database `letterboxd-film-catalog`, id `af478048-65b8-4778-99dd-956a21da532c`. Tables `owner_export` and `owner_export_change`, from `db/migrations/`. The taste tables `watch`, `rating`, `like`, `review`, `import_batch` have no owner column: never write owner data there.
 - The Worker has no D1 binding. The jobs use the HTTP API with `CLOUDFLARE_API_TOKEN` (needs Account, D1, Edit).
-- `CLOUDFLARE_API_TOKEN` can also deploy the worker, and the chart step reads ZIPs from any user. Keep it out of that step, of job-level `env`, and of every process except `letterboxd_history` and the `targets` and `save` steps of `letterboxd_rss_poll`. A separate step is needed: a child process can read its parent's environment through `/proc`.
+- `CLOUDFLARE_API_TOKEN` can also deploy the worker, and the chart step reads ZIPs from any user. Keep it out of that step, of job-level `env`, and of every process except `letterboxd_history`, `letterboxd_film_cache` and the `targets` and `save` steps of `letterboxd_rss_poll`. A separate step is needed: a child process can read its parent's environment through `/proc`.
 - Every statement filters by `owner_id`. Rows with `owner_export.seq` NULL are staged: ignore them.
 - One written row per item. A secondary index on `owner_export_change` would double the write cost (Free plan: 100,000 rows written per day).
 - An owner's history is bound to the username in `profile.csv`, because owners also receive other people's ZIPs as forwards. Do not drop that check.
@@ -47,6 +47,17 @@ This file is for Cursor agents working in this repository. It is not user-facing
 - **Library history** → `migrate` runs every file in `db/migrations/` each time, so each statement must be safe to repeat (no `ALTER TABLE ADD COLUMN`). Run it after a merge that adds a file.
 - `/forget` deletes the RSS tables too, and works before `0002` has run.
 - `/forget`, then `/forget yes`, starts **Library history** (`library-history.yml`) with `forget`. Non-owners get no reply, and the command is not in the menu.
+
+## Film cache (TMDB)
+
+- `scripts/letterboxd_film_cache.py`, table `tmdb_film_cache` from `0003_tmdb_film_cache.sql`. `letterboxd.yml` runs `load` right before the chart step and `save` right after it, for everyone. Both have `continue-on-error`. Without the table or D1, the charts ask TMDB for every film.
+- The table is shared by all users: film metadata only. Never add an owner, a user, a count of requests or a time of day.
+- TMDB terms, 1.C: nothing from TMDB may be cached for more than 6 months. `FILM_DAYS` is 170, because D1 can restore deleted rows for 7 more days. Never raise it above 173. `load` skips expired films and `save` deletes them. Nothing runs on a schedule, so without chart runs they stay in the table, unused.
+- `None` means TMDB has no such film, and is stored for `RETRY_DAYS`. A failed request or a partial answer is never stored.
+- `load` reads the whole table, so no step with the Cloudflare token opens a user's ZIP. The steps share `$RUNNER_TEMP/letterboxd-films/`. `new.jsonl` comes from the step that reads ZIPs: `save` checks every line and keeps known fields only.
+- A new field from TMDB: add it to `extract_deep_fields` and `stored_form`. Stored films without it then count as incomplete and are fetched again.
+- One written row per film, so no secondary index and no `last_used` column.
+- The old tables `film` and `film_*` in the live database are not used.
 
 ## RSS checks
 
