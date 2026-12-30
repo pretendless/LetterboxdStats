@@ -124,6 +124,16 @@ Every chart uses one palette. The anchors are the three logo circles, measured f
 
 Example title: Studios — lower rating (at least 4 rated films).
 
+## Export comparison (owners only)
+
+For the Telegram ids in `LETTERBOXD_OWNER_IDS`, the bot also remembers the library. The first export is saved as the baseline. Each later export gets a message with what changed since the previous one: new watches and rewatches, changed ratings, new and removed likes, new and edited reviews, removed entries, total films, and the average rating. It always covers the whole library, whatever period or filters the charts use. Lists show 20 rows each.
+
+- An older ZIP, or one from another Letterboxd account, is not saved. Sending the same ZIP again repeats its comparison.
+- Stored per owner: diary, watched films, ratings, likes, and reviews with their text. The watchlist, lists, comments, and profile details other than the username are not stored.
+- `/forget` deletes the saved history after a confirmation.
+
+For everyone else nothing is stored, and an unset `LETTERBOXD_OWNER_IDS` turns the feature off.
+
 ## Bot profile
 
 An empty chat shows the description below, with Telegram's own Start button under it. That button is part of the Telegram app. A tap sends `/start`, which opens the wizard.
@@ -159,7 +169,9 @@ GitHub Actions secrets on this repository:
 | `WEBHOOK_SECRET` | **Set webhook** |
 | `TMDB_BEARER_TOKEN` | Chart workflow (TMDB Read Access Token, not an API key) |
 | `CLOUDFLARE_API_TOKEN` | **Deploy worker** |
-| `CLOUDFLARE_ACCOUNT_ID` | **Deploy worker** |
+| `CLOUDFLARE_ACCOUNT_ID` | **Deploy worker**, chart workflow and **Library history** (comparison) |
+| `LETTERBOXD_OWNER_IDS` | Chart workflow: Telegram ids that get the export comparison, comma-separated. A secret, not a variable |
+| `LETTERBOXD_D1_TOKEN` | Chart workflow and **Library history**: Cloudflare token with D1 edit only |
 
 Cloudflare worker `t2t-box` secrets used by this bot:
 
@@ -167,7 +179,8 @@ Cloudflare worker `t2t-box` secrets used by this bot:
 | --- | --- |
 | `LEBXDBOT_TOKEN` | Telegram bot token |
 | `WEBHOOK_SECRET` | Check on `POST /lebxd` |
-| `GHLEBXD_DISPATCH_TOKEN` | Starts and cancels `letterboxd.yml` |
+| `GHLEBXD_DISPATCH_TOKEN` | Starts and cancels `letterboxd.yml`, starts `library-history.yml` |
+| `LETTERBOXD_OWNER_IDS` | Same ids as in Actions. Enables `/forget` |
 
 Do not put secret values in git.
 
@@ -181,6 +194,13 @@ npm ci
 npm test
 ```
 
+Export comparison against a local SQLite copy of the schema, with synthetic exports:
+
+```bash
+pip install -r scripts/requirements-letterboxd.txt
+python3 scripts/test_letterboxd_history.py
+```
+
 ## Workflows
 
 Manual workflows, after merge to `main`:
@@ -189,9 +209,11 @@ Manual workflows, after merge to `main`:
 2. **Set webhook** — points @lebxdbot at `https://t2t-box.prtndz.workers.dev/lebxd`.
 3. **Setup bot** — English BotFather profile and command menu. Run this after merge. It does not register the webhook.
 4. **Letterboxd** — the chart job. The worker starts it.
+5. **Library history** — `migrate` creates the comparison tables. Run it once before setting `LETTERBOXD_OWNER_IDS`. `forget` deletes one owner's history; the worker starts it on `/forget yes`.
 
 Layout:
 
 - `worker/` — webhook and wizard, then `workflow_dispatch` of `letterboxd.yml`.
 - `vm/letterboxd_genres.js` — wizard steps and date parsing.
-- `scripts/` — calendar charts and TMDB charts. The job sends PNGs with `LEBXDBOT_TOKEN`.
+- `db/migrations/` — D1 tables for the export comparison.
+- `scripts/` — calendar charts, TMDB charts, and the export comparison. The job sends PNGs with `LEBXDBOT_TOKEN`.
