@@ -7,6 +7,7 @@
 -- checked_at is the start of the last successful check. Entries published before
 -- gap_until may be missing. stopped is a fixed word saying why the feed is no longer read.
 -- It holds while base_export_id is the latest export, so a new ZIP starts the checks again.
+-- After HTTP 429 it is "limited <count> <asked_at> <retry_at>", a stop only from count 3 on.
 --
 -- owner_feed_entry holds diary entries by their number in the feed. item_key is the same
 -- entry in the export, NULL when it is not there. seen_at is NULL while the entry is in

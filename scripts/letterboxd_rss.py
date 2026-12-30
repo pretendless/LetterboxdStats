@@ -38,6 +38,7 @@ NOT_XML = "not xml"
 DOCTYPE = "doctype"
 NOT_A_FEED = "not a feed"
 BAD_ENTRY = "bad entry"
+OTHER_ACCOUNT = "other account"
 
 # id: the number in the guid. It stays when a watch gains or loses its review, while the
 # guid changes between letterboxd-watch-N and letterboxd-review-N.
@@ -90,8 +91,10 @@ def _local(element) -> str:
     return element.tag.rpartition("}")[2]
 
 
-def parse_feed(data: bytes) -> list[Entry]:
+def parse_feed(data: bytes, account: str | None = None) -> list[Entry]:
     """Diary entries in feed order. Lists are ignored. Raises FeedError.
+
+    With account, the channel must link to that profile on letterboxd.com and to no other.
 
     One unreadable diary entry rejects the whole feed: skipped, it would look deleted.
     """
@@ -106,6 +109,8 @@ def parse_feed(data: bytes) -> list[Entry]:
     channel = next((e for e in root if _local(e) == "channel"), None)
     if _local(root) != "rss" or channel is None:
         raise FeedError(NOT_A_FEED)
+    if account is not None and _accounts(channel) != {account}:
+        raise FeedError(OTHER_ACCOUNT)
 
     entries: dict[str, Entry] = {}
     for item in channel:
@@ -124,6 +129,13 @@ def parse_feed(data: bytes) -> list[Entry]:
         elif "filmTitle" in fields or "watchedDate" in fields:
             raise FeedError(BAD_ENTRY)  # A diary entry with an id we do not know.
     return list(entries.values())
+
+
+def _accounts(channel) -> set[str]:
+    """Usernames in <link>https://letterboxd.com/name/</link> and <atom:link href=".../name/rss/"/>."""
+    links = [(e.get("href") or e.text or "").strip() for e in channel if _local(e) == "link"]
+    found = (re.match(r"https?://letterboxd\.com/([^/?#]+)", link, re.IGNORECASE) for link in links)
+    return {match[1].lower() for match in found if match}
 
 
 def _entry(kind: str, number: str, fields: dict[str, str]) -> Entry:

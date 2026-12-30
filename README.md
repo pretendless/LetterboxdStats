@@ -136,11 +136,11 @@ For the Telegram ids in `LETTERBOXD_OWNER_IDS`, the bot also remembers the libra
 
 `/charts` builds the charts from this saved library, without a new ZIP. It asks the same questions as after a ZIP. If nothing is saved yet, it asks for a full export ZIP. These runs are not compared with anything.
 
-Between two exports the bot adds new diary entries from the owner's public Letterboxd RSS feed. It reads the feed every 6 hours and before each `/charts`. The username comes from the last export. Before the charts, the bot says when the last full export was made, when the feed was last read, and how many entries it added.
+Between two exports the bot adds new diary entries from the owner's public Letterboxd RSS feed. It reads the feed every 6 hours and before each `/charts`. The username comes from the last export. Before the charts, the bot says when the last full export was made, when the feed was last read successfully, and how many entries it added. If that check is more than a day old, it warns that newer entries may be missing.
 
 - The feed has only the newest entries. If some may have left it before the bot read it, the bot says so once and asks for a new ZIP.
 - Only an export brings films marked watched without a diary entry, ratings and likes without one, removed likes, tags, and changes to older entries. A new export wins over everything the feed showed before it.
-- If Letterboxd refuses the request, or has no feed for that username, the checks stop and the owner gets one message. The next new export starts them again. After a change of username, send `/forget yes` first.
+- If Letterboxd refuses the request, answers “too many requests” to three scheduled checks in a row, or has no feed for that username, the checks stop and the owner gets one message. The next new export starts them again. After a change of username, send `/forget yes` first.
 
 For everyone else nothing is stored, and an unset `LETTERBOXD_OWNER_IDS` turns the feature off.
 

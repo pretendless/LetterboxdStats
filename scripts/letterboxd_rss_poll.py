@@ -11,7 +11,8 @@ letterboxd-feed.yml checks every owner. letterboxd.yml checks one before /charts
 letterboxd_rss_poll.mjs runs save and sends the messages.
 
 The bot reads only the owner's own public feed, says who it is, and asks once. A refusal
-ends the checks until that owner sends a new full export. Do not add a retry, a proxy, a
+ends the checks until that owner sends a new full export. HTTP 429 ends them only after
+three scheduled checks in a row, because runners share addresses. Do not add a retry, a proxy, a
 browser User-Agent or anything else that gets around a refusal.
 
 The run logs are public: print fixed words and HTTP codes only.
@@ -25,8 +26,11 @@ import os
 import re
 import sys
 import time
+from collections import namedtuple
 from datetime import datetime, timedelta, timezone
+from email.utils import parsedate_to_datetime
 from pathlib import Path
+from urllib.parse import urljoin, urlsplit
 
 import letterboxd_history as history
 import letterboxd_rss_store as store
@@ -35,10 +39,14 @@ from letterboxd_rss import MAX_FEED_BYTES, Entry, FeedError, export_moment, pars
 USER_AGENT = "LetterboxdStats/1.0 (+https://github.com/pretendless/LetterboxdStats)"
 FEED_HOST = "letterboxd.com"
 TIMEOUT_S = 30
-DEADLINE_S = 60  # for one whole response
+DEADLINE_S = 60  # for one feed, with its redirect
+POLL_EVERY = timedelta(hours=6)  # the Cron Trigger in worker/wrangler.toml
+STALE_AFTER = timedelta(days=1)
 
-# Outcomes of one request, besides store.REFUSED and store.MISSING.
+# Outcomes of reading one feed, besides store.REFUSED, store.MISSING and store.LIMITED.
 READ, FAILED = "read", "failed"
+# code: for the public log. fresh: when the answer was made. retry_at: only after HTTP 429.
+Answer = namedtuple("Answer", "outcome code fresh entries retry_at", defaults=(None, [], None))
 
 GAP_MESSAGE = (
     "<b>Possible gap in your library</b>\n"
@@ -60,17 +68,42 @@ STOP_MESSAGES = {
         f"To start the checks again, {history.SEND_ZIP}. "
         "If you changed your username, send /forget yes before that: the saved library belongs to the old one."
     ),
+    store.LIMITED: (
+        "<b>RSS checks stopped</b>\n"
+        "Letterboxd answered “too many requests” to three scheduled checks in a row, so the bot no longer reads "
+        "your RSS feed. /charts still works with what is saved.\n"
+        f"To update the library and start the checks again, {history.SEND_ZIP}."
+    ),
+}
+STOP_REASONS = {
+    store.REFUSED: "refused the request",
+    store.MISSING: "has no feed for the saved username",
+    store.LIMITED: "answered “too many requests” three times in a row",
 }
 
 
-def freshness(saved: store.Saved) -> str:
-    """The message before the charts of /charts."""
-    sync, lines, facts = saved.sync, [], ()
+def _moment(when: datetime) -> str:
+    [day] = history._export_dates(when.isoformat())
+    return f"{day}, {when:%H:%M} UTC"
+
+
+def freshness(saved: store.Saved, now: datetime | None = None) -> str:
+    """The message before the charts of /charts.
+
+    A check that keeps failing sends no message of its own, so this one always says when
+    the last good check was.
+    """
+    now = now or datetime.now(timezone.utc)
+    sync, lines, exported = saved.sync, [], export_moment(saved.exported_at)
+    checked = sync.checked_at if sync.checked_at and sync.checked_at > exported else None
+    facts = ("Last successful RSS check: <b>none since this export</b>",)
     note = history.STALE_SINCE_EXPORT
-    if sync.checked_at and sync.checked_at > export_moment(saved.exported_at):
-        [day] = history._export_dates(sync.checked_at.isoformat())
+    if now - (checked or exported) > STALE_AFTER:
+        why = "the last successful RSS check was more than a day ago" if checked else "no RSS check has worked since this export"
+        lines.append(f"<b>Newer entries may be missing</b>: {why}.")
+    if checked:
         added = sum(1 for row in sync.rows.values() if not row.zip_key)
-        facts = (f"RSS checked: <b>{day}, {sync.checked_at:%H:%M} UTC</b>", f"Added since the export: <b>{added}</b>")
+        facts = (f"Last successful RSS check: <b>{_moment(checked)}</b>", f"Added since the export: <b>{added}</b>")
         note = (
             "Ratings, likes and films marked watched without a diary entry may be older. "
             f"To refresh them, {history.SEND_ZIP}."
@@ -78,26 +111,38 @@ def freshness(saved: store.Saved) -> str:
     if sync.gap_until:
         lines.append("Some diary entries may be missing. Only a new ZIP can add them.")
     if saved.stopped:
-        why = "refused the request" if saved.stopped == store.REFUSED else "has no feed for the saved username"
-        lines.append(f"RSS checks are off: Letterboxd {why}. A new ZIP starts them again.")
+        lines.append(f"RSS checks are off: Letterboxd {STOP_REASONS[saved.stopped]}. A new ZIP starts them again.")
+    elif saved.limit:
+        until = f", not before {_moment(saved.limit.retry_at)}" if saved.limit.retry_at > now else ""
+        lines.append(f"Letterboxd answered “too many requests”. The bot tries again at a later scheduled check{until}.")
     return "\n".join([history.freshness_message(saved.exported_at, facts, note=note), *lines])
 
 
 # --- targets ----------------------------------------------------------------
 
 
-def chosen_owners(env) -> list[str]:
-    """The owner who sent /charts, or every owner when the run has no chat id."""
+def all_owners(env) -> list[str]:
+    return list(dict.fromkeys(history.owner_ids(env.get("LETTERBOXD_OWNER_IDS"))))
+
+
+def chosen_owners(env) -> tuple[list[str], bool]:
+    """([the owner who sent /charts], False), or (every owner, True) in the scheduled run, which has no chat id."""
     event = json.loads(Path(env["GITHUB_EVENT_PATH"]).read_text(encoding="utf-8")) if env.get("GITHUB_EVENT_PATH") else {}
     chat_id = (event.get("inputs") or {}).get("chat_id")
-    owners = list(dict.fromkeys(history.owner_ids(env.get("LETTERBOXD_OWNER_IDS"))))
-    return owners if chat_id is None else [owner for owner in owners if owner == str(chat_id).strip()]
+    owners = all_owners(env)
+    if chat_id is None:
+        return owners, True
+    return [owner for owner in owners if owner == str(chat_id).strip()], False
 
 
-def find_targets(db, owners: list[str]) -> tuple[list[dict], bool]:
-    """([{owner, account}], whether every owner was looked up)."""
-    targets, ok = [], True
-    for owner in owners:
+def find_targets(db, owners, scheduled=True, everyone=(), now: datetime | None = None) -> tuple[list[dict], bool]:
+    """([{owner, account, limited}], whether every owner was looked up).
+
+    everyone: all owners. A Retry-After that one feed got holds for the others too.
+    """
+    now = now or datetime.now(timezone.utc)
+    targets, ok, wait = [], True, False
+    for owner in dict.fromkeys([*owners, *everyone]):
         try:
             feed = store.feed_account(db, owner)
         except history.DbError as err:
@@ -107,12 +152,21 @@ def find_targets(db, owners: list[str]) -> tuple[list[dict], bool]:
             _say(f"failed (database: {err.reason})")
             ok = False
             continue
+        if feed and feed.retry_at and now < feed.retry_at:
+            wait = True
+        if owner not in owners:
+            continue
         if feed is None:
             _say("no export saved")
-        elif feed[1]:
+        elif feed.stopped:
             _say(store.STOPPED_BEFORE)
+        elif feed.limit and not scheduled and now < feed.limit.asked_at + POLL_EVERY:
+            _say(store.WAITING)
         else:
-            targets.append({"owner": owner, "account": feed[0]})
+            targets.append({"owner": owner, "account": feed.account, "limited": bool(feed.limit)})
+    if wait and targets:
+        _say("no request before the time in retry-after")
+        return [], ok
     return targets, ok
 
 
@@ -124,55 +178,93 @@ def connect() -> http.client.HTTPConnection:
     return http.client.HTTPSConnection(FEED_HOST, timeout=TIMEOUT_S)
 
 
-def fetch_feed(account: str) -> tuple[str, str, datetime | None, list[Entry]]:
-    """One request. (outcome, public code, how fresh the copy is, entries)."""
-    if not re.fullmatch(r"[a-z0-9_-]{1,40}", account):
-        return store.MISSING, "username", None, []
-    started = datetime.now(timezone.utc)
-    deadline = time.monotonic() + DEADLINE_S
-    connection = connect()
+def redirect_path(path: str, location: str | None) -> str | None:
+    """Where a redirect of this path goes, when that is https on letterboxd.com."""
     try:
-        headers = {"User-Agent": USER_AGENT, "Accept": "application/rss+xml"}
-        connection.request("GET", f"/{account}/rss/", headers=headers)
-        response = connection.getresponse()
-        code = f"http {response.status}"
-        if response.getheader("cf-mitigated"):
-            return store.REFUSED, "challenge", None, []
-        if response.status in (404, 410):
-            return store.MISSING, code, None, []
-        if 400 <= response.status < 500 and response.status != 408:
-            return store.REFUSED, code, None, []
-        if response.status != 200:
-            return FAILED, code, None, []
-        data = b""
-        while len(data) <= MAX_FEED_BYTES and (chunk := response.read1(65536)):
-            data += chunk
-            if time.monotonic() > deadline:
-                return FAILED, "timeout", None, []
-        # A cache says how old its copy is. Entries logged since then are not in it.
-        age = response.getheader("age") or ""
-        fresh = started - timedelta(seconds=int(age)) if re.fullmatch(r"[0-9]{1,8}", age) else started
-        return READ, "ok", fresh, parse_feed(data)
-    except FeedError as err:
-        return FAILED, err.code, None, []
-    except TimeoutError:
-        return FAILED, "timeout", None, []
-    except (OSError, http.client.HTTPException):
-        return FAILED, "network", None, []
-    finally:
-        connection.close()
+        url = urlsplit(urljoin(f"https://{FEED_HOST}{path}", location or ""))
+    except ValueError:
+        return None
+    target = (url.path or "/") + (f"?{url.query}" if url.query else "")
+    if not location or url.scheme != "https" or url.netloc.lower() not in (FEED_HOST, f"{FEED_HOST}:443"):
+        return None
+    return target if re.fullmatch(r"/[!-~]*", target) else None
+
+
+def retry_after(value: str | None, now: datetime) -> datetime:
+    """The time in a Retry-After header, in seconds or as a date. now without a usable one."""
+    value = (value or "").strip()
+    try:
+        if re.fullmatch(r"[0-9]+", value):
+            return now + timedelta(seconds=min(int(value), 10**8))
+        when = parsedate_to_datetime(value)
+        return max(now, when.replace(tzinfo=when.tzinfo or timezone.utc).astimezone(timezone.utc))
+    except (ValueError, TypeError, OverflowError):
+        return now
+
+
+def fetch_feed(account: str) -> Answer:
+    """One request, and one more when the site moved the feed to another of its own addresses."""
+    if not re.fullmatch(r"[a-z0-9_-]{1,40}", account):
+        return Answer(store.MISSING, "username")
+    deadline = time.monotonic() + DEADLINE_S
+    path = f"/{account}/rss/"
+    for moved in (False, True):
+        started = datetime.now(timezone.utc).replace(microsecond=0)
+        connection = connect()
+        try:
+            headers = {"User-Agent": USER_AGENT, "Accept": "application/rss+xml"}
+            connection.request("GET", path, headers=headers)
+            response = connection.getresponse()
+            code = f"http {response.status}"
+            if response.getheader("cf-mitigated"):
+                return Answer(store.REFUSED, "challenge")
+            if response.status in (404, 410):
+                return Answer(store.MISSING, code)
+            if response.status == 429:
+                wait = retry_after(response.getheader("retry-after"), started)
+                return Answer(store.LIMITED, code, started, retry_at=wait)
+            if 400 <= response.status < 500 and response.status != 408:
+                return Answer(store.REFUSED, code)
+            if response.status in (301, 302, 303, 307, 308) and not moved:
+                path = redirect_path(path, response.getheader("location"))
+                if path is None:
+                    return Answer(FAILED, code)
+                continue
+            if response.status != 200:
+                return Answer(FAILED, code)
+            data = b""
+            while len(data) <= MAX_FEED_BYTES and (chunk := response.read1(65536)):
+                data += chunk
+                if time.monotonic() > deadline:
+                    return Answer(FAILED, "timeout")
+            # A cache says how old its copy is. Entries logged since then are not in it.
+            age = response.getheader("age") or ""
+            fresh = started - timedelta(seconds=int(age)) if re.fullmatch(r"[0-9]{1,8}", age) else started
+            # The address no longer proves whose feed it is after a redirect. Its links do.
+            return Answer(READ, "ok", fresh, parse_feed(data, account if moved else None))
+        except FeedError as err:
+            return Answer(FAILED, err.code)
+        except TimeoutError:
+            return Answer(FAILED, "timeout")
+        except (OSError, http.client.HTTPException):
+            return Answer(FAILED, "network")
+        finally:
+            connection.close()
+    raise AssertionError("unreachable")
 
 
 def fetch_all(targets: list[dict]) -> list[dict]:
     results = []
     for n, target in enumerate(targets):
-        outcome, code, fresh, entries = fetch_feed(target["account"])
-        _say(f"{outcome} ({code})")
+        answer = fetch_feed(target["account"])
+        _say(f"{answer.outcome} ({answer.code})")
         results.append({
-            **target, "outcome": outcome, "fresh": fresh.isoformat() if fresh else None,
-            "entries": [entry._replace(published=entry.published.isoformat()) for entry in entries],
+            **target, "outcome": answer.outcome,
+            "fresh": answer.fresh.isoformat() if answer.fresh else None,
+            "retry_at": answer.retry_at.isoformat() if answer.retry_at else None,
+            "entries": [entry._replace(published=entry.published.isoformat()) for entry in answer.entries],
         })
-        if outcome == store.REFUSED and n + 1 < len(targets):
+        if answer.outcome in (store.REFUSED, store.LIMITED) and n + 1 < len(targets):
             _say("other feeds skipped after a refusal")
             break
     return results
@@ -186,7 +278,7 @@ def _entry(values: list) -> Entry:
     return entry._replace(published=datetime.fromisoformat(entry.published))
 
 
-def save_all(db, results: list[dict], owners: list[str]) -> tuple[list[list[str]], bool]:
+def save_all(db, results: list[dict], owners: list[str], scheduled: bool = True) -> tuple[list[list[str]], bool]:
     """([[owner, message]], whether everything was saved).
 
     A message goes out after its save, so it can be lost but never repeated. /charts shows
@@ -195,12 +287,18 @@ def save_all(db, results: list[dict], owners: list[str]) -> tuple[list[list[str]
     messages, ok = [], True
     for result in results:
         owner, account, outcome = result["owner"], result["account"], result["outcome"]
-        if owner not in owners or outcome == FAILED:
+        # A failed scheduled check stores nothing, but it ends a row of HTTP 429.
+        if owner not in owners or (outcome == FAILED and not (scheduled and result["limited"])):
             continue
         try:
             if outcome == READ:
                 entries = [_entry(values) for values in result["entries"]]
                 saved = store.record_check(db, owner, account, entries, datetime.fromisoformat(result["fresh"]))
+            elif outcome == store.LIMITED:
+                times = (datetime.fromisoformat(result[key]) for key in ("fresh", "retry_at"))
+                saved = store.record_limit(db, owner, account, store.Limit(int(scheduled), *times))
+            elif outcome == FAILED:
+                saved = store.end_limit(db, owner, account)
             else:
                 saved = store.record_stop(db, owner, account, outcome)
         except history.DbError as err:
@@ -233,8 +331,10 @@ def run(action: str, env, db=None) -> bool:
     folder = Path(env["RUNNER_TEMP"]) / "letterboxd-feed"
     targets_file, results_file, messages_file = (folder / f"{n}.json" for n in ("targets", "results", "messages"))
     if action == "targets":
-        owners = chosen_owners(env)
-        targets, ok = find_targets(db or history.D1.from_env(env), owners) if owners else ([], True)
+        owners, scheduled = chosen_owners(env)
+        targets, ok = (
+            find_targets(db or history.D1.from_env(env), owners, scheduled, all_owners(env)) if owners else ([], True)
+        )
         if targets:
             folder.mkdir(exist_ok=True)
             _write(targets_file, targets)
@@ -246,7 +346,7 @@ def run(action: str, env, db=None) -> bool:
         return True
     if action == "save":
         results = json.loads(results_file.read_text(encoding="utf-8"))
-        messages, ok = save_all(db or history.D1.from_env(env), results, chosen_owners(env))
+        messages, ok = save_all(db or history.D1.from_env(env), results, *chosen_owners(env))
         _write(messages_file, messages)
         return ok
     raise ValueError("action")

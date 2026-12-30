@@ -33,8 +33,8 @@ OWNERS = {"LETTERBOXD_OWNER_IDS": f"{ANN},{BOB}"}
 ALPHA = item(1, "Alpha", "2026-12-18", at(18), rating="4")
 BETA = item(2, "Beta", "2026-12-21", at(21), rating="2.5", like=True, review="<p>Private words.</p>")
 WORDS = re.compile(
-    r"(::error::)?(feed check|library history): (read \(ok\)|(refused|missing|failed) \((http \d{3}|[a-z ]+)\)|saved(, possible gap)?|"
-    r"stopped( before)?|no export saved|no diary entries|not set up|nothing to add to|older copy, nothing saved|"
+    r"(::error::)?(feed check|library history): (read \(ok\)|(refused|missing|failed|limited) \((http \d{3}|[a-z ]+)\)|saved(, possible gap)?|"
+    r"stopped( before)?|waiting for the next scheduled check|no longer waiting|no request before the time in retry-after|no export saved|no diary entries|not set up|nothing to add to|older copy, nothing saved|"
     r"other feeds skipped after a refusal|rebuilt|failed \(database: [a-z ]+\))"
 )
 
@@ -91,15 +91,18 @@ def quiet(action, *args, **kwargs):
     return out, [line.partition(": ")[2] for line in lines]
 
 
-def check(db, *owners, now=None):
+def check(db, *owners, now=None, scheduled=True):
     """All three steps for these owners. (messages, log lines). now replaces the time of the copy."""
-    (targets, _), log = quiet(p.find_targets, db, list(owners or (ANN,)))
+    (targets, _), log = quiet(p.find_targets, db, list(owners or (ANN,)), scheduled, (ANN, BOB), now)
     results, more = quiet(p.fetch_all, targets)
     for result in results:
         if now and result["fresh"]:
+            if result["retry_at"]:
+                wait = datetime.fromisoformat(result["retry_at"]) - datetime.fromisoformat(result["fresh"])
+                result["retry_at"] = (now + wait).isoformat()
             result["fresh"] = now.isoformat()
     results = json.loads(json.dumps(results))  # as the file between two steps
-    (messages, ok), last = quiet(p.save_all, db, results, [ANN, BOB])
+    (messages, ok), last = quiet(p.save_all, db, results, [ANN, BOB], scheduled)
     assert ok
     return messages, log + more + last
 
@@ -122,15 +125,15 @@ def rebuild(db, owner=ANN):
 # --- one request ------------------------------------------------------------
 
 
-def fetch():
+def fetch(requests=1):
     out = p.fetch_feed("ann")
-    assert len(Site.requests) == 1  # never a second try, never a redirect
+    assert len(Site.requests) == requests  # never a second try
     return out
 
 
 def test_request_is_honest():
     feed(BETA, ALPHA)
-    outcome, code, fresh, entries = fetch()
+    outcome, code, fresh, entries, _ = fetch()
     assert (outcome, code, [e.name for e in entries]) == ("read", "ok", ["Beta", "Alpha"])
     assert timedelta(0) <= datetime.now(timezone.utc) - fresh < timedelta(seconds=20)
     [(path, headers)] = Site.requests
@@ -141,24 +144,70 @@ def test_request_is_honest():
 
 def test_outcome_of_each_status():
     for status, outcome in (
-        (401, "refused"), (403, "refused"), (429, "refused"), (451, "refused"), (400, "refused"),
+        (401, "refused"), (403, "refused"), (451, "refused"), (400, "refused"),
         (404, "missing"), (410, "missing"),
-        (408, "failed"), (500, "failed"), (503, "failed"), (204, "failed"),
+        (408, "failed"), (500, "failed"), (503, "failed"), (204, "failed"), (304, "failed"),
     ):
         reply(status)
-        assert fetch() == (outcome, f"http {status}", None, []), status
-    for status in (301, 302, 307, 308):  # where it points may be another account
-        reply(status, location="/bob/rss/")
-        assert fetch() == ("failed", f"http {status}", None, [])
-    for status in (200, 403, 503):
+        assert fetch() == (outcome, f"http {status}", None, [], None), status
+    for status in (200, 403, 429, 503):
         reply(status, xml(ALPHA), cf_mitigated="challenge")
-        assert fetch() == ("refused", "challenge", None, [])
+        assert fetch() == ("refused", "challenge", None, [], None)
+
+
+def move(location, then, status=301):
+    """The first address redirects, every other one answers then."""
+    reply(*then[:1], *then[1:2], **(then[2] if len(then) > 2 else {}))
+    final = Site.answer
+    reply(status, location=location)
+    first = Site.answer
+    Site.answer = lambda request: (first if request.path == "/ann/rss/" else final)(request)
+
+
+def test_one_redirect_on_the_same_site():
+    mine = xml(ALPHA).replace(b"/nobody/rss/", b"/Ann/rss/")
+    for location in ("/feeds/ann/?x=1", "https://letterboxd.com/feeds/ann/?x=1", "https://LETTERBOXD.com:443/feeds/ann/?x=1", "../../feeds/ann/?x=1"):
+        for status in (301, 302, 303, 307, 308):
+            move(location, (200, mine), status)
+            answer = fetch(requests=2)
+            assert answer[:2] == ("read", "ok") and [e.name for e in answer.entries] == ["Alpha"], location
+            assert Site.requests[1][0] == "/feeds/ann/?x=1" and Site.requests[0][1] == Site.requests[1][1]
+    for location in (
+        "http://letterboxd.com/ann/rss/", "https://www.letterboxd.com/ann/rss/", "https://letterboxd.com.example/ann/rss/",
+        "//example.com/ann/rss/", "https://ann@letterboxd.com/ann/rss/", "https://letterboxd.com:8443/ann/rss/",
+        "https://[/", "/caf\u00e9/", "/a b/", "ftp://letterboxd.com/", "",
+    ):
+        move(location, (200, mine))
+        assert fetch() == ("failed", "http 301", None, [], None), location
+    reply(302)
+    assert fetch()[:2] == ("failed", "http 302")
+    # The second answer is judged like the first, and it cannot redirect again.
+    for status, outcome in ((302, "failed"), (403, "refused"), (404, "missing"), (429, "limited"), (500, "failed")):
+        move("/new/", (status, b"", {"location": "/newer/"}))
+        assert fetch(requests=2)[:2] == (outcome, f"http {status}")
+    # A feed that is someone else's, or does not say whose it is.
+    for body in (xml(ALPHA), xml(ALPHA).replace(b"atom:link", b"atom:other"), mine.replace(b"</title><atom", b"</title><link>https://letterboxd.com/bob/</link><atom", 1)):
+        move("/new/", (200, body))
+        assert fetch(requests=2)[:2] == ("failed", "other account")
+
+
+def test_retry_after():
+    now = at(22, 12)
+    for value, seconds in (
+        (None, 0), ("", 0), ("soon", 0), ("-5", 0), ("0", 0), ("120", 120), ("86400", 86400), ("9" * 5000, 0), ("9" * 30, 10**8),
+        ("Tue, 22 Dec 2026 13:00:00 GMT", 3600), ("Tue, 22 Dec 2026 11:00:00 GMT", 0), ("Tue, 22 Dec 2026 13:00:00 -0000", 3600),
+        ("Fri, 99 Dec 2026 11:00:00 GMT", 0),
+    ):
+        assert p.retry_after(value, now) == now + timedelta(seconds=seconds), value
+    reply(429, retry_after=90)
+    answer = fetch()
+    assert answer[:2] == ("limited", "http 429") and answer.retry_at - answer.fresh == timedelta(seconds=90)
 
 
 def test_unusable_answers():
     for body, code in ((b"<!DOCTYPE html><p>Hi", "doctype"), (b"oops", "not xml"), (b"<html/>", "not a feed"), (b"", "not xml")):
         reply(200, body)
-        assert fetch() == ("failed", code, None, []), body
+        assert fetch()[:2] == ("failed", code), body
     Site.requests.clear()
     Site.answer = lambda request: request.wfile.write(b"not http\r\n\r\n")
     assert fetch()[:2] == ("failed", "network")
@@ -218,7 +267,7 @@ def test_new_entries_are_silent():
     now = s.load(db, ANN).sync.checked_at
     assert text == (
         "<b>Saved library</b>\n"
-        f"Full export: <b>20 December 2026</b>. RSS checked: <b>{now.day} {now:%B %Y, %H:%M} UTC</b>. "
+        f"Full export: <b>20 December 2026</b>. Last successful RSS check: <b>{now.day} {now:%B %Y, %H:%M} UTC</b>. "
         "Added since the export: <b>1</b>.\n"
         "Ratings, likes and films marked watched without a diary entry may be older. "
         "To refresh them, send /start, then the full Letterboxd export ZIP."
@@ -246,7 +295,7 @@ def test_gap_is_told_once():
     feed(item(3, "Gamma", "2026-12-24", at(24)))  # a second gap changes nothing for the owner
     assert check(db, now=at(25)) == ([], ["read (ok)", "saved"])
     export(db, LIB, at(26))
-    assert "may be missing" not in rebuild(db)[0]
+    assert "Some diary entries may be missing" not in rebuild(db)[0]
     feed(item(4, "Delta", "2026-12-28", at(28)))
     assert check(db, now=at(29))[0] == [[ANN, p.GAP_MESSAGE]]
 
@@ -268,7 +317,7 @@ def test_refusal_stops_until_a_new_export():
                 assert check(db) == ([], ["stopped before"]) and not Site.requests
             text, files = rebuild(db)
             assert f"RSS checks are off: Letterboxd {words}" in text and "A new ZIP starts them again" in text
-            assert len(files["diary.csv"]) == 1 + checked_before and ("RSS checked" in text) == checked_before
+            assert len(files["diary.csv"]) == 1 + checked_before and ("none since this export" in text) != checked_before
             # The same ZIP again is not a new export. A newer one is.
             assert export(db, LIB, at(20)) == "repeated" and check(db)[1] == ["stopped before"]
             export(db, LIB, at(26))
@@ -277,6 +326,101 @@ def test_refusal_stops_until_a_new_export():
             # Refused again: one more message, because this is a new stop.
             reply(status)
             assert len(check(db)[0]) == 1 and check(db)[0] == []
+
+
+LIMIT_LINE = "Letterboxd answered “too many requests”. The bot tries again at a later scheduled check"
+
+
+def test_three_scheduled_429_in_a_row_stop():
+    db = start()
+    feed(BETA, ALPHA)
+    check(db, now=at(22))
+    entries = db.dump("owner_feed_entry")
+    reply(429)
+    for hour in (0, 6):
+        assert check(db, now=at(23, hour)) == ([], ["limited (http 429)", "waiting for the next scheduled check"])
+        # /charts leaves the feed alone until a scheduled check was due, and says so.
+        Site.requests.clear()
+        assert check(db, now=at(23, hour + 5), scheduled=False) == ([], ["waiting for the next scheduled check"])
+        assert not Site.requests and s.load(db, ANN).stopped is None
+        assert LIMIT_LINE + "." in p.freshness(s.load(db, ANN), at(23, hour + 5))
+    assert check(db, now=at(23, 12)) == ([[ANN, p.STOP_MESSAGES["limited"]]], ["limited (http 429)", "stopped"])
+    assert s.load(db, ANN).stopped == "limited" and db.dump("owner_feed_entry") == entries
+    feed(BETA, ALPHA)
+    assert check(db, now=at(24)) == ([], ["stopped before"]) and not Site.requests
+    text, _ = rebuild(db)
+    assert "RSS checks are off: Letterboxd answered “too many requests” three times in a row" in text and LIMIT_LINE not in text
+    export(db, LIB, at(26))
+    assert check(db, now=at(27))[1] == ["read (ok)", "saved"] and s.load(db, ANN).limit is None
+
+
+def test_another_answer_ends_the_row_of_429():
+    def failure():
+        reply(500)
+
+    for other, words in ((failure, "no longer waiting"), (lambda: feed(BETA, ALPHA), "saved"), (feed, "no diary entries")):
+        db = start()
+        reply(429)
+        check(db, now=at(23, 0))
+        check(db, now=at(23, 6))
+        other()
+        assert check(db, now=at(23, 12))[1][1:] == [words] and s.load(db, ANN).limit is None
+        reply(429)
+        assert check(db, now=at(23, 18))[0] == [] and s.load(db, ANN).limit.count == 1
+
+
+def test_429_on_charts_does_not_count():
+    db = start()
+    reply(429)
+    for day in (22, 23, 24, 25):
+        assert check(db, now=at(day), scheduled=False)[0] == [] and s.load(db, ANN).limit.count == 0
+    check(db, now=at(25, 13))  # The next scheduled check does not wait six hours.
+    assert s.load(db, ANN).limit.count == 1
+    check(db, now=at(25, 20), scheduled=False)
+    assert s.load(db, ANN).limit.count == 1
+    failed = s.load(db, ANN)
+    reply(500)  # Neither does a failure there end the row.
+    assert check(db, now=at(26), scheduled=False) == ([], ["failed (http 500)"]) and s.load(db, ANN) == failed
+
+
+def test_retry_after_holds_for_every_feed():
+    db = start()
+    export(db, library(("u9", "Omega", 18, 1.0)), at(20), BOB, "bob")
+    reply(429, retry_after=36000)
+    assert check(db, ANN, BOB, now=at(23, 0))[1] == [
+        "limited (http 429)", "other feeds skipped after a refusal", "waiting for the next scheduled check"
+    ]
+    assert len(Site.requests) == 1 and s.load(db, BOB).limit is None
+    feed(BETA, ALPHA)
+    text = p.freshness(s.load(db, ANN), at(23, 6))
+    assert LIMIT_LINE + ", not before 23 December 2026, 10:00 UTC." in text, text
+    wait = ["no request before the time in retry-after"]
+    assert check(db, ANN, BOB, now=at(23, 6)) == ([], wait) and check(db, BOB, now=at(23, 6), scheduled=False) == ([], wait)
+    export(db, LIB, at(23, 7))  # Not even a new ZIP ends the wait.
+    assert check(db, ANN, now=at(23, 8), scheduled=False) == ([], wait) and not Site.requests
+    assert check(db, ANN, BOB, now=at(23, 12))[1][:2] == ["read (ok)", "read (ok)"]
+
+
+def test_silent_failures_show_in_charts():
+    db = start()
+    warning = "<b>Newer entries may be missing</b>: "
+    none = "Last successful RSS check: <b>none since this export</b>."
+    reply(500)
+    check(db)
+    saved = s.load(db, ANN)
+    text = p.freshness(saved, at(21))
+    assert none in text and warning not in text
+    assert none in (text := p.freshness(saved, at(22))) and warning + "no RSS check has worked since this export." in text
+    feed(BETA, ALPHA)
+    check(db, now=at(22))
+    for answer in (lambda: reply(503), lambda: reply(200, b"broken")):
+        answer()
+        assert check(db)[0] == []
+    saved = s.load(db, ANN)
+    for now, stale in ((at(23), False), (at(23) + timedelta(seconds=1), True), (at(29), True)):
+        text = p.freshness(saved, now)
+        assert f"Last successful RSS check: <b>22 December 2026, {at(22):%H:%M} UTC</b>." in text, text
+        assert (warning + "the last successful RSS check was more than a day ago." in text) == stale
 
 
 def test_two_jobs_report_one_stop():
@@ -374,7 +518,7 @@ def test_one_failing_owner_does_not_stop_the_other():
     db.query = broken
     (targets, ok), log = quiet(p.find_targets, db, [ANN, BOB])
     assert not ok and [t["owner"] for t in targets] == [BOB] and log == ["failed (database: network)"]
-    results = [{"owner": o, "account": a, "outcome": "missing", "fresh": None, "entries": []} for o, a in ((ANN, "ann"), (BOB, "bob"))]
+    results = [{"owner": o, "account": a, "outcome": "missing", "fresh": None, "entries": [], "limited": False} for o, a in ((ANN, "ann"), (BOB, "bob"))]
     (messages, ok), log = quiet(p.save_all, db, results, [ANN, BOB])
     assert not ok and [owner for owner, _ in messages] == [BOB] and log == ["failed (database: network)", "stopped"]
 
@@ -388,7 +532,7 @@ def test_without_the_feed_tables():
     assert check(db, ANN, BOB) == ([], ["not set up"]) and not Site.requests
     text, files = rebuild(db)
     assert [row["Name"] for row in files["diary.csv"]] == ["Alpha"]
-    assert text == h.freshness_message("2026-12-20T12:00:00"), text
+    assert "Last successful RSS check: <b>none since this export</b>" in text
     # The tables vanish between two steps: still quiet.
     result = {"owner": ANN, "account": "ann", "outcome": "refused", "fresh": None, "entries": []}
     assert quiet(p.save_all, db, [result], [ANN]) == (([], True), ["not set up"])

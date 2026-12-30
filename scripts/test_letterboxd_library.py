@@ -236,8 +236,10 @@ def test_the_owner_learns_how_fresh_the_charts_are():
     send(db, lib.zip(D2))
     _, [text] = h.run("rebuild", OWNER_ENV, TMP / "fresh.zip", db)
     assert text == (
-        "<b>Saved library</b>\nFull export: <b>20 December 2026</b>.\nAnything you changed on Letterboxd since then is not in "
-        "these charts. To update, send /start, then the full Letterboxd export ZIP."
+        "<b>Saved library</b>\nFull export: <b>20 December 2026</b>. Last successful RSS check: <b>none since this export</b>.\n"
+        "Anything you changed on Letterboxd since then is not in these charts. "
+        "To update, send /start, then the full Letterboxd export ZIP.\n"
+        "<b>Newer entries may be missing</b>: no RSS check has worked since this export."
     ), text
     # Another source adds its facts and its own note without touching the first one.
     assert h.freshness_message("2026-12-20T09:00:00Z", ["Added since the export: 14"], note="Likes may be older.") == (
