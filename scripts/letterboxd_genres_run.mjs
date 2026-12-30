@@ -503,7 +503,7 @@ async function sendTelegramText(token, chatId, text, parseMode = "", label = "se
   return res.ok;
 }
 
-async function sendTelegramHtml(token, chatId, html, label = "sendMessage HTML") {
+export async function sendTelegramHtml(token, chatId, html, label = "sendMessage HTML") {
   return sendTelegramText(token, chatId, html, "HTML", label);
 }
 
@@ -595,7 +595,7 @@ async function sendCaptionedPhotos(token, chatId, workdir, names, captions) {
   return { sent, failed, total: names.length };
 }
 
-async function downloadTelegramFile(token, fileId, destPath) {
+export async function downloadTelegramFile(token, fileId, destPath) {
   const metaRes = await telegramFetch(
     telegramApi(token, "getFile"),
     {

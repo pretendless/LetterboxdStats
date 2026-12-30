@@ -1,11 +1,12 @@
 // Local stand-ins for tests: a Letterboxd-like site, the Telegram API, GitHub dispatch
 // and the real Worker over in-memory KV. Nothing here contacts a real service.
 import { createServer } from "node:http";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { randomBytes } from "node:crypto";
+import { ACCOUNT_WORKFLOW } from "../vm/letterboxd_account.js";
 import { handle } from "../worker/src/index.js";
 
 export const SECRET = "account-secret-account-secret-0001";
@@ -55,6 +56,7 @@ export async function fakeSite({ users }) {
     check: false, // every page asks for a human check
     download: "ok", // ok | error | no_diary | hang
     confirm: false,
+    moreDiary: "", // rows added to every diary.csv
     sessions,
   };
   const server = createServer(async (req, res) => {
@@ -121,7 +123,7 @@ export async function fakeSite({ users }) {
       const files =
         site.download === "no_diary"
           ? { "ratings.csv": "Date,Name\n", "deleted/diary.csv": diaryFor(user) }
-          : { "diary.csv": diaryFor(user), "ratings.csv": "Date,Name,Year,Letterboxd URI,Rating\n", "watched.csv": "Date,Name,Year,Letterboxd URI\n" };
+          : { "profile.csv": `Date Joined,Username\n2020-01-01,${user}\n`, "diary.csv": diaryFor(user) + site.moreDiary, "ratings.csv": "Date,Name,Year,Letterboxd URI,Rating\n", "watched.csv": "Date,Name,Year,Letterboxd URI\n" };
       return res
         .writeHead(200, { "content-type": "application/zip", "content-disposition": `attachment; filename="letterboxd-${user}.zip"` })
         .end(makeZip(files));
@@ -164,10 +166,47 @@ export async function fakeTelegram() {
   return tg;
 }
 
+const FAKE_D1 = `
+import glob, json, sqlite3, sys
+from http.server import BaseHTTPRequestHandler, HTTPServer
+con = sqlite3.connect(":memory:", isolation_level=None)
+con.row_factory = sqlite3.Row
+for path in sorted(glob.glob(sys.argv[1] + "/*.sql")):
+    con.executescript(open(path, encoding="utf-8").read())
+class Handler(BaseHTTPRequestHandler):
+    def do_POST(self):
+        body = json.loads(self.rfile.read(int(self.headers["content-length"])))
+        params = {str(n): v for n, v in enumerate(body["params"], 1)}
+        rows = [dict(r) for r in con.execute(body["sql"], params).fetchall()]
+        out = json.dumps({"success": True, "result": [{"results": rows}]}).encode()
+        self.send_response(200)
+        self.send_header("content-length", str(len(out)))
+        self.end_headers()
+        self.wfile.write(out)
+    def log_message(self, *args):
+        pass
+server = HTTPServer(("127.0.0.1", 0), Handler)
+print(server.server_port, flush=True)
+server.serve_forever()
+`;
+
+/** The D1 HTTP API over SQLite. A separate process: letterboxd_history.mjs blocks this one. */
+export async function fakeD1() {
+  const child = spawn("python3", ["-c", FAKE_D1, join(import.meta.dirname, "../db/migrations")], {
+    stdio: ["ignore", "pipe", "inherit"],
+  });
+  const port = await new Promise((resolve, reject) => {
+    child.stdout.once("data", (chunk) => resolve(String(chunk).trim()));
+    child.once("exit", () => reject(new Error("fake D1 did not start")));
+  });
+  return { url: `http://127.0.0.1:${port}`, close: () => child.kill() };
+}
+
 /** The real Worker behind HTTP, with owners' commands sent as Telegram updates. */
 export async function realWorker({ owners, loginChats, tg }) {
   const store = new Map();
   const jobs = [];
+  const dispatched = [];
   const env = {
     BOT_KV: {
       get: async (key) => store.get(key) ?? null,
@@ -183,10 +222,17 @@ export async function realWorker({ owners, loginChats, tg }) {
   };
   const deps = {
     sendMessage: async (_env, chat_id, text, extra) => tg.receive("sendMessage", { chat_id, text, ...extra }),
+    editMessage: async (_env, chat_id, message_id, text) => tg.receive("editMessageText", { chat_id, text }),
+    sleep: async () => {},
     sendDocument: async (_env, chat_id, file_id) => tg.receive("sendDocument", { chat_id, file_id }),
     deleteMessage: async (_env, chat_id, id) => tg.receive("deleteMessage", { chat_id, message_id: id }),
     fetch: async (url, init) => {
-      if (String(url).endsWith("/dispatches")) jobs.push(JSON.parse(init.body).inputs.job_id);
+      const workflow = /\/workflows\/([^/]+)\/dispatches$/.exec(String(url));
+      if (workflow) {
+        const { inputs } = JSON.parse(init.body);
+        dispatched.push({ workflow: workflow[1], inputs });
+        if (workflow[1] === ACCOUNT_WORKFLOW) jobs.push(inputs.job_id);
+      }
       return new Response(null, { status: String(url).endsWith("/cancel") ? 202 : 204 });
     },
   };
@@ -200,7 +246,7 @@ export async function realWorker({ owners, loginChats, tg }) {
   });
   const url = await listen(server);
   return {
-    url, env, store, jobs,
+    url, env, store, jobs, dispatched,
     close: () => (server.closeAllConnections(), server.close()),
     say: (id, text) =>
       fetch(`${url}/lebxd`, {

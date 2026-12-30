@@ -126,6 +126,16 @@ Every chart uses one palette. The anchors are the three logo circles, measured f
 
 Example title: Studios — lower rating (at least 4 rated films).
 
+## Export comparison (owners only)
+
+For the Telegram ids in `LETTERBOXD_OWNER_IDS`, the bot also remembers the library. The first export is saved as the baseline. Each later export gets a message with what changed since the previous one: new watches and rewatches, changed ratings, new and removed likes, new and edited reviews, removed entries, total films, and the average rating. It always covers the whole library, whatever period or filters the charts use. Lists show 20 rows each.
+
+- An older ZIP, or one from another Letterboxd account, is not saved. Sending the same ZIP again repeats its comparison.
+- Stored per owner: diary, watched films, ratings, likes, and reviews with their text. The watchlist, lists, comments, and profile details other than the username are not stored.
+- `/forget` deletes the saved history after a confirmation.
+
+For everyone else nothing is stored, and an unset `LETTERBOXD_OWNER_IDS` turns the feature off.
+
 ## Bot profile
 
 An empty chat shows the description below, with Telegram's own Start button under it. That button is part of the Telegram app. A tap sends `/start`, which opens the wizard.
@@ -161,7 +171,7 @@ For the Telegram ids in `LETTERBOXD_OWNER_IDS`, in a private chat with the bot. 
 | `/export` | Downloads a fresh export with the saved sign-in. If the sign-in has expired it asks for `/login`. If Letterboxd shows a human check it stops and says so. |
 | `/logout` | Deletes the saved sign-in and stops a running job. It does not sign out on Letterboxd itself. |
 
-The link opens once, within 5 minutes, and the window closes after 15. The password goes into that browser only. Do not send it in the chat. The saved sign-in is a set of Letterboxd cookies, encrypted separately for each owner and kept for up to 90 days. The ZIP goes to the owner's chat and nowhere else.
+The link opens once, within 5 minutes, and the window closes after 15. The password goes into that browser only. Do not send it in the chat. The saved sign-in is a set of Letterboxd cookies, encrypted separately for each owner and kept for up to 90 days. The ZIP goes to the owner's chat only. When the charts start, it is compared with the previous export like a ZIP sent by hand; see [Export comparison](#export-comparison-owners-only). `/logout` keeps that history and `/forget` keeps the saved sign-in.
 
 ## Configuration
 
@@ -172,8 +182,9 @@ GitHub Actions secrets on this repository:
 | `LEBXDBOT_TOKEN` | Chart workflow `letterboxd.yml` (download the ZIP and send the PNGs) |
 | `WEBHOOK_SECRET` | **Set webhook** |
 | `TMDB_BEARER_TOKEN` | Chart workflow (TMDB Read Access Token, not an API key) |
-| `CLOUDFLARE_API_TOKEN` | **Deploy worker** |
-| `CLOUDFLARE_ACCOUNT_ID` | **Deploy worker** |
+| `CLOUDFLARE_API_TOKEN` | **Deploy worker**, **Library history** and the owners' comparison step. Needs Account → D1 → Edit besides the deploy permissions |
+| `CLOUDFLARE_ACCOUNT_ID` | **Deploy worker**, **Library history** and the owners' comparison step |
+| `LETTERBOXD_OWNER_IDS` | Chart workflow: Telegram ids that get the export comparison, comma-separated. A secret, not a variable |
 | `LEBXD_ACCOUNT_SECRET` | **Letterboxd account**. Same value as on the worker, at least 32 characters |
 | `LEBXD_SESSION_KEY` | **Letterboxd account**. Encrypts saved sign-ins, at least 32 characters. Actions only |
 
@@ -183,8 +194,8 @@ Cloudflare worker `t2t-box` secrets used by this bot:
 | --- | --- |
 | `LEBXDBOT_TOKEN` | Telegram bot token |
 | `WEBHOOK_SECRET` | Check on `POST /lebxd` |
-| `GHLEBXD_DISPATCH_TOKEN` | Starts and cancels `letterboxd.yml` and `letterboxd-account.yml` |
-| `LETTERBOXD_OWNER_IDS` | Comma-separated numeric Telegram ids that may use the owner commands. Empty means nobody |
+| `GHLEBXD_DISPATCH_TOKEN` | Starts and cancels `letterboxd.yml` and `letterboxd-account.yml`, starts `library-history.yml` |
+| `LETTERBOXD_OWNER_IDS` | Same ids as in Actions. Enables `/login`, `/export`, `/logout` and `/forget`. Empty means nobody |
 | `LEBXD_ACCOUNT_SECRET` | Check on `POST /lebxd/account/*`. Same value as in GitHub Actions |
 
 Do not put secret values in git.
@@ -201,6 +212,13 @@ npm test
 
 `npm run test:account` runs the sign-in and export job against a local fake site. Its browser tests need Google Chrome, Xvfb, x11vnc, noVNC and websockify, and are skipped without them.
 
+Export comparison against a local SQLite copy of the schema, with synthetic exports:
+
+```bash
+pip install -r scripts/requirements-letterboxd.txt
+python3 scripts/test_letterboxd_history.py
+```
+
 ## Workflows
 
 Manual workflows, after merge to `main`:
@@ -209,10 +227,12 @@ Manual workflows, after merge to `main`:
 2. **Set webhook** — points @lebxdbot at `https://t2t-box.prtndz.workers.dev/lebxd`.
 3. **Setup bot** — English BotFather profile and command menu. Run this after merge. It does not register the webhook.
 4. **Letterboxd** — the chart job. The worker starts it.
-5. **Letterboxd account** — the owner sign-in and export job. The worker starts it.
+5. **Library history** — `migrate` checks that `CLOUDFLARE_API_TOKEN` can read and write D1, then creates the comparison tables. Run it once before setting `LETTERBOXD_OWNER_IDS`. `forget` deletes one owner's history; the worker starts it on `/forget yes`.
+6. **Letterboxd account** — the owner sign-in and export job. The worker starts it.
 
 Layout:
 
 - `worker/` — webhook and wizard, then `workflow_dispatch` of `letterboxd.yml`.
 - `vm/letterboxd_genres.js` — wizard steps and date parsing.
-- `scripts/` — calendar charts and TMDB charts. The job sends PNGs with `LEBXDBOT_TOKEN`.
+- `db/migrations/` — D1 tables for the export comparison.
+- `scripts/` — calendar charts, TMDB charts, and the export comparison. The job sends PNGs with `LEBXDBOT_TOKEN`.

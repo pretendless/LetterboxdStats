@@ -15,8 +15,8 @@ import {
   WINDOW_MINUTES,
   accountText,
   isJobId,
-  isOwnerId,
 } from "../vm/letterboxd_account.js";
+import { isOwnerId } from "../vm/letterboxd_owners.mjs";
 import {
   EXPORT_PATH,
   SIGN_IN_PATH,

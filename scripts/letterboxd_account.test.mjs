@@ -5,15 +5,16 @@ import assert from "node:assert/strict";
 import test, { after, before, beforeEach } from "node:test";
 import { spawn, spawnSync } from "node:child_process";
 import { createServer } from "node:http";
-import { mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from "node:fs";
+import { mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { accountSessionKey, accountText, resultText } from "../vm/letterboxd_account.js";
 import { classifyPage, leftSignIn, until } from "./letterboxd_account_browser.mjs";
-import { SECRET, SESSION_KEY, fakeSite, fakeTelegram, realWorker } from "./letterboxd_account_fakes.mjs";
+import { SECRET, SESSION_KEY, fakeD1, fakeSite, fakeTelegram, realWorker } from "./letterboxd_account_fakes.mjs";
 import { createGate } from "./letterboxd_account_gate.mjs";
 import { runJob, telegramApi, workerApi } from "./letterboxd_account_run.mjs";
+import { main as historyStep } from "./letterboxd_history.mjs";
 import { decryptSession, encryptSession, siteCookies, toCdpCookies } from "./letterboxd_account_session.mjs";
 
 const ANN = 1001;
@@ -208,7 +209,7 @@ beforeEach(async () => {
   if (missing.length) return;
   if (tg) tg.close();
   if (worker) worker.close();
-  Object.assign(site, { visits: [], check: false, download: "ok", confirm: false });
+  Object.assign(site, { visits: [], check: false, download: "ok", confirm: false, moreDiary: "" });
   site.sessions.clear();
   tg = await fakeTelegram();
   worker = await realWorker({ owners: [ANN, BEN], loginChats: [TRUSTED, ANN], tg });
@@ -306,6 +307,77 @@ test("sign-in by hand, ZIP in the same window, then an unattended export", brows
   assert.equal(tg.zips.size, 2);
   assertPrivate(ANN);
   assert.deepEqual(leftovers(), before, "no files left behind");
+});
+
+/** The comparison steps of letterboxd.yml or library-history.yml for a dispatched run. */
+async function historyJob({ workflow, inputs }, d1) {
+  const dir = mkdtempSync(join(tmpdir(), "lebxd-job-history-"));
+  const env = {
+    PATH: process.env.PATH, LEBXDBOT_TOKEN: "bot-token", LETTERBOXD_OWNER_IDS: worker.env.LETTERBOXD_OWNER_IDS,
+    GITHUB_EVENT_PATH: join(dir, "event.json"), GITHUB_OUTPUT: join(dir, "output"),
+    LETTERBOXD_D1_API: d1.url, CLOUDFLARE_API_TOKEN: "t", CLOUDFLARE_ACCOUNT_ID: "a", LETTERBOXD_D1_DATABASE_ID: "d",
+  };
+  writeFileSync(env.GITHUB_EVENT_PATH, JSON.stringify({ inputs }));
+  writeFileSync(env.GITHUB_OUTPUT, "");
+  const real = globalThis.fetch;
+  globalThis.fetch = async (url, init) => {
+    const { pathname, hostname } = new URL(url);
+    assert.equal(hostname, "api.telegram.org");
+    if (pathname.startsWith("/file/")) return new Response(tg.zips.get(pathname.split("/").pop()));
+    const body = JSON.parse(init.body);
+    if (pathname.endsWith("/getFile")) return Response.json({ ok: true, result: { file_path: body.file_id } });
+    return Response.json({ ok: true, result: tg.receive(pathname.split("/").pop(), body) });
+  };
+  try {
+    if (workflow === "library-history.yml") return await historyStep(inputs.action, env);
+    await historyStep("is-owner", env);
+    assert.equal(readFileSync(env.GITHUB_OUTPUT, "utf8"), "owner=true\n");
+    return await historyStep("compare", env);
+  } finally {
+    globalThis.fetch = real;
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+test("automatic exports are compared, and /login, /export, /logout and /forget do not disturb each other", browserTest, async () => {
+  const d1 = await fakeD1();
+  try {
+    const chart = async () => {
+      await worker.say(ANN, "default");
+      const run = worker.dispatched.at(-1);
+      assert.equal(run.workflow, "letterboxd.yml");
+      assert.equal(run.inputs.chat_id, String(ANN));
+      assert.equal(run.inputs.file_id, tg.calls.filter((row) => row.method === "sendDocument").at(-1).file_id);
+      assert.equal(await historyJob(run, d1), true);
+      return tg.texts(ANN).at(-1);
+    };
+    const forget = async () => {
+      await worker.say(ANN, "/forget yes");
+      const run = worker.dispatched.at(-1);
+      assert.deepEqual(run, { workflow: "library-history.yml", inputs: { action: "forget", chat_id: String(ANN) } });
+      assert.equal(await historyJob(run, d1), true);
+      return tg.texts(ANN).at(-1);
+    };
+
+    assert.equal((await signIn(ANN, "ann")).result, "handed_over");
+    assert.match(await chart(), /First export saved as the baseline/);
+
+    site.moreDiary = "2026-01-05,Brand New Film,2020,https://example.invalid/2,5,,,2026-01-04\n";
+    assert.equal(await exportFor(ANN), "handed_over");
+    assert.match(await chart(), /Brand New Film/);
+
+    assert.match(await forget(), /history was deleted/);
+    assert.ok(worker.store.has(accountSessionKey(ANN)), "/forget keeps the sign-in");
+    assert.equal(await exportFor(ANN), "handed_over");
+    assert.match(await chart(), /First export saved as the baseline/);
+
+    await worker.say(ANN, "/logout");
+    assert.equal(worker.store.has(accountSessionKey(ANN)), false);
+    assert.match(await forget(), /history was deleted/, "/logout keeps the history");
+    assertPrivate(ANN);
+  } finally {
+    d1.close();
+  }
 });
 
 test("each owner's export uses that owner's account", browserTest, async () => {

@@ -1,11 +1,11 @@
 // Owner-only Letterboxd sign-in and export: names, limits and chat copy shared by
 // the Worker and the GitHub Actions job. No Node builtins: the Worker imports this file.
+import { isOwner, isOwnerId } from "./letterboxd_owners.mjs";
 
 export const ACCOUNT_WORKFLOW = "letterboxd-account.yml";
 export const ACCOUNT_API_PREFIX = "/lebxd/account/";
 
 const KEY = "lebxd:account:";
-const CHAT_ID_RE = /^[1-9][0-9]{0,15}$/;
 const JOB_ID_RE = /^la-[a-f0-9]{32}$/;
 
 export const JOB_TTL_S = 2 * 60 * 60;
@@ -21,19 +21,11 @@ export const WINDOW_MINUTES = 15;
 export const MAX_ZIP_BYTES = 20 * 1024 * 1024;
 
 export const isJobId = (value) => JOB_ID_RE.test(String(value || ""));
-export const isOwnerId = (value) => CHAT_ID_RE.test(String(value ?? ""));
 
 export const accountJobKey = (jobId) => `${KEY}job:${jobId}`;
 export const accountActiveKey = (chatId) => `${KEY}active:${chatId}`;
 export const accountSessionKey = (chatId) => `${KEY}session:${chatId}`;
 export const accountLogoutKey = (chatId) => `${KEY}logout:${chatId}`;
-
-/** Numeric Telegram ids from LETTERBOXD_OWNER_IDS. Empty or unset means nobody. */
-export function ownerIds(raw) {
-  return String(raw || "")
-    .split(/[\s,]+/)
-    .filter(isOwnerId);
-}
 
 /**
  * The owner id for a command, or "" when it must be refused. In a private chat the
@@ -45,7 +37,7 @@ export function ownerOfMessage(message, raw) {
   if (!chat || !from || chat.type !== "private" || from.is_bot) return "";
   const id = String(from.id ?? "");
   if (!isOwnerId(id) || String(chat.id) !== id) return "";
-  return ownerIds(raw).includes(id) ? id : "";
+  return isOwner(id, raw) ? id : "";
 }
 
 export const accountText = {

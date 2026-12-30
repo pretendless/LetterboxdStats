@@ -1,0 +1,43 @@
+# Owner export history in D1 (letterboxd-film-catalog).
+# migrate: check that the token can read and write D1, then create the history tables.
+#   Run once by hand after merge. Safe to repeat.
+# forget: delete one owner's history. The Worker starts it on "/forget yes".
+# Secrets: CLOUDFLARE_API_TOKEN (needs Account, D1, Edit), CLOUDFLARE_ACCOUNT_ID, LEBXDBOT_TOKEN.
+name: Library history
+
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        description: migrate creates the tables, forget deletes one owner's history
+        required: true
+        type: choice
+        options:
+          - migrate
+          - forget
+      chat_id:
+        description: Telegram id whose history to delete (forget only)
+        required: false
+        default: ""
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  history:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      # Run logs are public. Read the event file: an env entry would print the values here.
+      - name: Mask chat id
+        run: jq -r '.inputs | .chat_id | select(. != null and . != "") | "::add-mask::" + .' "$GITHUB_EVENT_PATH"
+      - uses: actions/checkout@v4
+      - name: Run
+        env:
+          LEBXDBOT_TOKEN: ${{ secrets.LEBXDBOT_TOKEN }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          LETTERBOXD_D1_DATABASE_ID: af478048-65b8-4778-99dd-956a21da532c
+          ACTION: ${{ inputs.action }}
+        run: node scripts/letterboxd_history.mjs "$ACTION"

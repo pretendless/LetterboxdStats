@@ -7,9 +7,9 @@ import {
   accountActiveKey,
   accountSessionKey,
   accountText,
-  ownerIds,
   resultText,
 } from "../../vm/letterboxd_account.js";
+import { ownerIds } from "../../vm/letterboxd_owners.mjs";
 
 const ANN = 1001;
 const BEN = 1002;

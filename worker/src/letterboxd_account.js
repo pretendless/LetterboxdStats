@@ -21,10 +21,10 @@ import {
   endsSession,
   isJobId,
   isResult,
-  ownerIds,
   ownerOfMessage,
   resultText,
 } from "../../vm/letterboxd_account.js";
+import { isOwner } from "../../vm/letterboxd_owners.mjs";
 import { normalizeTelegramFileId } from "../../vm/letterboxd_genres.js";
 import { cancelRun, openLetterboxdWizard } from "./letterboxd.js";
 
@@ -220,7 +220,7 @@ export async function handleAccountApi(request, env, deps) {
   }
   const job = await readJob(env.BOT_KV, body && body.job_id);
   if (!job) return reply(404, { error: "job" });
-  if (!ownerIds(env.LETTERBOXD_OWNER_IDS).includes(job.chatId)) return reply(403, { error: "owner" });
+  if (!isOwner(job.chatId, env.LETTERBOXD_OWNER_IDS)) return reply(403, { error: "owner" });
 
   const action = new URL(request.url).pathname.slice(ACCOUNT_API_PREFIX.length);
   if (action === "claim") return claimJob(env, job, body);
