@@ -38,6 +38,8 @@ from __future__ import annotations
 import math
 from typing import Any
 
+from letterboxd_capture import picture_saved, tag
+
 # Dark chart surface
 BG = "#000000"
 FG = "#F2F2F2"
@@ -417,6 +419,7 @@ def paint_inset_panel_logo_background(
     zorder: float = 20,
     edgecolor: str | None = None,
     linewidth: float = INSET_PANEL_LINEWIDTH,
+    key: str = "",
 ):
     """Rounded inset panel: logo charcoal gradient (No date map) + border.
 
@@ -513,6 +516,8 @@ def paint_inset_panel_logo_background(
         clip_on=True,
     )
     ax.add_patch(border)
+    for layer, artist in (("underlay", underlay), ("fill", im), ("border", border)):
+        tag(artist, "panel", (key, layer))
     return border
 
 
@@ -526,7 +531,7 @@ def undated_vertical_colormap():
     return undated_charcoal_colormap()
 
 
-def paint_undated_hbar_segments(ax, *, y, lefts, widths, height: float, n_stops: int = 64) -> None:
+def paint_undated_hbar_segments(ax, *, y, lefts, widths, height: float, n_stops: int = 64, keys=None) -> None:
     """Fill horizontal-bar No date segments with a left→right charcoal gradient.
 
     Logo top→bottom rotated 90° so the axis runs along the bar length.
@@ -536,14 +541,14 @@ def paint_undated_hbar_segments(ax, *, y, lefts, widths, height: float, n_stops:
     cmap = undated_charcoal_colormap()
     half = float(height) / 2.0
     last = max(n_stops - 1, 1)
-    for yi, left, width in zip(y, lefts, widths):
+    for yi, left, width, key in zip(y, lefts, widths, keys or range(len(widths))):
         w = float(width)
         if w <= 0:
             continue
         x0 = float(left)
         y0 = float(yi) - half
         for j in range(n_stops):
-            ax.add_patch(
+            strip = ax.add_patch(
                 Rectangle(
                     (x0 + w * j / n_stops, y0),
                     w / n_stops,
@@ -554,9 +559,10 @@ def paint_undated_hbar_segments(ax, *, y, lefts, widths, height: float, n_stops:
                     clip_on=True,
                 )
             )
+            tag(strip, "segment", (key, UNDATED_WATCH_YEAR, j))
 
 
-def paint_undated_vbar_segments(ax, *, x, bottoms, heights, width: float, n_stops: int = 64) -> None:
+def paint_undated_vbar_segments(ax, *, x, bottoms, heights, width: float, n_stops: int = 64, keys=None) -> None:
     """Fill vertical-bar No date segments with a top→bottom charcoal gradient.
 
     Matches the logo axis (no 90° rotation): lighter charcoal at the top of
@@ -567,7 +573,7 @@ def paint_undated_vbar_segments(ax, *, x, bottoms, heights, width: float, n_stop
     cmap = undated_charcoal_colormap()
     half = float(width) / 2.0
     last = max(n_stops - 1, 1)
-    for xi, bottom, height in zip(x, bottoms, heights):
+    for xi, bottom, height, key in zip(x, bottoms, heights, keys or range(len(heights))):
         h = float(height)
         if h <= 0:
             continue
@@ -576,7 +582,7 @@ def paint_undated_vbar_segments(ax, *, x, bottoms, heights, width: float, n_stop
         for j in range(n_stops):
             # j=0 at the top of the segment → logo top hex.
             y_slice = y0 + h * (n_stops - 1 - j) / n_stops
-            ax.add_patch(
+            strip = ax.add_patch(
                 Rectangle(
                     (x0, y_slice),
                     float(width),
@@ -587,6 +593,7 @@ def paint_undated_vbar_segments(ax, *, x, bottoms, heights, width: float, n_stop
                     clip_on=True,
                 )
             )
+            tag(strip, "segment", (key, UNDATED_WATCH_YEAR, j))
 
 
 class UndatedLegendProxy:
@@ -920,3 +927,4 @@ def save_dark_figure(fig, path, **kwargs) -> None:
     if w_in > 0 and h_in > 0 and (w_in + h_in) * dpi > _TG_PHOTO_PX_BUDGET:
         opts["dpi"] = _TG_PHOTO_PX_BUDGET / (w_in + h_in)
     fig.savefig(path, **opts)
+    picture_saved(fig, path, opts)

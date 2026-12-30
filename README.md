@@ -240,6 +240,12 @@ Charts from the saved library against charts from the export, with a fake TMDB (
 python3 scripts/test_letterboxd_library.py
 ```
 
+Names of the moving parts of every chart, the capture hook, and the order of equal rows (about two minutes):
+
+```bash
+python3 scripts/test_letterboxd_capture.py
+```
+
 Film cache: chart runs with and without it, against a local server and a fake TMDB (about three minutes):
 
 ```bash

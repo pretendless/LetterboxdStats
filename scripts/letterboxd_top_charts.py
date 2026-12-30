@@ -17,6 +17,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 
+from letterboxd_capture import tag, tag_each, tag_of
 from letterboxd_export import (
     TOP_REVIEW_PREFER_HIGHEST_RATING,
     TOP_REVIEW_PREFER_LOWEST_RATING,
@@ -541,6 +542,19 @@ def _append_engagement_mark(text: str, mark: str) -> str:
     return f"{base} {token}"
 
 
+def tag_label(artists, key) -> None:
+    """Tag the pieces of one label: its name, then ♥ / ≡ and the count after each."""
+    part = "name"
+    for artist in artists:
+        text = artist.get_text().strip()
+        if _is_engagement_mark_fragment(text):
+            part = "liked" if text == LIKED_HEART else "reviewed"
+            tag(artist, part, key)
+            part += " count"
+        elif text:
+            tag(artist, part, key)
+
+
 def draw_colored_text_segments(
     ax,
     x: float,
@@ -806,6 +820,14 @@ def _engagement_label_drawn_width_px(
             p.remove()
 
 
+def _move_tag(label, artists) -> None:
+    """Give the tag of a hidden tick label to the artists drawn in its place."""
+    name = tag_of(label)
+    if name:
+        label.set_gid(None)
+        tag_label(artists, name.key)
+
+
 def recolor_ticklabel_engagement_marks(ax, *, axis: str = "y") -> None:
     """Recolor ♥/≡ inside tick labels to logo orange/blue (axis titles outside bars).
 
@@ -872,7 +894,7 @@ def recolor_ticklabel_engagement_marks(ax, *, axis: str = "y") -> None:
             segments = _ticklabel_engagement_segments(text)
             x, y = label.get_position()
             label.set_visible(False)
-            draw_colored_text_segments(
+            drawn = draw_colored_text_segments(
                 ax,
                 float(x),
                 float(y),
@@ -886,6 +908,7 @@ def recolor_ticklabel_engagement_marks(ax, *, axis: str = "y") -> None:
                 clip_on=False,
                 fontproperties=review_mark_fontproperties(),
             )
+            _move_tag(label, drawn)
             continue
 
         # Y: redraw when marks exist or a shared gutter must pull unmarked names
@@ -904,8 +927,9 @@ def recolor_ticklabel_engagement_marks(ax, *, axis: str = "y") -> None:
             transform.inverted().transform((name_right_disp, origin[1]))[0]
         )
         label.set_visible(False)
+        drawn = []
         if name_segs:
-            draw_colored_text_segments(
+            drawn += draw_colored_text_segments(
                 ax,
                 name_x,
                 float(y),
@@ -920,7 +944,7 @@ def recolor_ticklabel_engagement_marks(ax, *, axis: str = "y") -> None:
                 fontproperties=review_mark_fontproperties(),
             )
         if mark_segs:
-            draw_colored_text_segments(
+            drawn += draw_colored_text_segments(
                 ax,
                 name_x,
                 float(y),
@@ -934,6 +958,7 @@ def recolor_ticklabel_engagement_marks(ax, *, axis: str = "y") -> None:
                 clip_on=False,
                 fontproperties=review_mark_fontproperties(),
             )
+        _move_tag(label, drawn)
 
 
 def film_title_with_liked_heart(visible_title: str, *, liked: bool) -> str:
@@ -1110,6 +1135,7 @@ def _draw_ranked_count_mark_line(
     inv,
     zorder: float | None = None,
     clip_on: bool = False,
+    section: str = "",
 ) -> object:
     """Draw ``1. Name ♥ N`` / ``1. Name ≡ N`` (bold mark, then bold count).
 
@@ -1159,6 +1185,7 @@ def _draw_ranked_count_mark_line(
     cb = count_artist.get_window_extent(renderer=renderer)
     hb = head_artist.get_window_extent(renderer=renderer)
     mb = mark_artist.get_window_extent(renderer=renderer)
+    tag_label([head_artist, mark_artist, count_artist], (section, name))
     return Bbox.union([hb, mb, cb])
 
 
@@ -1487,6 +1514,10 @@ def draw_watch_year_most_liked_panel(
         if leg is not None and leg.get_title() is not None:
             leg.get_title().set_color(FG)
             leg.get_title().set_fontweight("bold")
+        entries = [("Watch year", y) for y in year_list if y in palette]
+        tag_each(leg.get_texts(), "name", entries)
+        tag_each(leg.legend_handles, "swatch", entries)
+        tag(leg.get_title(), "title", "Watch year")
 
     if not sections:
         return
@@ -1537,6 +1568,7 @@ def draw_watch_year_most_liked_panel(
             va="top",
             clip_on=False,
         )
+        tag(title, "title", section_title)
         fig.canvas.draw()
         renderer = fig.canvas.get_renderer()
         title_box = title.get_window_extent(renderer=renderer)
@@ -1556,6 +1588,7 @@ def draw_watch_year_most_liked_panel(
                 fontsize=fontsize,
                 transform=ax.transAxes,
                 inv=inv,
+                section=section_title,
             )
             # Advance by measured line height in display pixels — never axes
             # fraction (tall language/director hbars would stretch the list).
@@ -2307,6 +2340,7 @@ def draw_top_review_panel(
         float(y1 - y0),
         transform=ax.transAxes,
         zorder=20,
+        key="Top review",
     )
 
     text_x = x0_disp + pad_x_px + text_inset_px
@@ -2315,7 +2349,8 @@ def draw_top_review_panel(
     cursor_y = y1_disp - pad_y_px
     tx, ty = inv.transform((text_x, cursor_y))
     # Title in FG; trailing ♥ (when liked) is logo orange.
-    draw_colored_text_segments(
+    film = ("Top review", base_title)
+    drawn = draw_colored_text_segments(
         ax,
         float(tx),
         float(ty),
@@ -2329,12 +2364,13 @@ def draw_top_review_panel(
         clip_on=False,
         zorder=21,
     )
+    tag_label(drawn, film)
     cursor_y -= title_h
     if stars:
         cursor_y -= stars_gap_px
         sx, sy = inv.transform((text_x, cursor_y))
         # Entire ★/½ string (including U+00BD ½) is logo green.
-        ax.text(
+        stars_artist = ax.text(
             float(sx),
             float(sy),
             stars,
@@ -2346,11 +2382,12 @@ def draw_top_review_panel(
             clip_on=False,
             zorder=21,
         )
+        tag(stars_artist, "stars", film)
         cursor_y -= stars_h
     cursor_y -= title_gap_px
-    for line in body_lines:
+    for line_no, line in enumerate(body_lines):
         lx, ly = inv.transform((text_x, cursor_y))
-        ax.text(
+        line_artist = ax.text(
             float(lx),
             float(ly),
             line,
@@ -2362,10 +2399,11 @@ def draw_top_review_panel(
             clip_on=False,
             zorder=21,
         )
+        tag(line_artist, "line", (*film, line_no))
         cursor_y -= line_h + row_gap_px
     if date_s:
         dx, dy = inv.transform((text_x, y0_disp + pad_y_px + date_h))
-        ax.text(
+        date_artist = ax.text(
             float(dx),
             float(dy),
             date_s,
@@ -2378,6 +2416,7 @@ def draw_top_review_panel(
             zorder=21,
             alpha=0.85,
         )
+        tag(date_artist, "date", film)
     return True
 
 
@@ -2514,10 +2553,11 @@ def draw_most_reviewed_years_panel(
         float(y1 - y0),
         transform=ax.transAxes,
         zorder=20,
+        key=title,
     )
 
     title_x, title_y = inv.transform((x0_disp + pad_x_px, y1_disp - pad_y_px))
-    ax.text(
+    title_artist = ax.text(
         float(title_x),
         float(title_y),
         title,
@@ -2530,6 +2570,7 @@ def draw_most_reviewed_years_panel(
         clip_on=True,
         zorder=21,
     )
+    tag(title_artist, "title", title)
     # First row starts under the title; step by measured line height (not a
     # per-glyph y0 that can collapse rows when marks/counts are bold).
     line_y_disp = y1_disp - pad_y_px - title_h - title_gap_px
@@ -2552,6 +2593,7 @@ def draw_most_reviewed_years_panel(
                 inv=inv,
                 zorder=21,
                 clip_on=True,
+                section=title,
             )
             y_disp -= line_step_px
     return True
@@ -2683,10 +2725,11 @@ def draw_swatch_legend_panel(
         float(y1 - y0),
         transform=ax.transAxes,
         zorder=20,
+        key=title,
     )
 
     title_x, title_y = inv.transform((x0_disp + pad_x_px, y1_disp - pad_y_px))
-    ax.text(
+    title_artist = ax.text(
         float(title_x),
         float(title_y),
         title,
@@ -2700,6 +2743,7 @@ def draw_swatch_legend_panel(
         zorder=21,
     )
 
+    tag(title_artist, "title", title)
     row_h = max(line_h, swatch)
     line_y_disp = y1_disp - pad_y_px - title_h - title_gap_px
     for col_i, col in enumerate(columns):
@@ -2711,7 +2755,7 @@ def draw_swatch_legend_panel(
             sw_y0 = sw_y1 - swatch
             sx0, sy0 = inv.transform((col_x_disp, sw_y0))
             sx1, sy1 = inv.transform((col_x_disp + swatch, sw_y1))
-            ax.add_patch(
+            swatch_artist = ax.add_patch(
                 Rectangle(
                     (float(sx0), float(sy0)),
                     float(sx1 - sx0),
@@ -2724,6 +2768,7 @@ def draw_swatch_legend_panel(
                     clip_on=True,
                 )
             )
+            tag(swatch_artist, "swatch", (title, name))
             tx, ty = inv.transform((col_x_disp + swatch + swatch_gap, y_disp))
             text_artist = ax.text(
                 float(tx),
@@ -2737,6 +2782,7 @@ def draw_swatch_legend_panel(
                 clip_on=True,
                 zorder=21,
             )
+            tag(text_artist, "name", (title, name))
             fig.canvas.draw()
             renderer = fig.canvas.get_renderer()
             tb = text_artist.get_window_extent(renderer=renderer)
@@ -2772,7 +2818,7 @@ def _place_liked_tip_inline_after(
             continue
         bbox = artist.get_window_extent(renderer=renderer)
         x_data, _y = ax.transData.inverted().transform((bbox.x1 + 10, bbox.y0))
-        draw_colored_text_segments(
+        drawn = draw_colored_text_segments(
             ax,
             x_data,
             artist.get_position()[1],
@@ -2785,6 +2831,9 @@ def _place_liked_tip_inline_after(
             clip_on=False,
             fontproperties=tip_fp,
         )
+        row = tag_of(artist)
+        if row:
+            tag_label(drawn, row.key)
 
 
 def chart_stacked_count_hbar(
@@ -2804,8 +2853,10 @@ def chart_stacked_count_hbar(
     most_reviewed: list[tuple[str, int]] | None = None,
     top_review: dict | None = None,
     rating_scale: int = 5,
+    keys: list | None = None,
 ) -> bool:
     """matrix shape (len(years), len(labels)); labels ordered bottom→top.
+    keys: what each row is called in every picture of this chart, the label by default.
 
     Full-bleed stacked count chart for TMDB watches_by_* (and similar):
     readable y-names without oversized fonts or empty black voids.
@@ -2815,6 +2866,7 @@ def chart_stacked_count_hbar(
     if not labels or not years or matrix.size == 0:
         return False
     n = len(labels)
+    keys = list(keys or labels)
     # Compact rows — plot fills most of the canvas (not a tall sparse strip).
     # Fixed row pitch and point size. A top of 100 is a tall figure, not smaller type.
     fig_h = max(4.0, n * 0.40)
@@ -2848,13 +2900,15 @@ def chart_stacked_count_hbar(
         # Thick bars → small gap between rows.
         if is_undated_watch_year(year):
             paint_undated_hbar_segments(
-                ax, y=y, lefts=left_stack, widths=vals, height=bar_h
+                ax, y=y, lefts=left_stack, widths=vals, height=bar_h, keys=keys
             )
         else:
-            ax.barh(y, vals, left=left_stack, color=palette[year], height=bar_h, edgecolor="none")
+            bars = ax.barh(y, vals, left=left_stack, color=palette[year], height=bar_h, edgecolor="none")
+            tag_each(bars, "segment", [(key, int(year)) for key in keys])
         left_stack += vals
     ax.set_yticks(y)
     ax.set_yticklabels(labels)
+    tag_each(ax.get_yticklabels(), "name", keys)
     ax.set_xlabel(xlabel)
     ax.set_title(title)
     ax.xaxis.grid(True, color=GRID, linewidth=0.8)
@@ -2882,6 +2936,7 @@ def chart_stacked_count_hbar(
             clip_on=False,
         )
         count_artists.append(artist)
+    tag_each(count_artists, "count", keys)
     # Reserve a shared right gutter for Watch year + Most liked + Most reviewed.
     right_frac = 0.74 if has_side_lists else 0.78
     if footer:
@@ -2907,7 +2962,7 @@ def chart_stacked_count_hbar(
     fig.canvas.draw()
     renderer = fig.canvas.get_renderer()
     tip_anchors = []
-    for artist, label in zip(count_artists, means):
+    for artist, label, key in zip(count_artists, means, keys):
         if not label:
             tip_anchors.append(artist)
             continue
@@ -2926,7 +2981,7 @@ def chart_stacked_count_hbar(
             path_effects=style["path_effects"],
             clip_on=False,
         )
-        tip_anchors.append(mean_artist)
+        tip_anchors.append(tag(mean_artist, "mean", key))
     _place_liked_tip_inline_after(
         fig, ax, tip_anchors, likes, reviewed_counts=reviews, fontsize=8
     )
@@ -3248,6 +3303,7 @@ def chart_rating_hbar(
     fig, ax = plt.subplots(figsize=(11, max(4.5, len(labels) * 0.48)))
     y = np.arange(len(labels))
     bars = ax.barh(y, avgs, color=colors, height=0.72, edgecolor="none")
+    tag_each(bars, "bar", labels)
     ax.set_yticks([])
     # Extra room on the right for the colored mean and the light ``(k)``.
     ax.set_xlim(0, 6.15)
@@ -3438,11 +3494,12 @@ def chart_rating_hbar(
             zorder=5,
             fontproperties=note_fp,
         )
+        tag_label(artists, name)
         if inside:
             for artist in artists:
                 artist.set_clip_path(bar)
         anchor = artists[-1] if artists else ax.text(pad_left, yi, shown, alpha=0)
-        rows_drawn.append((anchor, inside, yi, avg, rated))
+        rows_drawn.append((anchor, inside, yi, avg, rated, name))
 
     # Overflowing labels push the mean past their right edge so the two never overlap.
     fig.canvas.draw()
@@ -3453,7 +3510,7 @@ def chart_rating_hbar(
     name_halo_px = name_stroke_pt * fig.dpi / 72.0 / 2.0
     overflow_gap_px = max(min_mean_gap_px, normal_gap_px) + name_halo_px
     pending: list[tuple] = []
-    for txt, inside, yi, avg, rated in rows_drawn:
+    for txt, inside, yi, avg, rated, name in rows_drawn:
         mean_x = avg + mean_after_bar
         if not inside:
             label_end = txt.get_window_extent(renderer=renderer).x1 + overflow_gap_px
@@ -3476,14 +3533,15 @@ def chart_rating_hbar(
             path_effects=style["path_effects"],
             clip_on=False,
         )
-        pending.append((mean_artist, rated))
+        tag(mean_artist, "mean", name)
+        pending.append((mean_artist, rated, name))
     fig.canvas.draw()
     renderer = fig.canvas.get_renderer()
-    for artist, rated in pending:
+    for artist, rated, name in pending:
         rated_n = int(rated) if rated is not None else 0
         bbox = artist.get_window_extent(renderer=renderer)
         x_data, _y = ax.transData.inverted().transform((bbox.x1 + 8, bbox.y0))
-        ax.text(
+        rated_artist = ax.text(
             x_data,
             artist.get_position()[1],
             f"({rated_n})",
@@ -3494,6 +3552,7 @@ def chart_rating_hbar(
             fontweight="normal",
             clip_on=False,
         )
+        tag(rated_artist, "rated", name)
     if panel_review:
         # Lower-rating (ascending) → top-right; higher/other → bottom-right.
         draw_top_review_panel(
@@ -3570,11 +3629,15 @@ def chart_diary_entity_stacked(
     if not totals:
         return False
 
+    def ranked(counts: Counter) -> list[tuple[str, int]]:
+        """Highest count first. Equal counts go by name: file order changes with every export."""
+        return sorted(counts.items(), key=lambda nc: (-nc[1], str(label_fn(nc[0]) if label_fn else nc[0]), nc[0]))
+
     keywords = tuple(exclude_keywords or ())
     # Pre-keyword top (and optional unfiltered names) — Exclude hiding #1
     # suppresses the Top review panel for this chart.
     raw_top_name = None
-    for n, c in totals.most_common():
+    for n, c in ranked(totals):
         if c < min_count:
             continue
         raw_top_name = n
@@ -3590,7 +3653,7 @@ def chart_diary_entity_stacked(
                 for n in names_for_row_unfiltered(row) or []:
                     if n:
                         unfiltered_totals[n] += 1
-            for n, c in unfiltered_totals.most_common():
+            for n, c in ranked(unfiltered_totals):
                 if c < min_count:
                     continue
                 if n != raw_top_name:
@@ -3598,7 +3661,7 @@ def chart_diary_entity_stacked(
                 break
 
     candidates = []
-    for n, c in totals.most_common():
+    for n, c in ranked(totals):
         if c < min_count:
             continue
         display = label_fn(n) if label_fn else n
@@ -3682,6 +3745,7 @@ def chart_diary_entity_stacked(
         most_reviewed=most_reviewed,
         top_review=panel_review,
         rating_scale=rating_scale,
+        keys=top,
     )
 
 

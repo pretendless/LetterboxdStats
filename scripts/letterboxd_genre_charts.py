@@ -40,6 +40,7 @@ import pandas as pd
 import matplotlib.pyplot as plt
 import numpy as np
 
+from letterboxd_capture import tag, tag_each  # noqa: E402
 from letterboxd_film_cache import CAST_TOP_BILLED, keep_new, saved_films  # noqa: E402
 from letterboxd_export import (  # noqa: E402
     film_name_year_key,
@@ -1486,9 +1487,10 @@ def main():
     genre_colors = genre_spectrum_color_map(
         set(all_genres_diary) | set(all_genres_catalog)
     )
-    # Frequency picks which genres appear; stack/legend order is spectral.
+    # Frequency picks which genres appear, by name when equal; stack/legend order is spectral.
+    genre_counts = Counter(all_genres_diary)
     top_genres = genres_in_spectrum_order(
-        [g for g, _ in Counter(all_genres_diary).most_common(12)],
+        sorted(genre_counts, key=lambda g: (-genre_counts[g], g))[:12],
         genre_colors,
     )
     yearly = {}
@@ -1503,7 +1505,7 @@ def main():
     # Bottom→top = red→violet among present genres (fixed global colors).
     for genre in top_genres:
         vals = np.array([yearly[y][genre] for y in years])
-        ax.bar(
+        bars = ax.bar(
             years,
             vals,
             bottom=bottom,
@@ -1511,10 +1513,12 @@ def main():
             color=genre_colors[genre],
             width=0.82,
         )
+        tag_each(bars, "segment", [(str(y), genre) for y in years])
         bottom += vals
     ax.set_title("Watches by genre and year")
     ax.set_xlabel("Watch year"); ax.set_ylabel("Watches (genres are summed)")
     ax.set_xticks(years); ax.tick_params(axis="x", rotation=45)
+    tag_each(ax.get_xticklabels(), "name", [str(y) for y in years])
     style_axes(ax)
     # Count + mean diary rating above each watch-year stack.
     year_means = {}
@@ -1557,6 +1561,8 @@ def main():
             path_effects=style["path_effects"],
             clip_on=False,
         )
+        tag(count_artist, "count", str(year))
+        tag(avg_artist, "mean", str(year))
         pending.append((count_artist, avg_artist, y_lab))
     fig.canvas.draw()
     renderer = fig.canvas.get_renderer()
@@ -1630,6 +1636,9 @@ def main():
         ax.set_title("Watches by release decade and genre")
         ax.set_xlabel("Release decade"); ax.set_ylabel("Watch count")
         style_axes(ax)
+        for bars, genre in zip(ax.containers, p.columns, strict=True):
+            tag_each(bars, "segment", [(f"{d}s", genre) for d in p.index])
+        tag_each(ax.get_xticklabels(), "name", [f"{d}s" for d in p.index])
         totals = p.sum(axis=1)
         decade_avgs = {}
         rated_cat = ratings_for_catalog(catalog, film_ratings)
@@ -1675,6 +1684,8 @@ def main():
                 path_effects=style["path_effects"],
                 clip_on=False,
             )
+            tag(count_artist, "count", f"{decade}s")
+            tag(avg_artist, "mean", f"{decade}s")
             pending.append((count_artist, avg_artist, y_lab))
         fig.canvas.draw()
         renderer = fig.canvas.get_renderer()
