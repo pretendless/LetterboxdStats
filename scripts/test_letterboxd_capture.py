@@ -68,6 +68,7 @@ PARTS = {
     "average_rating_by_year.png": LINE | {"mean", "rated"},
     "average_rating_by_release_decade.png": LINE | {"mean", "rated"},
     "viewing_pace.png": LINE | {"area", "mean"},
+    **{f"viewing_pace_{by}.png": {"segment", "name", "count", "mean", "swatch", "panel", "title"} for by in ("ratings", "decades", "genres", "countries")},
     "top_rewatches.png": STACKED | {"liked", "swatch", "stars", "line", "date"},
     "genre_counts_by_viewing_year.png": STACKED | {"swatch", "panel"},
     "genre_by_release_decade.png": STACKED | {"swatch", "panel"},
@@ -98,7 +99,7 @@ def test_every_part_has_one_name_and_pictures_stay_the_same():
             if env is everything:
                 assert parts >= expected, (name, expected - parts)
         if env is everything:
-            assert len(pictures) == 30 and pictures > PARTS.keys(), sorted(pictures)
+            assert len(pictures) == 34 and pictures > PARTS.keys(), sorted(pictures)
 
 
 def points(figures, name):
@@ -132,6 +133,20 @@ def test_pace_names_stay_when_the_window_slides():
         old, new = (points(captured(export, LETTERBOXD_PACE=pace)[1], "viewing_pace.png") for export in (before, after))
         both = [name for name in old if name in new]
         assert both and both == new[: len(both)] and new[-1] == last and last not in old
+
+
+def test_pace_columns_have_the_names_of_the_pace_line():
+    """Every group has a piece in every step, also an empty one, so the animation sees no gaps."""
+    lib = Library("ann")
+    for n, day in enumerate(("2026-01-05", "2026-01-06", "2026-03-20")):
+        lib.film(f"f{n}", f"Film {n}", 1990 + 10 * n, ["4", "2.5", None][n])
+        lib.entry(base62(5000 + n), f"f{n}", day, ["4", "2.5", ""][n])
+    _, figures = captured(lib.zip(D1))
+    steps = points(figures, "viewing_pace.png")
+    assert len(steps) == 11
+    for name, groups in (("viewing_pace_ratings.png", ["2.5", "4.0", "Unrated"]), ("viewing_pace_decades.png", ["1990s", "2000s", "2010s"])):
+        keys = [key for tags in figures[name]["tags"] for part, key in tags if part == "segment"]
+        assert keys == [[step, group] for group in groups for step in steps]
 
 
 def test_equal_rows_do_not_follow_the_order_of_the_file():

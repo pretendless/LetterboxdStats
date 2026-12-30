@@ -5,8 +5,10 @@ import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { tmpdir } from "node:os";
 
-// Genre PNGs: watches → higher rating → (lower rating) → release decade → watch year.
+// Genre PNGs: viewing pace (it needs TMDB, so it cannot go with the other pace charts) → watches → higher rating → (lower rating) → release decade → watch year.
 export const GENRE_PNGS = [
+  "viewing_pace_genres.png",
+  "viewing_pace_countries.png",
   "watches_by_genre.png",
   "average_rating_by_genre.png",
   "worst_average_rating_by_genre.png",
@@ -29,13 +31,15 @@ export const GENRE_PNGS = [
   "worst_average_rating_by_studio.png",
 ];
 
-const CALENDAR_PNGS = [
+export const CALENDAR_PNGS = [
   "views_by_weekday_month.png",
   "views_by_year.png",
   "extra_stats_decade_rating.png",
   "average_rating_by_year.png",
   "average_rating_by_release_decade.png",
   "viewing_pace.png",
+  "viewing_pace_ratings.png",
+  "viewing_pace_decades.png",
   "top_rewatches.png",
   "watches_by_release_year.png",
   "average_rating_by_release_year.png",
@@ -50,6 +54,7 @@ export function calendarCaptions(summary) {
     "views_by_year.png": `Film watches ${phrase}`,
     "average_rating_by_year.png": `Average rating ${phrase}`,
     "viewing_pace.png": (summary && summary.viewing_pace_title) || CALENDAR_CAPTIONS["viewing_pace.png"],
+    ...(summary && summary.pace_titles),
   };
 }
 
@@ -773,7 +778,7 @@ export async function main() {
     chatId,
     workdir,
     genrePngs,
-    GENRE_CAPTIONS,
+    { ...GENRE_CAPTIONS, ...(genreSummary && genreSummary.pace_titles) },
   );
   if (photoResult.failed.length) {
     batchFailures.push(...photoResult.failed);

@@ -11,6 +11,8 @@ Writes into the current working directory:
   average_rating_by_year.png
   average_rating_by_release_decade.png
   viewing_pace.png
+  viewing_pace_ratings.png
+  viewing_pace_decades.png
   top_rewatches.png
   watches_by_release_year.png
   average_rating_by_release_year.png
@@ -22,6 +24,7 @@ from __future__ import annotations
 
 import json
 import sys
+from collections import Counter
 from pathlib import Path
 
 _SCRIPT_DIR = Path(__file__).resolve().parent
@@ -65,12 +68,16 @@ from letterboxd_palette import (  # noqa: E402
     LOGO_BLUE_T,
     LOGO_ORANGE_T,
     MARKER_EDGE,
+    NO_DATA_HEX,
+    OTHER_HEX,
     UNDATED_WATCH_YEAR,
     apply_dark_chart_theme,
+    categorical_colors,
     is_undated_watch_year,
     paint_undated_hbar_segments,
     paint_undated_vbar_segments,
     palette_color,
+    rating_color,
     save_dark_figure,
     style_axes,
     undated_legend_handle,
@@ -89,6 +96,7 @@ from letterboxd_top_charts import (  # noqa: E402
     count_liked_among_keys,
     count_reviewed_among_keys,
     draw_most_reviewed_years_panel,
+    draw_swatch_legend_panel,
     draw_top_review_panel,
     draw_watch_year_most_liked_panel,
     film_title_with_engagement_marks,
@@ -1586,7 +1594,7 @@ PACE_STEPS = {
 
 
 def viewing_pace(
-    df: pd.DataFrame, months: int | None = None, span_start=None, span_end=None
+    df: pd.DataFrame, months: int | None = None, span_start=None, span_end=None, by: str = ""
 ) -> dict | None:
     """What the Viewing pace chart shows: its step, keys, counts, mean and title.
 
@@ -1596,6 +1604,7 @@ def viewing_pace(
     back from the latest watch; by month it is N calendar months. The first week is counted
     from its Monday, also when the window starts later in that week.
     Only the whole period by month keeps the empty months at its edges (span_start/span_end).
+    by: what the columns of a stacked chart are split into, for its title.
     """
     if df is None or df.empty or "Watched Date" not in df.columns:
         return None
@@ -1611,7 +1620,7 @@ def viewing_pace(
     step = "day" if shown_from >= back(1) else "week" if shown_from >= back(12) else "month"
     freq = PACE_STEPS[step][0]
     begin, end = first.to_period(freq), last.to_period(freq)
-    title = f"Viewing pace by {step}"
+    title = f"Viewing pace by {step}" + (f" and {by}" if by else "")
     if months:
         window = end - (months - 1) if step == "month" else back(months).to_period(freq)
         if begin <= window:
@@ -1624,6 +1633,7 @@ def viewing_pace(
     return {
         "step": step,
         "title": title,
+        "index": index,
         # The animation reads the step from the distance between keys: no gaps, always in order.
         "keys": [f"{p.start_time:%Y-%m-%d}" if step == "week" else str(p) for p in index],
         "labels": _grain_tick_labels([p.start_time for p in index], "month" if step == "month" else "day"),
@@ -1632,14 +1642,14 @@ def viewing_pace(
     }
 
 
-def chart_viewing_pace(
-    df: pd.DataFrame, path: Path, *, months: int | None = None, span_start=None, span_end=None
-) -> bool:
-    """Line of diary watches per day, week or month. viewing_pace decides which."""
-    pace = viewing_pace(df, months, span_start, span_end)
-    if pace is None or len(pace["keys"]) < 2:
-        return False
-    counts, labels, avg = pace["counts"], pace["labels"], pace["mean"]
+def _pace_figure(pace: dict):
+    fig_w = max(10.0, min(16.0, len(pace["keys"]) * 0.22))
+    return plt.subplots(figsize=(fig_w, 5.8))
+
+
+def _finish_pace_axes(fig, ax, pace: dict, mean_color=palette_color(LOGO_ORANGE_T)) -> None:
+    """All that the pace charts share: the mean line, title, axes and tick labels."""
+    keys, counts, labels, avg = pace["keys"], pace["counts"], pace["labels"], pace["mean"]
     _freq, xlabel, unit = PACE_STEPS[pace["step"]]
     n = len(labels)
     step = max(1, n // 14)
@@ -1648,36 +1658,10 @@ def chart_viewing_pace(
         if pace["step"] != "month":  # the longer dates would touch
             tick_idx.pop()
         tick_idx.append(n - 1)
-
-    fig_w = max(10.0, min(16.0, n * 0.22))
-    fig, ax = plt.subplots(figsize=(fig_w, 5.8))
-    x = np.arange(n)
-    line_color = palette_color(LOGO_BLUE_T)
-    keys = tuple(pace["keys"])
-    (line,) = ax.plot(
-        x,
-        counts,
-        color=line_color,
-        linewidth=2.0,
-        zorder=2,
-        solid_capstyle="round",
-    )
-    area = ax.fill_between(x, counts, color=line_color, alpha=0.18, zorder=1)
-    points = ax.scatter(
-        x,
-        counts,
-        color=line_color,
-        s=28 if n <= 48 else 16,
-        zorder=3,
-        edgecolors=MARKER_EDGE,
-        linewidths=0.5,
-    )
-    for part, artist in (("line", line), ("area", area), ("points", points)):
-        tag(artist, part, keys)
     if avg > 0:
         mean_line = ax.axhline(
             float(avg),
-            color=palette_color(LOGO_ORANGE_T),
+            color=mean_color,
             linestyle="--",
             linewidth=1.4,
             zorder=2,
@@ -1701,9 +1685,167 @@ def chart_viewing_pace(
     ax.set_axisbelow(True)
     style_axes(ax)
     fig.tight_layout()
+
+
+def chart_viewing_pace(
+    df: pd.DataFrame, path: Path, *, months: int | None = None, span_start=None, span_end=None
+) -> bool:
+    """Line of diary watches per day, week or month. viewing_pace decides which."""
+    pace = viewing_pace(df, months, span_start, span_end)
+    if pace is None or len(pace["keys"]) < 2:
+        return False
+    counts, n = pace["counts"], len(pace["keys"])
+    fig, ax = _pace_figure(pace)
+    x = np.arange(n)
+    line_color = palette_color(LOGO_BLUE_T)
+    keys = tuple(pace["keys"])
+    (line,) = ax.plot(
+        x,
+        counts,
+        color=line_color,
+        linewidth=2.0,
+        zorder=2,
+        solid_capstyle="round",
+    )
+    area = ax.fill_between(x, counts, color=line_color, alpha=0.18, zorder=1)
+    points = ax.scatter(
+        x,
+        counts,
+        color=line_color,
+        s=28 if n <= 48 else 16,
+        zorder=3,
+        edgecolors=MARKER_EDGE,
+        linewidths=0.5,
+    )
+    for part, artist in (("line", line), ("area", area), ("points", points)):
+        tag(artist, part, keys)
+    _finish_pace_axes(fig, ax, pace)
     save_dark_figure(fig, path, dpi=160)
     plt.close(fig)
     return True
+
+
+PACE_OTHER = "Other"
+
+
+def pace_segments(df: pd.DataFrame, pace: dict, groups, missing: str, top_n: int | None = None, hidden=None) -> dict:
+    """{group: its share of the views in every step}. The shares of a step add up to its count.
+
+    groups: for every row of df, the names it belongs to. A view is split equally between them,
+    and a view without a name goes to ``missing``. With top_n only the names with the most views
+    in the window stay, by name when equal. The others go to PACE_OTHER, and so do names for
+    which hidden(name) is true.
+    """
+    dated = df["Watched Date"].notna().to_numpy()
+    periods = df["Watched Date"][dated].dt.to_period(pace["index"].freq)
+    views = [
+        (at, sorted({str(name) for name in names if name}))
+        for at, names in zip(pace["index"].get_indexer(periods), (g for g, keep in zip(groups, dated) if keep))
+        if at >= 0
+    ]
+    hits = Counter(name for _, names in views for name in names if not (hidden and hidden(name)))
+    shown = set(sorted(hits, key=lambda name: (-hits[name], name))[:top_n])
+    shares: dict[str, np.ndarray] = {}
+    for at, names in views:
+        for name in names or [missing]:
+            group = name if name in shown or not names else PACE_OTHER
+            shares.setdefault(group, np.zeros(len(pace["index"])))[at] += 1 / max(1, len(names))
+    return shares
+
+
+def chart_viewing_pace_stack(
+    df: pd.DataFrame,
+    path: Path,
+    groups,
+    *,
+    by: str,
+    legend: str,
+    missing: str,
+    colors,
+    label=str,
+    top_n: int | None = None,
+    hidden=None,
+    months: int | None = None,
+    span_start=None,
+    span_end=None,
+) -> str:
+    """The pace chart with a column for every step, split into groups. See pace_segments.
+
+    colors: {group: color} from the bottom of a column to its top, or a function that makes it
+    from the groups shown. Returns the title, or "" without a chart: fewer than two steps, or no
+    view with a group to show.
+    """
+    pace = viewing_pace(df, months, span_start, span_end, by)
+    if pace is None or len(pace["keys"]) < 2:
+        return ""
+    shares = pace_segments(df, pace, groups, missing, top_n, hidden)
+    named = shares.keys() - {PACE_OTHER, missing}
+    if not named:
+        return ""
+    colors = colors(named) if callable(colors) else colors
+    colors = {**{g: c for g, c in colors.items() if g in named}, PACE_OTHER: OTHER_HEX, missing: NO_DATA_HEX}
+    order = [group for group in colors if group in shares]
+    fig, ax = _pace_figure(pace)
+    n = len(pace["keys"])
+    bottom = np.zeros(n)
+    for group in order:
+        # Empty pieces stay: they give every step a place, also one without films.
+        bars = ax.bar(np.arange(n), shares[group], bottom=bottom, width=0.82, color=colors[group], zorder=1)
+        tag_each(bars, "segment", [(key, group) for key in pace["keys"]])
+        bottom += shares[group]
+    ax.set_xlim(-0.7, n - 0.3)
+    _finish_pace_axes(fig, ax, pace, mean_color=FG)
+    pitch = np.diff(ax.transData.transform([(0, 0), (1, 0)])[:, 0])[0]
+    totals = [
+        tag(
+            ax.annotate(
+                str(count), (x, count), xytext=(0, 2), textcoords="offset points", ha="center", va="bottom",
+                fontsize=7, color=FG, zorder=3,
+            ),
+            "count",
+            key,
+        )
+        for x, (key, count) in enumerate(zip(pace["keys"], pace["counts"]))
+        if count
+    ]
+    # All or none: with some of them only, the narrow numbers would look special.
+    if max(total.get_window_extent().width for total in totals) > pitch:
+        for total in totals:
+            total.remove()
+    draw_swatch_legend_panel(fig, ax, [(label(g), colors[g]) for g in order], title=legend)
+    save_dark_figure(fig, path, dpi=160)
+    plt.close(fig)
+    return pace["title"]
+
+
+def chart_viewing_pace_by_rating(df: pd.DataFrame, path: Path, *, rating_scale: int = 5, **window) -> str:
+    """Viewing pace, split by the rating of each diary entry."""
+    return chart_viewing_pace_stack(
+        df,
+        path,
+        [[] if round_rating(value) is None else [str(round_rating(value))] for value in df["Rating"]],
+        by="rating",
+        legend="Rating",
+        missing="Unrated",
+        colors={str(value): rating_color(value) for value in RATING_BINS},
+        label=lambda group: group if group == "Unrated" else format_rating_compact(group, scale=rating_scale),
+        **window,
+    )
+
+
+def chart_viewing_pace_by_decade(df: pd.DataFrame, path: Path, *, catalog: pd.DataFrame, **window) -> str:
+    """Viewing pace, split by release decade. A decade keeps its color while the catalog has the same decades."""
+    decades = sorted({decade for year in pd.concat([df["Year"], catalog["Year"]]) if (decade := release_decade_label(year))})
+    return chart_viewing_pace_stack(
+        df,
+        path,
+        [[release_decade_label(year)] for year in df["Year"]],
+        by="release decade",
+        legend="Release decade",
+        missing="No year",
+        colors=dict(zip(decades, categorical_colors(len(decades)))),
+        **window,
+    )
 
 
 def diary_rating_means_by_watch_year(df: pd.DataFrame, grain: str = "year") -> pd.DataFrame:
@@ -2151,6 +2293,14 @@ def main(argv: list[str] | None = None) -> int:
         # Its step follows the months it shows, not the grain of the other charts.
         pace_window = {"months": opts.pace_months, "span_start": span_start, "span_end": span_end}
         made_pace = chart_viewing_pace(diary, Path("viewing_pace.png"), **pace_window)
+        pace_titles = {
+            "viewing_pace_ratings.png": chart_viewing_pace_by_rating(
+                diary, Path("viewing_pace_ratings.png"), rating_scale=opts.rating_scale, **pace_window
+            ),
+            "viewing_pace_decades.png": chart_viewing_pace_by_decade(
+                diary, Path("viewing_pace_decades.png"), catalog=catalog, **pace_window
+            ),
+        }
         made_rewatch = chart_top_rewatches(
             diary,
             Path("top_rewatches.png"),
@@ -2185,6 +2335,7 @@ def main(argv: list[str] | None = None) -> int:
         summary["rating_scale"] = int(opts.rating_scale)
         summary["watch_time_grain"] = grain
         summary["viewing_pace_title"] = (viewing_pace(diary, **pace_window) or {}).get("title", "")
+        summary["pace_titles"] = pace_titles
         summary["exclude_keywords"] = list(opts.exclude_keywords or ())
         year_avgs = release_year_avg_lookup(ratings_for_catalog(catalog, film_ratings))
         made_release_count = chart_release_years_by_count(
@@ -2229,6 +2380,7 @@ def main(argv: list[str] | None = None) -> int:
             "average_rating_by_year": bool(made_rating),
             "average_rating_by_release_decade": bool(made_decade_avg),
             "viewing_pace": bool(made_pace),
+            **{name.removesuffix(".png"): bool(title) for name, title in pace_titles.items()},
             "top_rewatches": bool(made_rewatch),
             "watches_by_release_year": bool(made_release_count),
             "average_rating_by_release_year": bool(made_release_rating),
@@ -2246,6 +2398,8 @@ def main(argv: list[str] | None = None) -> int:
         "average_rating_by_year.png",
         "average_rating_by_release_decade.png",
         "viewing_pace.png",
+        "viewing_pace_ratings.png",
+        "viewing_pace_decades.png",
         "top_rewatches.png",
         "watches_by_release_year.png",
         "average_rating_by_release_year.png",

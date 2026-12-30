@@ -36,6 +36,7 @@ import {
   parseWatchInterval,
 } from "../letterboxd_genres.js";
 import {
+  CALENDAR_PNGS,
   GENRE_PNGS,
   buildCalendarReportHtml,
   buildGenreReportHtml,
@@ -1057,6 +1058,12 @@ test("pace input is left out for the default, and the workflow has it with the s
   assert.match(workflow, /LETTERBOXD_PACE: \$\{\{ inputs\.pace \}\}/);
 });
 
+test("the pace charts go out right after viewing pace, and those that need TMDB open the TMDB part", () => {
+  const at = CALENDAR_PNGS.indexOf("viewing_pace.png");
+  assert.deepEqual(CALENDAR_PNGS.slice(at + 1, at + 3), ["viewing_pace_ratings.png", "viewing_pace_decades.png"]);
+  assert.deepEqual(GENRE_PNGS.slice(0, 2), ["viewing_pace_genres.png", "viewing_pace_countries.png"]);
+});
+
 test("genre PNG send order puts watches before rating before decade before watch year", () => {
   const genreOnly = [
     "watches_by_genre.png",
@@ -1065,7 +1072,7 @@ test("genre PNG send order puts watches before rating before decade before watch
     "genre_by_release_decade.png",
     "genre_counts_by_viewing_year.png",
   ];
-  assert.deepEqual(GENRE_PNGS.slice(0, genreOnly.length), genreOnly);
+  assert.deepEqual(GENRE_PNGS.slice(2, 2 + genreOnly.length), genreOnly);
   assert.ok(GENRE_PNGS.indexOf("watches_by_genre.png") < GENRE_PNGS.indexOf("average_rating_by_genre.png"));
   assert.ok(
     GENRE_PNGS.indexOf("average_rating_by_genre.png") < GENRE_PNGS.indexOf("genre_by_release_decade.png"),
@@ -1193,6 +1200,8 @@ test("calendar captions name the watch-time grain", () => {
   const paced = calendarCaptions({ watch_time_grain: "year", viewing_pace_title: "Viewing pace by week — last 12 months" });
   assert.equal(paced["viewing_pace.png"], "Viewing pace by week — last 12 months");
   assert.equal(paced["views_by_year.png"], "Film watches by year");
+  const split = calendarCaptions({ pace_titles: { "viewing_pace_ratings.png": "Viewing pace by week and rating" } });
+  assert.equal(split["viewing_pace_ratings.png"], "Viewing pace by week and rating");
   const years = calendarCaptions({});
   assert.equal(years["views_by_year.png"], "Film watches by year");
   assert.equal(years["viewing_pace.png"], "Viewing pace");

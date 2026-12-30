@@ -151,6 +151,10 @@ Four or more values sample the full 0–1 palette. There is no quadratic bend an
 
 Genre-name colors (decade×genre / genre×year stacks and any other chart that colors by genre label): one run-wide map from `genre_spectrum_color_map` over the stable union of filtered genre names (`stable_genre_names`, casefold). Assign reversed `categorical_colors` so the spectrum reads burgundy/red → purple/violet. Same genre name → same hex everywhere in the run; a chart’s top-N subset keeps those global colors (unused slots omit). Stack bottom→top and legend rows follow `genres_in_spectrum_order` among genres present. Do not rebuild the map from each chart’s top-N alone. Horizontal **watches by genre** bars stay watch-year colored (`watch_year_palette`), not genre-name colored.
 
+Country colors in stacks: `country_color_map`, red → violet like genres. The 24 countries in `_COMMON_COUNTRIES` always keep their color. Any other country gets a place from its name (crc32) and moves on when that place is taken. Do not build it in alphabetical order: the United Kingdom and the United States would look the same. It holds 24 countries in one chart.
+
+Pieces that belong to no group: `OTHER_HEX` `#99AABB` for the rest of a top 10, `NO_DATA_HEX` `#445566` for views without data. In the pace columns the mean line is white (`FG`), because orange is one of the piece colors.
+
 In-plot inset panels (**Most reviewed years**, genre swatch legends, **Top review**): fill with the same logo-background charcoal gradient as **No date** (`undated_charcoal_colormap` / `#2C3440` → `#14181C`, logo-native top→bottom) via `paint_inset_panel_logo_background` — opaque charcoal underlay + clipped gradient on the **same** rounded `FancyBbox` as the border (no black halo between stroke and fill). Seat with ~12 px margin from the axes edge (`INSET_PANEL_EDGE_PAD_PX`), not flush to corners. Default type ~8.5 / title 10 (`INSET_PANEL_FONTSIZE` / `INSET_PANEL_TITLE_FONTSIZE`) so panels read larger without crushing the chart. Most reviewed years / genre legends: top-left, panel bottom at the tallest-bar shelf, raise only to clear bars/tips (slight ylim / figure pad only as needed). Keep 5 rows per column with last-two rebalance (`inset_panel_column_sizes`). Multi-column mark lines size columns from measured text width, reserving at least 5 count digits so large ≡ / ♥ totals do not overlap the next column.
 
 Engagement marks **everywhere** (inside bars/columns, tips, side/in-plot lists, titles, overflow labels, search if chart-side): ♥ = brand orange `#ff8000` (`MARK_LIKE_HEX`), ≡ = brand blue `#40bcf4` (`MARK_REVIEW_HEX`); keep bold ≡ where already bold. Never leave ♥/≡ white for contrast inside bars — rank/name/count digits may stay `ON_BAR` / tip colors, but split the text artist so marks get logo colors. Top review ★/½ string (including U+00BD `½`) is brand green `#00e054` (`MARK_STAR_HEX`) on its own line under the title. These brand hexes are distinct from the measured `LOGO_*_HEX` palette knots.
@@ -162,7 +166,8 @@ Watch-year stacks: dated years alone feed `categorical_positions` via `watch_yea
 - Every artist that can move between two pictures of a chart has a name from `tag` in `scripts/letterboxd_capture.py`: a part and a key such as a year, a genre or `Name|||Year`. Give one to every new bar, point, label and panel row. The key must not depend on the other rows or on a shortened label. `test_letterboxd_capture.py` fails when a name is missing or used twice.
 - `save_dark_figure` calls the hook of `capturing` after the picture is written. Every chart must be saved through it. Naming and capturing must not change a byte of the PNG.
 - `scripts/letterboxd_animation.py` turns two captured pictures of a chart into an MP4. The bot does not use it yet. It knows parts, not charts: do not add code for one chart, name the parts instead. `test_every_chart_is_redrawn_whole` fails when a chart draws something that it cannot redraw.
-- A line chart with a window slides when points left at its start and came at its end. The window is read from the two pictures: never put a number of months there. Two charts with different steps (days, weeks, months) are not compared and give no animation. The step comes from the keys, which must be `YYYY-MM` or `YYYY-MM-DD`, in order, with no gaps.
+- A line chart, or a chart of vertical `segment` columns whose keys are months, weeks or days, slides when steps left at its start and came at its end. The window is read from the two pictures: never put a number of months there. Two charts with different steps (days, weeks, months) are not compared and give no animation. The step comes from the keys, which must be `YYYY-MM` or `YYYY-MM-DD`, in order, with no gaps.
+- A group that joins or leaves a top 10 changes pieces of old columns. The animation treats them as changed, although their totals stay.
 - A chart with the same rows, points and lists gives no animation, even when its colors differ.
 - A `Picture` holds film titles and review text. Never print it, put it in an artifact, or keep it after the run.
 - Rows with equal values need an order of their own, such as by name. The row order of an export is not one: it changes between exports.
@@ -187,7 +192,7 @@ Wizard / Actions / `ChartOptions.rating_scale` (env `LETTERBOXD_RATING_SCALE`). 
 
 Wizard / Actions input `pace` / `ChartOptions.pace_months` (env `LETTERBOXD_PACE`). A whole number of months from **1** to **120**, or `all`; default **12**. Python keeps `all` as `None`. Wizard step `pace` sits between Search (keywords) and Period, for a ZIP and for `/charts`. Buttons 1 / 6 / 12 / 24 / All.
 
-- Only `viewing_pace.png` uses it. `viewing_pace` in `letterboxd_calendar_charts.py` decides step, window, keys, mean and title. `chart_viewing_pace` only draws them.
+- Only `viewing_pace.png` and the four charts in columns (below) use it. `viewing_pace` in `letterboxd_calendar_charts.py` decides step, window, keys, mean and title. The chart functions only draw them.
 - The step follows the span shown, after Pace, the period and the history: up to 1 month by day, up to 12 months by week, longer by month. The `grain` of the other calendar charts (45 days) has no say here.
 - By day and week the window goes back N months from the latest dated entry. By month it is N calendar months. It never starts before the first entry. Weeks start on Monday; the first one counts from its Monday, but only entries of the selected period exist here. Empty steps are 0, and nothing follows the latest entry's step. Exception: `all` by month keeps the empty months at the edges of the period.
 - Fewer than two points: no chart.
@@ -195,6 +200,18 @@ Wizard / Actions input `pace` / `ChartOptions.pace_months` (env `LETTERBOXD_PACE
 - Point keys: `YYYY-MM` for a month, the Monday as `YYYY-MM-DD` for a week, `YYYY-MM-DD` for a day. In order and without gaps, empty steps included: the animation reads the step from the distance between keys (1 day, 7 days or a month). They stay when the window slides.
 - Settings summary: `Pace: 12.` or `Pace: all.` right before `Period:`. Paste without it → 12. Read the field only there: the text report has a `Pace:` line of its own.
 - The Worker leaves the input out when it is 12, so change that default in `letterboxd_options.py`, `letterboxd.yml` and `vm/letterboxd_genres.js` together. GitHub refuses a dispatch with an input the workflow does not have: merge a new input first, then run **Deploy worker**. GitHub allows 25 inputs; `letterboxd.yml` has 21.
+
+### Viewing pace in columns
+
+`viewing_pace_ratings.png`, `viewing_pace_decades.png`, `viewing_pace_genres.png` and `viewing_pace_countries.png`: the same steps, views and mean as `viewing_pace.png`, split into groups by `chart_viewing_pace_stack`.
+
+- A column is as high as its views. `pace_segments` splits a view equally between the genres or countries of its film, so heights are never catalog hits.
+- Genres and countries: the 10 with the most views in the window, by name when equal. The rest is `Other`, and so are names excluded in the settings. A view without data has a segment of its own (`No genre`, `No country`, `No year`, `Unrated`).
+- The rating is the one of the diary entry, never the merged film rating. Its legend follows the Scale setting. The decade comes from the year in the export, not from TMDB.
+- Ratings and decades are drawn by the calendar script and sent right after `viewing_pace.png`. Genres and countries need TMDB, so the genre script draws them and they open the TMDB part. Do not hold the calendar charts back for them.
+- Titles and captions: `pace_titles` in `diary_summary.json` and `genre_summary.json`, by file name. An empty title means there is no chart.
+- Every group shown has a piece in every step, also an empty one, so the keys of the columns have no gaps. Totals above the columns are all there or, where one does not fit, all left out. No numbers inside the pieces.
+- No chart with fewer than two steps, or when no view has a named group.
 
 ## Single-message wizard
 

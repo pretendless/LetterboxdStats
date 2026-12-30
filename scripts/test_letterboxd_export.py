@@ -11,13 +11,17 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
+from matplotlib.colors import to_hex
 
 from letterboxd_calendar_charts import (
     build_diary_summary,
     chart_viewing_pace,
+    chart_viewing_pace_by_decade,
+    chart_viewing_pace_by_rating,
     diary_rating_means_by_watch_year,
     films_per_month,
     format_ru_calendar_date,
+    pace_segments,
     resolve_watch_bounds,
     viewing_pace,
     watch_time_grain,
@@ -67,6 +71,7 @@ from letterboxd_options import (
     parse_search_keywords,
     read_chart_options,
 )
+from letterboxd_palette import NO_DATA_HEX, categorical_colors, rating_color
 
 
 def _write_zip(
@@ -260,6 +265,85 @@ def test_viewing_pace_by_month() -> None:
     # More months than there are.
     short = viewing_pace(diary, 120, *period)
     assert (short["keys"][0], short["title"]) == ("2023-01", "Viewing pace by month")
+
+
+def _pieces(diary: pd.DataFrame, groups, top_n=None, hidden=None) -> dict:
+    """The pieces of the last two days."""
+    pace = viewing_pace(diary, 1)
+    shares = pace_segments(diary, pace, groups, "No data", top_n, hidden)
+    assert [round(n, 9) for n in sum(shares.values())] == pace["counts"], "a column is as high as the views"
+    return {group: [round(float(n), 3) for n in steps[-2:]] for group, steps in shares.items()}
+
+
+def test_pace_columns_split_views_equally() -> None:
+    diary = _watches("2026-01-01", "2026-01-01", "2026-01-02", None)
+    shares = _pieces(diary, [["Drama", "Crime"], ["Drama", "War", "Crime"], [], ["Undated"]])
+    assert shares == {"Crime": [0.833, 0], "Drama": [0.833, 0], "War": [0.333, 0], "No data": [0, 1]}
+    # One film twice is two views, a name that comes twice in one film counts once, and an empty name is no name.
+    shares = _pieces(_watches("2026-01-01", "2026-01-02"), [["Drama", "Drama"], ["", None]])
+    assert shares == {"Drama": [1.0, 0.0], "No data": [0.0, 1.0]}
+
+
+def test_pace_columns_show_the_most_common_groups() -> None:
+    # Old views do not count: the window is what the chart shows.
+    diary = _watches(*["2020-01-01"] * 9, "2026-01-01", "2026-01-01", "2026-01-02", "2026-01-02")
+    groups = [*[["Old"]] * 9, ["B", "C"], ["C"], ["A", "D"], ["B"]]
+    shares = _pieces(diary, groups, top_n=3)
+    assert shares == {"A": [0, 0.5], "B": [0.5, 1], "C": [1.5, 0], "Other": [0, 0.5]}  # A before D by name
+    # A name excluded in the settings gives its place to the next one, and the height stays.
+    shares = _pieces(diary, groups, top_n=3, hidden=lambda name: name == "B")
+    assert shares == {"A": [0, 0.5], "C": [1.5, 0], "D": [0, 0.5], "Other": [0.5, 1]}
+
+
+def test_pace_columns_of_ratings_and_decades(tmp: Path) -> None:
+    diary = _watches("2026-01-01", "2026-01-01", "2026-01-02", "2026-01-03", "2026-01-03").assign(
+        Rating=[4.5, 1, None, 4.5, 3], Year=[1994, 2001, None, 2024, 1999])
+    seen = {}
+
+    def keep(fig, path, _options) -> None:
+        ax = fig.axes[0]
+        named = [(tag_of(a), a) for a in ax.get_children() if tag_of(a)]
+        seen[Path(path).stem] = {
+            "title": ax.get_title(),
+            "axis": (ax.get_xlabel(), ax.get_ylabel(), ax.get_legend().get_texts()[0].get_text()),
+            "pieces": {name.key: round(a.get_height(), 3) for name, a in named if name.part == "segment" and a.get_height()},
+            "colors": {name.key[1]: to_hex(a.get_facecolor()) for name, a in named if name.part == "segment"},
+            "legend": [a.get_text() for name, a in named if name.part == "name" and isinstance(name.key, tuple)],
+            "totals": {name.key: a.get_text() for name, a in named if name.part == "count"},
+        }
+
+    with capturing(keep):
+        chart_viewing_pace(diary, tmp / "pace.png", months=1)
+        rated = chart_viewing_pace_by_rating(diary, tmp / "ratings.png", rating_scale=100, months=1)
+        # 1950s and 2010s are in the library only: they keep the colors of the others in place.
+        made = chart_viewing_pace_by_decade(diary, tmp / "decades.png", catalog=pd.DataFrame({"Year": [1955, 2015]}), months=1)
+    ratings, decades = seen["ratings"], seen["decades"]
+    assert (ratings["title"], decades["title"]) == (rated, made) == ("Viewing pace by day and rating", "Viewing pace by day and release decade")
+    assert ratings["axis"] == decades["axis"] == seen["pace"]["axis"] == ("Watch day", "Films per day", "mean 1.7/day")
+    assert ratings["totals"] == decades["totals"] == {"2026-01-01": "2", "2026-01-02": "1", "2026-01-03": "2"}
+    assert ratings["legend"] == ["20", "60", "90", "Unrated"] and ratings["pieces"] == {
+        ("2026-01-01", "1.0"): 1, ("2026-01-01", "4.5"): 1, ("2026-01-02", "Unrated"): 1, ("2026-01-03", "3.0"): 1, ("2026-01-03", "4.5"): 1}
+    assert ratings["colors"] == {**{r: to_hex(rating_color(float(r))) for r in ("1.0", "3.0", "4.5")}, "Unrated": NO_DATA_HEX.lower()}
+    assert decades["legend"] == ["1990s", "2000s", "2020s", "No year"]
+    want = dict(zip(("1950s", "1990s", "2000s", "2010s", "2020s"), map(to_hex, categorical_colors(5))))
+    assert decades["colors"] == {**{d: want[d] for d in ("1990s", "2000s", "2020s")}, "No year": NO_DATA_HEX.lower()}
+
+    # The skip rule of the pace chart, and nothing to show when no view has a rating.
+    for empty in (_watches("2026-01-01").assign(Rating=4.0), _watches("2026-01-01", "2026-01-02").assign(Rating=None)):
+        assert chart_viewing_pace_by_rating(empty, tmp / "none.png", months=12) == "" and not (tmp / "none.png").exists()
+
+
+def test_pace_columns_have_all_totals_or_none(tmp: Path) -> None:
+    seen = []
+
+    def keep(fig, _path, _options) -> None:
+        seen.append(sum(tag_of(a).part == "count" for a in fig.axes[0].texts if tag_of(a)))
+
+    with capturing(keep):
+        for years, busiest in ((2, 12), (12, 12)):
+            days = [f"{2010 + n // 12}-{n % 12 + 1:02d}-{day:02d}" for n in range(years * 12) for day in range(1, 1 + (busiest if n % 3 else 4))]
+            chart_viewing_pace_by_rating(_watches(*days).assign(Rating=4.0), tmp / "totals.png", months=None)
+    assert seen == [24, 0]  # 144 narrow columns have no room for "12", so "4" stays away too
 
 
 def test_viewing_pace_needs_two_points(tmp: Path) -> None:
@@ -955,6 +1039,10 @@ def main() -> int:
         test_viewing_pace_by_week()
         test_viewing_pace_by_day()
         test_viewing_pace_by_month()
+        test_pace_columns_split_views_equally()
+        test_pace_columns_show_the_most_common_groups()
+        test_pace_columns_of_ratings_and_decades(tmp)
+        test_pace_columns_have_all_totals_or_none(tmp)
         test_viewing_pace_needs_two_points(tmp)
         test_viewing_pace_picture_and_caption_follow_the_setting(tmp)
         test_peak_viewing_day_from_diary()

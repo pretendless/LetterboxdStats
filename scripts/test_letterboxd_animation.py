@@ -21,7 +21,7 @@ import numpy as np
 import pandas as pd
 
 from letterboxd_animation import Change, Morph, Recorder, animate, count
-from letterboxd_calendar_charts import chart_viewing_pace
+from letterboxd_calendar_charts import chart_viewing_pace, chart_viewing_pace_stack
 from letterboxd_capture import capturing, tag, tag_each
 from letterboxd_palette import save_dark_figure
 from test_letterboxd_history import D1, Library
@@ -76,8 +76,11 @@ def blocks(image: np.ndarray, size: int = 12) -> np.ndarray:
     return image[:height, :width].astype(float).reshape(height // size, size, width // size, size, 3).mean((1, 3))
 
 
-def check_ends(morph, name) -> None:
-    """Without dimming, the first and last frames of the move look like the pictures."""
+def check_ends(morph, name, edges: float = 1) -> None:
+    """Without dimming, the first and last frames of the move look like the pictures.
+
+    edges: the mean difference allowed. Boxes have soft edges here and whole pixels in the PNG.
+    """
     for part in morph.order:
         part.tone = 1.0
     for side, t in ((morph.a, 0), (morph.b, 1)):
@@ -87,13 +90,13 @@ def check_ends(morph, name) -> None:
         assert np.array_equal(normal[morph.head : morph.head + real.shape[0], : real.shape[1]], real), name
         morph.frame(t)
         off = np.abs(blocks(morph.pixels[..., :3]) - blocks(normal))
-        assert off.max() < 60 and off.mean() < 1, (name, t, off.max(), off.mean())
+        assert off.max() < 60 and off.mean() < edges, (name, t, off.max(), off.mean())
 
 
 def test_every_chart_is_redrawn_whole():
     """The frames of the move are drawn from the recorded parts. A part that is not recorded would be missing there."""
     before, after = pictures(17), pictures(25)
-    assert before.keys() == after.keys() and len(after) == 30
+    assert before.keys() == after.keys() and len(after) == 34
     for name in after:
         morph = Morph(before[name], after[name], DATES)
         assert not morph.same, name
@@ -268,6 +271,101 @@ def test_different_steps_are_not_compared():
     # Days with a rating are points with gaps between them. Two of them can happen to be a week apart.
     rated = [line(["2025-12-01", "2025-12-08", *more], [3, 4, *(2 for _ in more)]) for more in ([], ["2025-12-09"])]
     assert Morph(*rated, DATES).comparable
+
+
+GROUPS = {"Red": "#ff0000", "Green": "#00ff00", "Blue": "#0000ff"}
+
+
+def columns(last: str, views: list[str], months: int, top: int | None = None):
+    """The pace chart in stacked columns. views: for each day up to the last, a word with the first letters of the groups of its films."""
+    days = pd.date_range(end=last, periods=len(views))
+    films = [(day, letter) for day, letters in zip(days, views) for letter in letters]
+    recorder = Recorder()
+    with TemporaryDirectory() as folder, capturing(recorder):
+        assert chart_viewing_pace_stack(
+            pd.DataFrame({"Watched Date": [day for day, _ in films]}), Path(folder) / "pace.png",
+            [[name for name in GROUPS if name[0] == letter] for _, letter in films],
+            by="color", legend="Color", missing="None", colors=GROUPS, top_n=top, months=months,
+        )
+    return recorder.pictures["pace.png"]
+
+
+def test_a_window_of_columns_slides():
+    """By day, by week and by month, over two steps that go and two that come."""
+    pattern = ["R", "RG", "", "GGB", "B", "x", "RRGB"]
+    for months, added in ((1, 2), (12, 14), (24, 59)):
+        views = [pattern[n % 7] for n in range(900 + added)]
+        last = pd.Timestamp("2025-12-31")
+        before = columns("2025-12-31", views[:900], months)
+        morph = Morph(before, columns(f"{last + pd.Timedelta(days=added):%Y-%m-%d}", views, months), DATES)
+        assert morph.comparable and morph.sliding, months
+        keys = sorted({row[1] for row in morph.a.boxes.keys() | morph.b.boxes.keys()})
+        came = [key for key in keys if (0, key) not in morph.a.boxes]
+        left = [key for key in keys if (0, key) not in morph.b.boxes]
+        assert came == keys[-len(came) :] and left == keys[: len(left)] and came and left
+        pieces = {part.tag[2]: part for part in morph.order if part.tag[1] == "segment"}
+        for (key, group), part in pieces.items():
+            if key in came:
+                assert part.a["x0"] > morph.plot(0, 0).x1, "a new column starts outside"
+            if key in left:
+                assert part.b["x1"] < morph.plot(0, 1).x0, "an old column ends outside"
+        for part in morph.order:
+            part.tone = 1.0
+        for t in (0, 0.4, 1):
+            place = lambda key: [part.a["x0"] + (part.b["x0"] - part.a["x0"]) * t for (k, _), part in pieces.items() if k == key]
+            assert all(np.ptp(place(key)) < 0.01 for key in keys), "the pieces of a column stay together"
+            gaps = np.diff([place(key)[0] for key in keys])
+            assert np.ptp(gaps) < 1 and gaps.min() > 0, "columns stay one step apart"
+            morph.frame(t)
+            mean = max((part for part in morph.order if part.b["kind"] == "dash"), key=lambda part: part.b["x1"] - part.b["x0"])
+            line = morph.pixels[round(morph.height - mean.a["y0"] - (mean.b["y0"] - mean.a["y0"]) * t), :, :3]
+            assert (line.min(1) > 230).sum() > 0.4 * morph.width, "the mean line is over the columns"
+            plot, red = morph.plot(0, t), (morph.pixels[morph.head + 260 :, :, :3] == (255, 0, 0)).all(2)
+            drawn = np.flatnonzero(red.any(0))
+            assert plot.x0 - 1 <= drawn[0] and drawn[-1] <= plot.x1 + 1, "no column is drawn beside the plot"
+        for key in left:  # it keeps its height, on the axis of the other picture
+            tops = {side: max(p[at]["y1"] for (k, _), p in ((t, vars(part)) for t, part in pieces.items()) if k == key) for side, at in ((morph.a, "a"), (morph.b, "b"))}
+            values = [(y - side.frames[0]["y0"]) / (side.frames[0]["y1"] - side.frames[0]["y0"]) * side.frames[0]["y"][1] for side, y in tops.items()]
+            assert abs(values[0] - values[1]) < 0.01
+        check_ends(morph, months, edges=1.5)
+
+
+def test_a_group_joins_and_another_leaves_the_columns():
+    """Only the two most common groups are shown. The pieces of the others are in Other."""
+    views = ["RG", "RGB", "", "RG", "R"]
+    before = columns("2026-01-05", views, 12, 2)
+    morph = Morph(before, columns("2026-01-05", [*views[:2], "B", "RGBB", "R"], 12, 2), DATES)
+    assert morph.comparable and not morph.sliding
+    assert {part.tag[2]: part.fade for part in morph.order if part.tag[1] == "swatch"} == {
+        ("Color", name): fade for name, fade in (("Red", ""), ("Green", "out"), ("Other", ""), ("Blue", "in"))}
+    for part in morph.order:
+        if part.tag[1] == "segment" and part.fade:
+            here, gone = (part.b, part.a) if part.fade == "in" else (part.a, part.b)
+            assert part.tag[2][1] == {"in": "Blue", "out": "Green"}[part.fade]
+            assert abs(gone["y0"] - gone["y1"]) < 0.01 and abs(gone["x0"] - here["x0"]) < 1, "it grows inside its column"
+    pieces = [part for part in morph.order if part.tag[1] == "segment" and part.tag[2][0] == "2026-01-02"]
+    for t in np.linspace(0, 1, 5):  # the column never has a hole on the way
+        morph.frame(t)
+        now = lambda name: [(1 - t) * p.a[name] + t * p.b[name] for p in pieces]
+        x, bottom, top = round(sum(now("x0")) / len(pieces)) + 30, min(now("y0")), max(now("y1"))
+        assert morph.pixels[round(morph.height - top) + 2 : round(morph.height - bottom) - 2, x, :3].max(1).min() > 50
+    marks = {key: [text for text, _ in morph.mark((0, f"2026-01-0{key}"))] for key in range(1, 6)}
+    assert marks == {1: [], 2: [], 3: ["+1"], 4: ["+2"], 5: []}, marks  # the third day had no films before
+    check_ends(morph, "groups")
+
+
+def test_columns_that_share_no_step_fade():
+    morph = Morph(columns("2025-01-20", ["R"] * 20, 1), columns("2026-01-20", ["G"] * 400, 1), DATES)
+    assert morph.comparable and not morph.sliding and morph.apart
+    morph.frame(0.5)
+    area = morph.pixels[morph.head + 300 :, :, :3]
+    assert not any((area == color).all(2).any() for color in ((255, 0, 0), (0, 255, 0))), "the old ones are gone before the new ones come"
+    check_ends(morph, "apart")
+
+
+def test_columns_of_different_steps_are_not_compared():
+    day, week, month = (columns("2026-01-20", ["R"] * 800, months) for months in (1, 12, 24))
+    assert not any(Morph(a, b, DATES).comparable for a, b in ((day, week), (week, month), (month, day), (week, day)))
 
 
 def test_no_pace_chart_before_or_after():
