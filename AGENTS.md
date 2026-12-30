@@ -156,6 +156,12 @@ Engagement marks **everywhere** (inside bars/columns, tips, side/in-plot lists, 
 
 Watch-year stacks: dated years alone feed `categorical_positions` via `watch_year_palette`. `UNDATED_WATCH_YEAR` / **No date** is the logo-background charcoal gradient (`UNDATED_LOGO_TOP_HEX` `#2C3440` → `UNDATED_LOGO_BOTTOM_HEX` `#14181C`) — not a colormap slot and not solid white. Fill orientation follows the bar: **vertical** columns keep the logo axis (top→bottom); **horizontal** bars rotate 90° (left→right). Legend swatches always use the logo-native **vertical** gradient with `UNDATED_LEGEND_EDGE` on black.
 
+## Names of chart parts
+
+- Every artist that can move between two pictures of a chart has a name from `tag` in `scripts/letterboxd_capture.py`: a part and a key such as a year, a genre or `Name|||Year`. Give one to every new bar, point, label and panel row. The key must not depend on the other rows or on a shortened label. `test_letterboxd_capture.py` fails when a name is missing or used twice.
+- `save_dark_figure` calls the hook of `capturing` after the picture is written. Every chart must be saved through it. Naming and capturing must not change a byte of the PNG.
+- Rows with equal values need an order of their own, such as by name. The row order of an export is not one: it changes between exports.
+
 ## Rewatch averages toggle
 
 Wizard / Actions / `ChartOptions.include_rewatch_in_averages` (env `LETTERBOXD_INCLUDE_REWATCH_IN_AVERAGES`). Default **false**: `merged_film_ratings` (one Name+Year). **true**: each rated diary row contributes via `ratings_for_averages` / `diary_rated_views_plus_gaps`. Threshold gates and `(n)` unique-film counts stay on unique rated films. Most often in the diary and search-keyword lists ignore this flag. Do not edit the vendored `tg2tm/` wizard for this.

@@ -35,6 +35,7 @@ import matplotlib.pyplot as plt  # noqa: E402
 import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
 
+from letterboxd_capture import tag, tag_each  # noqa: E402
 from letterboxd_export import (  # noqa: E402
     film_name_year_key,
     TOP_REVIEW_PREFER_HIGHEST_RATING,
@@ -97,6 +98,7 @@ from letterboxd_top_charts import (  # noqa: E402
     rank_most_liked,
     rank_most_reviewed,
     recolor_ticklabel_engagement_marks,
+    tag_label,
 )
 from letterboxd_ratings import (  # noqa: E402
     MIN_RATED_FOR_TOP,
@@ -388,8 +390,12 @@ def year_colors(years: list[int], palette_years: list[int] | None = None):
     return {int(y): full[int(y)] for y in years if int(y) in full}
 
 
-def stacked_counts(ax, categories: list[str], years: list[int], matrix: np.ndarray, colors: dict, ylabel: str):
-    """matrix shape: (len(years), len(categories)). Returns stack totals per category."""
+def stacked_counts(ax, categories: list[str], years: list[int], matrix: np.ndarray, colors: dict, ylabel: str, keys: list | None = None):
+    """matrix shape: (len(years), len(categories)). Returns stack totals per category.
+
+    keys: what each column is called in every picture of this chart, the category by default.
+    """
+    keys = list(keys or categories)
     bottom = np.zeros(len(categories))
     x = np.arange(len(categories))
     bar_w = 0.82
@@ -397,13 +403,15 @@ def stacked_counts(ax, categories: list[str], years: list[int], matrix: np.ndarr
         vals = matrix[yi]
         if is_undated_watch_year(year):
             paint_undated_vbar_segments(
-                ax, x=x, bottoms=bottom, heights=vals, width=bar_w
+                ax, x=x, bottoms=bottom, heights=vals, width=bar_w, keys=keys
             )
         else:
-            ax.bar(x, vals, bottom=bottom, color=colors[year], width=bar_w, edgecolor="none")
+            bars = ax.bar(x, vals, bottom=bottom, color=colors[year], width=bar_w, edgecolor="none")
+            tag_each(bars, "segment", [(key, int(year)) for key in keys])
         bottom += vals
     ax.set_xticks(x)
     ax.set_xticklabels(categories, rotation=45 if len(categories) > 8 else 0, ha="right" if len(categories) > 8 else "center")
+    tag_each(ax.get_xticklabels(), "name", keys)
     ax.set_ylabel(ylabel)
     ax.yaxis.grid(True, color=GRID, linewidth=0.8)
     ax.set_axisbelow(True)
@@ -460,6 +468,7 @@ def _place_liked_tip_above_separate(
     reviewed_counts=None,
     fontsize=7,
     y_gap=None,
+    keys=None,
 ) -> None:
     """Vertical columns: ``♥ N □ ≡ M`` on its own tip line above count+avg."""
     if not xs:
@@ -483,11 +492,11 @@ def _place_liked_tip_above_separate(
     )
 
     tip_fp = review_mark_fontproperties()
-    for xi, y, liked_n, reviewed_n in zip(xs, base_ys, likes, reviews):
+    for xi, y, liked_n, reviewed_n, key in zip(xs, base_ys, likes, reviews, keys or range(n)):
         tip = format_engagement_tip(liked_n, reviewed_n)
         if not tip:
             continue
-        draw_colored_text_segments(
+        drawn = draw_colored_text_segments(
             ax,
             xi,
             float(y) + gap,
@@ -500,6 +509,7 @@ def _place_liked_tip_above_separate(
             clip_on=False,
             fontproperties=tip_fp,
         )
+        tag_label(drawn, key)
 
 
 def _place_count_avg_above_totals(
@@ -514,6 +524,7 @@ def _place_count_avg_above_totals(
     liked_counts=None,
     reviewed_counts=None,
     rating_scale: int = 5,
+    keys=None,
 ) -> None:
     """Count + mean centered above each stacked column total.
 
@@ -523,17 +534,19 @@ def _place_count_avg_above_totals(
     When liked/reviewed counts are set, ``♥ N □ ≡ M`` (N/M > 0) sits on a
     separate line above the primary tip row (vertical column layout).
     """
+    keys = list(keys or range(len(totals)))
     tip_kwargs = dict(
         liked_counts=liked_counts,
         reviewed_counts=reviewed_counts,
         fontsize=fontsize,
+        keys=keys,
     )
     if avg_labels is None:
         if percent_count:
             pcts = percent_shares(totals)
             pending = []
             tip_ys = []
-            for xi, total, pct in zip(range(len(totals)), totals, pcts):
+            for xi, total, pct, key in zip(range(len(totals)), totals, pcts, keys):
                 y = float(total) + y_pad
                 tip_ys.append(y)
                 pct_artist = ax.text(
@@ -558,6 +571,8 @@ def _place_count_avg_above_totals(
                     fontweight="normal",
                     clip_on=False,
                 )
+                tag(pct_artist, "percent", key)
+                tag(count_artist, "count", key)
                 pending.append((pct_artist, count_artist, y))
             _center_tip_pair(fig, ax, pending)
             _place_liked_tip_above_separate(
@@ -565,10 +580,10 @@ def _place_count_avg_above_totals(
             )
             return
         tip_ys = []
-        for xi, total in zip(range(len(totals)), totals):
+        for xi, total, key in zip(range(len(totals)), totals, keys):
             y = float(total) + y_pad
             tip_ys.append(y)
-            ax.text(
+            count = ax.text(
                 xi,
                 y,
                 str(int(total)),
@@ -579,13 +594,14 @@ def _place_count_avg_above_totals(
                 fontweight="normal",
                 clip_on=False,
             )
+            tag(count, "count", key)
         _place_liked_tip_above_separate(
             fig, ax, list(range(len(totals))), tip_ys, **tip_kwargs
         )
         return
     pending = []
     tip_ys = []
-    for xi, total, label in zip(range(len(totals)), totals, avg_labels):
+    for xi, total, label, key in zip(range(len(totals)), totals, avg_labels, keys):
         y = float(total) + y_pad
         tip_ys.append(y)
         count = ax.text(
@@ -612,6 +628,8 @@ def _place_count_avg_above_totals(
             path_effects=style["path_effects"],
             clip_on=False,
         )
+        tag(count, "count", key)
+        tag(avg, "mean", key)
         pending.append((count, avg, y))
     _center_tip_pair(fig, ax, pending)
     _place_liked_tip_above_separate(
@@ -780,6 +798,7 @@ def chart_weekday_month(
         liked_counts=week_liked,
         reviewed_counts=week_reviewed,
         rating_scale=rating_scale,
+        keys=WEEKDAYS,
     )
     _place_count_avg_above_totals(
         fig,
@@ -790,6 +809,7 @@ def chart_weekday_month(
         liked_counts=month_liked,
         reviewed_counts=month_reviewed,
         rating_scale=rating_scale,
+        keys=MONTHS,
     )
     save_dark_figure(fig, path, dpi=160)
     plt.close(fig)
@@ -887,6 +907,12 @@ def _watch_bucket_key(value, grain: str):
     return pd.Timestamp(value).normalize()
 
 
+def _bucket_name(value, grain: str) -> str:
+    """The year, month or day of a bucket. Unlike its tick label, it does not depend on the other buckets."""
+    bucket = _watch_bucket_key(value, grain)
+    return f"{bucket:%Y-%m-%d}" if grain == "day" else str(bucket)
+
+
 def _avg_labels_for_watch_counts(
     df: pd.DataFrame, index, grain: str, *, rating_scale: int = 5
 ) -> list[str]:
@@ -923,15 +949,17 @@ def _place_count_avg_above_bars(
     liked_counts=None,
     reviewed_counts=None,
     rating_scale: int = 5,
+    keys=None,
 ) -> None:
     """Count in regular white, mean beside it, pair centered on the bar.
 
     Vertical columns: optional ``♥ N □ ≡ M`` on a separate tip line above that pair.
     """
+    keys = list(keys or range(len(values)))
     specs = []
     tip_xs = []
     tip_ys = []
-    for bar, value, label in zip(bars, values, avg_labels):
+    for bar, value, label, key in zip(bars, values, avg_labels, keys):
         y = float(bar.get_height()) + y_pad
         x = float(bar.get_x() + bar.get_width() / 2)
         tip_xs.append(x)
@@ -962,6 +990,8 @@ def _place_count_avg_above_bars(
             path_effects=style["path_effects"],
             clip_on=False,
         )
+        tag(count, "count", key)
+        tag(avg, "mean", key)
         specs.append((count, avg, y))
     fig.canvas.draw()
     renderer = fig.canvas.get_renderer()
@@ -988,6 +1018,7 @@ def _place_count_avg_above_bars(
         liked_counts,
         reviewed_counts=reviewed_counts,
         fontsize=fontsize,
+        keys=keys,
     )
 
 
@@ -1060,6 +1091,7 @@ def chart_views_by_year(
         span_start, span_end = dates.min(), dates.max()
     counts = _watch_count_series(dates, grain, span_start, span_end)
     labels = _grain_tick_labels(counts.index, grain)
+    keys = [_bucket_name(value, grain) for value in counts.index]
     values = counts.values.astype(int)
     color_years = []
     for value in counts.index:
@@ -1094,6 +1126,7 @@ def chart_views_by_year(
     fig, ax = plt.subplots(figsize=(fig_w, fig_h))
     x = np.arange(n)
     bars = ax.bar(x, values, color=bar_colors, width=0.8)
+    tag_each(bars, "bar", keys)
     ax.set_title(f"Film watches {phrase}")
     ax.set_xlabel(GRAIN_XLABEL.get(grain, "Watch year"))
     ax.set_ylabel("Watch entries")
@@ -1103,6 +1136,7 @@ def chart_views_by_year(
         tick_idx.append(n - 1)
     ax.set_xticks(tick_idx or x)
     ax.set_xticklabels([labels[i] for i in tick_idx] if tick_idx else labels, rotation=45, ha="right")
+    tag_each(ax.get_xticklabels(), "name", [keys[i] for i in tick_idx])
     ax.yaxis.grid(True, color=GRID, linewidth=0.8)
     ax.set_axisbelow(True)
     style_axes(ax)
@@ -1127,6 +1161,7 @@ def chart_views_by_year(
         liked_counts=_liked_counts_by_watch_grain(df, counts.index, grain, liked_keys),
         reviewed_counts=reviewed_counts,
         rating_scale=rating_scale,
+        keys=keys,
     )
     if most_reviewed_years:
         draw_most_reviewed_years_panel(fig, ax, most_reviewed_years)
@@ -1391,6 +1426,7 @@ def chart_decade_rating(
         rating_matrix,
         rating_colors_map,
         "Rated entries",
+        keys=RATING_BINS,
     )
     axes[1].set_title("Rating distribution — color is watch year")
     axes[1].set_xlabel(
@@ -1421,6 +1457,7 @@ def chart_decade_rating(
         liked_counts=decade_liked,
         reviewed_counts=decade_reviewed,
         rating_scale=rating_scale,
+        keys=decades,
     )
     _place_count_avg_above_totals(
         fig,
@@ -1431,6 +1468,7 @@ def chart_decade_rating(
         percent_count=True,
         liked_counts=rating_liked,
         reviewed_counts=rating_reviewed,
+        keys=RATING_BINS,
     )
     save_dark_figure(fig, path, dpi=160)
     plt.close(fig)
@@ -1446,8 +1484,11 @@ def _chart_average_rating_line(
     xlabel: str,
     ylabel: str | None = None,
     rating_scale: int = 5,
+    keys: list[str] | None = None,
 ) -> bool:
     """Line + markers: points colored on the shared rating palette.
+
+    keys: what each point is called in every picture of this chart, its label by default.
 
     Mean sits above the marker; rated-film count ``(n)`` sits below. Splitting
     them vertically keeps adjacent years from colliding horizontally.
@@ -1459,9 +1500,10 @@ def _chart_average_rating_line(
     point_colors = color_bars_by_rating(values)
     fig, ax = plt.subplots(figsize=(max(10.0, len(labels) * 0.45), 6.5))
     x = np.arange(len(labels))
+    keys = tuple(keys or labels)
     # Readable connector on dark theme; markers carry the rating color.
-    ax.plot(x, values, color=CONNECTOR, linewidth=1.8, zorder=1, solid_capstyle="round")
-    ax.scatter(
+    (line,) = ax.plot(x, values, color=CONNECTOR, linewidth=1.8, zorder=1, solid_capstyle="round")
+    points = ax.scatter(
         x,
         values,
         c=point_colors,
@@ -1470,6 +1512,8 @@ def _chart_average_rating_line(
         edgecolors=MARKER_EDGE,
         linewidths=0.7,
     )
+    tag(line, "line", keys)
+    tag(points, "points", keys)
     ax.set_ylim(0, 5.2)
     ax.set_title(title)
     ax.set_xlabel(xlabel)
@@ -1477,6 +1521,7 @@ def _chart_average_rating_line(
     apply_rating_axis_formatter(ax, axis="y", scale=rating_scale)
     ax.set_xticks(x)
     ax.set_xticklabels([str(lab) for lab in labels], rotation=45, ha="right")
+    tag_each(ax.get_xticklabels(), "name", keys)
     ax.yaxis.grid(True, color=GRID, linewidth=0.8)
     ax.set_axisbelow(True)
     style_axes(ax)
@@ -1484,10 +1529,10 @@ def _chart_average_rating_line(
     if rotation:
         ax.set_ylim(0, 5.6)
     # Bold colored mean above the point; regular ``(n)`` below — not side by side.
-    for xi, value, count in zip(x, values, counts):
+    for xi, value, count, key in zip(x, values, counts, keys):
         text = format_rating_number(value, scale=rating_scale)
         style = count_avg_text_style(text, scale=rating_scale)
-        ax.text(
+        mean_artist = ax.text(
             xi,
             float(value) + 0.12,
             text,
@@ -1500,7 +1545,7 @@ def _chart_average_rating_line(
             path_effects=style["path_effects"],
             clip_on=False,
         )
-        ax.text(
+        rated_artist = ax.text(
             xi,
             float(value) - 0.12,
             f"({int(count)})",
@@ -1512,6 +1557,8 @@ def _chart_average_rating_line(
             fontweight="normal",
             clip_on=False,
         )
+        tag(mean_artist, "mean", key)
+        tag(rated_artist, "rated", key)
     add_rating_colorbar(fig, ax, scale=rating_scale)
     fig.tight_layout()
     save_dark_figure(fig, path, dpi=160)
@@ -1631,7 +1678,8 @@ def chart_viewing_pace(
     fig, ax = plt.subplots(figsize=(fig_w, 5.8))
     x = np.arange(n)
     line_color = palette_color(LOGO_BLUE_T)
-    ax.plot(
+    keys = tuple(periods)
+    (line,) = ax.plot(
         x,
         counts,
         color=line_color,
@@ -1639,8 +1687,8 @@ def chart_viewing_pace(
         zorder=2,
         solid_capstyle="round",
     )
-    ax.fill_between(x, counts, color=line_color, alpha=0.18, zorder=1)
-    ax.scatter(
+    area = ax.fill_between(x, counts, color=line_color, alpha=0.18, zorder=1)
+    points = ax.scatter(
         x,
         counts,
         color=line_color,
@@ -1649,8 +1697,10 @@ def chart_viewing_pace(
         edgecolors=MARKER_EDGE,
         linewidths=0.5,
     )
+    for part, artist in (("line", line), ("area", area), ("points", points)):
+        tag(artist, part, keys)
     if avg is not None and avg > 0:
-        ax.axhline(
+        mean_line = ax.axhline(
             float(avg),
             color=palette_color(LOGO_ORANGE_T),
             linestyle="--",
@@ -1662,6 +1712,7 @@ def chart_viewing_pace(
         if leg is not None:
             for text in leg.get_texts():
                 text.set_color(FG)
+            tag_each([mean_line, *leg.get_texts(), *leg.legend_handles], "mean", ["line", "name", "swatch"])
     if pace_grain == "day":
         ax.set_title("Viewing pace by day")
         ax.set_xlabel("Watch day")
@@ -1672,6 +1723,7 @@ def chart_viewing_pace(
         ax.set_ylabel("Films per month")
     ax.set_xticks(tick_idx)
     ax.set_xticklabels([labels[i] for i in tick_idx], rotation=45, ha="right")
+    tag_each(ax.get_xticklabels(), "name", [keys[i] for i in tick_idx])
     ymax = max(counts) if counts else 1
     ax.set_ylim(0, max(ymax * 1.15, (avg or 0) * 1.3, 1))
     ax.yaxis.grid(True, color=GRID, linewidth=0.8)
@@ -1740,6 +1792,7 @@ def chart_average_rating_by_year(
         title=f"Average rating {phrase}",
         xlabel=GRAIN_XLABEL.get(grain, "Watch year"),
         rating_scale=rating_scale,
+        keys=[_bucket_name(value, grain) for value in grouped.index],
     )
 
 
@@ -1873,7 +1926,8 @@ def chart_top_rewatches(
         Year=("Year", "first"),
     )
     keywords = tuple(exclude_keywords or ())
-    multi = grouped[grouped["count"] >= 2].sort_values("count", ascending=False)
+    # Stable: films with the same count stay in the title order of the groupby.
+    multi = grouped[grouped["count"] >= 2].sort_values("count", ascending=False, kind="stable")
     # Unfiltered #1 — if Exclude hides it, omit the Top review panel.
     raw_top_key = None
     if not multi.empty:
@@ -1960,12 +2014,14 @@ def chart_top_rewatches(
     for yi, year in enumerate(years):
         vals = matrix[yi]
         if is_undated_watch_year(year):
-            paint_undated_hbar_segments(ax, y=y, lefts=left, widths=vals, height=bar_h)
+            paint_undated_hbar_segments(ax, y=y, lefts=left, widths=vals, height=bar_h, keys=keys)
         else:
-            ax.barh(y, vals, left=left, color=colors[year], height=bar_h, edgecolor="none")
+            bars = ax.barh(y, vals, left=left, color=colors[year], height=bar_h, edgecolor="none")
+            tag_each(bars, "segment", [(key, int(year)) for key in keys])
         left += vals
     ax.set_yticks(y)
     ax.set_yticklabels(labels)
+    tag_each(ax.get_yticklabels(), "name", keys)
     ax.set_xlabel("Diary entries")
     ax.set_title("Most often in the diary — color is watch year")
     ax.xaxis.grid(True, color=GRID, linewidth=0.8)
@@ -1987,6 +2043,7 @@ def chart_top_rewatches(
                 clip_on=False,
             )
         )
+    tag_each(count_artists, "count", keys)
     right_frac = 0.74 if has_reviewed_list else 0.78
     fig.tight_layout(rect=[0, 0, right_frac, 1])
     # Recolor after layout so ♥/≡ segments keep the reserved left gutter
@@ -2004,11 +2061,11 @@ def chart_top_rewatches(
     )
     fig.canvas.draw()
     renderer = fig.canvas.get_renderer()
-    for artist, label in zip(count_artists, avg_labels):
+    for artist, label, key in zip(count_artists, avg_labels, keys):
         bbox = artist.get_window_extent(renderer=renderer)
         x_data, _y = ax.transData.inverted().transform((bbox.x1 + 10, bbox.y1))
         style = count_avg_text_style(label, scale=rating_scale)
-        ax.text(
+        mean_artist = ax.text(
             x_data,
             artist.get_position()[1],
             label,
@@ -2020,6 +2077,7 @@ def chart_top_rewatches(
             path_effects=style["path_effects"],
             clip_on=False,
         )
+        tag(mean_artist, "mean", key)
     panel_review = None
     if show_top_review and not exclude_hid_top:
         # Count / rewatch tops: highest review Rating (then latest Date), not

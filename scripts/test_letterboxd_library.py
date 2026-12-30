@@ -49,7 +49,7 @@ def urlopen(request, timeout=None):
     if url.path.endswith("/search/movie"):
         title = query["query"]
         seed = zlib.crc32((title + query.get("year", "")).encode())
-        titles[seed] = title
+        titles[seed] = title, query.get("year", "")
         if mode == "http":
             raise urllib.error.HTTPError(request.full_url, 404, title, {}, None)
         if mode == "network":
@@ -65,9 +65,9 @@ def urlopen(request, timeout=None):
     else:
         seed = int(url.path.rsplit("/", 1)[1])
         if mode == "some" and seed % 5 == 1:
-            raise urllib.error.HTTPError(request.full_url, 503, titles[seed], {}, None)
+            raise urllib.error.HTTPError(request.full_url, 503, titles[seed][0], {}, None)
         body = {
-            "title": titles[seed], "original_language": ["en", "fr", "ja"][seed % 3],
+            "title": titles[seed][0], "release_date": titles[seed][1], "original_language": ["en", "fr", "ja"][seed % 3],
             "genres": pick(["Drama", "Comedy", "Horror", "Western"], seed, 1 + seed % 2),
             "production_countries": pick(["France", "Japan", "United States of America"], seed, 1),
             "production_companies": pick(["Studio A", "Studio B", "Studio C"], seed, 1),
@@ -133,12 +133,12 @@ def rebuilt(db, owner=ANN):
     return path
 
 
-def charts(zip_path, **env):
+def charts(zip_path, driver=FAKE_TMDB, **env):
     """{file name: bytes} from both chart scripts, plus their public output."""
     work = TMP / f"charts-{len(list(TMP.iterdir()))}"
     work.mkdir()
     fake = TMP / "fake_tmdb.py"
-    fake.write_text(FAKE_TMDB, encoding="utf-8")
+    fake.write_text(driver, encoding="utf-8")
     keep = {k: v for k, v in os.environ.items() if not k.startswith(("LETTERBOXD_", "LEBXD", "CHAT_ID"))}
     log = ""
     for script in ("letterboxd_calendar_charts.py", "letterboxd_genre_charts.py"):
