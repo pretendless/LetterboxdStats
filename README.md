@@ -171,7 +171,7 @@ For the Telegram ids in `LETTERBOXD_OWNER_IDS`, in a private chat with the bot. 
 | `/export` | Downloads a fresh export with the saved sign-in. If the sign-in has expired it asks for `/login`. If Letterboxd shows a human check it stops and says so. |
 | `/logout` | Deletes the saved sign-in and stops a running job. It does not sign out on Letterboxd itself. |
 
-The link opens once, within 5 minutes, and the window closes after 15. The password goes into that browser only. Do not send it in the chat. The saved sign-in is a set of Letterboxd cookies, encrypted separately for each owner and kept for up to 90 days. The ZIP goes to the owner's chat only. When the charts start, it is compared with the previous export like a ZIP sent by hand; see [Export comparison](#export-comparison-owners-only). `/logout` keeps that history and `/forget` keeps the saved sign-in.
+The link is sent only after its address works from the internet, in a minute or two, or up to 20 when Cloudflare is slow to publish it. It opens once, within 5 minutes, and the window closes after 15. The password goes into that browser only. Do not send it in the chat. The saved sign-in is a set of Letterboxd cookies, encrypted separately for each owner and kept for up to 90 days. The ZIP goes to the owner's chat only. When the charts start, it is compared with the previous export like a ZIP sent by hand; see [Export comparison](#export-comparison-owners-only). `/logout` keeps that history and `/forget` keeps the saved sign-in.
 
 ## Configuration
 

@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import test, { after, before, beforeEach } from "node:test";
 import { spawn, spawnSync } from "node:child_process";
 import { createServer } from "node:http";
-import { mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -15,6 +15,7 @@ import { SECRET, SESSION_KEY, fakeD1, fakeSite, fakeTelegram, realWorker } from 
 import { createGate } from "./letterboxd_account_gate.mjs";
 import { runJob, telegramApi, workerApi } from "./letterboxd_account_run.mjs";
 import { main as historyStep } from "./letterboxd_history.mjs";
+import { openTunnel, resolvePublic } from "./letterboxd_account_tunnel.mjs";
 import { decryptSession, encryptSession, siteCookies, toCdpCookies } from "./letterboxd_account_session.mjs";
 
 const ANN = 1001;
@@ -85,8 +86,9 @@ test("the gate opens once, for one browser, and expires", async () => {
   const screen = createServer((req, res) => res.end(`screen ${req.url} cookie=${req.headers.cookie || "none"}`));
   await new Promise((done) => screen.listen(0, "127.0.0.1", done));
   let clock = 0;
-  const make = async () => {
+  const make = async (start = true) => {
     const gate = createGate({ upstreamPort: screen.address().port, openMs: 1000, now: () => clock });
+    if (start) gate.start();
     const origin = `http://127.0.0.1:${await gate.listen()}`;
     const open = (token, headers = { origin }) =>
       fetch(`${origin}/open`, { method: "POST", headers, body: JSON.stringify({ token }) });
@@ -113,12 +115,114 @@ test("the gate opens once, for one browser, and expires", async () => {
   gate.close();
   await assert.rejects(fetch(origin));
 
+  const waiting = await make(false);
+  clock = 5000;
+  assert.equal((await waiting.open(waiting.gate.token)).status, 410, "closed until the link is sent");
+  assert.equal(await (await fetch(`${waiting.origin}/up`)).text(), waiting.gate.probe.body);
+  assert.notEqual(waiting.gate.probe.body, waiting.gate.token);
+  waiting.gate.start();
+  assert.equal(waiting.gate.expired(), false, "the wait does not use up the link's time");
+  assert.equal((await waiting.open(waiting.gate.token)).status, 200);
+  waiting.gate.close();
+  clock = 0;
+
   const late = await make();
   clock = 1000;
   assert.equal(late.gate.expired(), true);
   assert.equal((await late.open(late.gate.token)).status, 410);
   late.gate.close();
   screen.close();
+});
+
+test("a name counts as public only when no resolver denies it", async () => {
+  const dns = (...replies) => resolvePublic("x.trycloudflare.com", async () => {
+    const reply = replies.shift();
+    if (!reply) throw new Error("no network");
+    return Response.json(reply);
+  });
+  const yes = { Status: 0, Answer: [{ type: 1, data: "192.0.2.1" }] };
+  const no = { Status: 3, Authority: [{ type: 6, data: "soa" }] };
+  assert.deepEqual(await dns(yes, yes), ["192.0.2.1"]);
+  assert.deepEqual(await dns(yes, null), ["192.0.2.1"]);
+  for (const replies of [[no, no], [yes, no], [no, yes], [null, no], [null, null]]) assert.deepEqual(await dns(...replies), []);
+});
+
+/** openTunnel with a stand-in cloudflared that registers names n1, n2, ... and records its starts. */
+async function tunnelCase({ dies = 0, resolve, get, reachMs = 4000, signal }) {
+  const dir = mkdtempSync(join(tmpdir(), "lebxd-job-tunnel-"));
+  const binary = join(dir, "cloudflared");
+  const starts = () => {
+    try {
+      return readFileSync(join(dir, "starts"), "utf8").trim().split("\n").map(Number);
+    } catch {
+      return [];
+    }
+  };
+  writeFileSync(binary, `#!/bin/bash
+echo $$ >> "$HOME/starts"
+n=$(wc -l < "$HOME/starts")
+echo "https://api.trycloudflare.com https://n$n.trycloudflare.com"
+echo "Registered tunnel connection"
+[ "$n" -le ${dies} ] && sleep 0.3 && exit 1
+exec sleep 60
+`);
+  chmodSync(binary, 0o755);
+  let slow = 0;
+  const alive = () => starts().filter((pid) => {
+    try {
+      return process.kill(pid, 0);
+    } catch {
+      return false;
+    }
+  }).length;
+  try {
+    const outcome = await openTunnel(1, dir, {
+      probe: { path: "/up", body: "mine" }, binary, resolve, get, reachMs, signal,
+      stepMs: 20, slowMs: 100, registerMs: 3000, onSlow: async () => void slow++,
+    }).catch((err) => err);
+    if (outcome.close) outcome.close();
+    await sleep(100);
+    return { outcome, slow, starts: starts().length, alive: alive() };
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+test("a tunnel address is given out only after it works from outside", async () => {
+  let lookups = 0;
+  const seen = [];
+  const mine = { status: 200, body: "mine" };
+  const replies = [mine, mine, { status: 530, body: "error code: 1016" }, mine, { status: 200, body: "someone else" }];
+  const { outcome, slow, starts, alive } = await tunnelCase({
+    resolve: async () => (++lookups > 10 ? ["192.0.2.1"] : []),
+    get: async (host, path) => {
+      seen.push([host, path]);
+      return replies.shift() || mine;
+    },
+  });
+  assert.equal(outcome.url, "https://n1.trycloudflare.com");
+  assert.equal(seen.length, 10, "five good answers in a row after the last bad one");
+  assert.deepEqual(seen[0], ["n1.trycloudflare.com", "/up"]);
+  assert.deepEqual([slow, starts, alive], [1, 1, 0], "one notice, and the same tunnel all along");
+});
+
+test("an address that never works gives no link and leaves no tunnel", async () => {
+  const { outcome, starts, alive } = await tunnelCase({ resolve: async () => [], get: assert.fail, reachMs: 600 });
+  assert.equal(outcome.message, "tunnel");
+  assert.deepEqual([starts, alive], [1, 0]);
+});
+
+test("a tunnel that dies is replaced; /stop ends the wait", async () => {
+  const get = async () => ({ status: 200, body: "mine" });
+  const replaced = await tunnelCase({ dies: 1, resolve: async (host) => (host.startsWith("n2") ? ["192.0.2.1"] : []), get });
+  assert.equal(replaced.outcome.url, "https://n2.trycloudflare.com");
+  assert.deepEqual([replaced.starts, replaced.alive], [2, 0]);
+
+  const stop = new AbortController();
+  setTimeout(() => stop.abort(), 300);
+  const stopped = await tunnelCase({ resolve: async () => [], get, signal: stop.signal });
+  assert.equal(stopped.outcome.message, "tunnel");
+  assert.deepEqual([stopped.starts, stopped.alive], [1, 0]);
 });
 
 test("the job's command line claims once, prints no chat id and reports a failure", async () => {
@@ -222,7 +326,7 @@ after(() => {
 const TIMES = { openMs: 20_000, windowMs: 60_000, pageMs: 4000, downloadMs: 10_000, pollMs: 200 };
 
 /** What the workflow does for the newest dispatched job. */
-async function actions({ times = {}, signal } = {}) {
+async function actions({ times = {}, signal, tunnel = async (port) => ({ url: `http://127.0.0.1:${port}`, close() {} }) } = {}) {
   const jobId = worker.jobs.at(-1);
   const api = workerApi({ base: worker.url, secret: SECRET, jobId });
   const claim = await api("claim", { run_id: "123" });
@@ -234,7 +338,7 @@ async function actions({ times = {}, signal } = {}) {
     telegram: telegramApi({ token: "bot-token", base: tg.url }),
     site: site.url,
     chrome: CHROME,
-    tunnel: async (port) => ({ url: `http://127.0.0.1:${port}`, close() {} }),
+    tunnel,
     times: { ...TIMES, ...times },
     signal,
   });
@@ -448,6 +552,46 @@ test("an unopened link and an unfinished sign-in save nothing", browserTest, asy
   await win.type("ann");
   assert.equal(await done, "login_timeout");
   assert.equal(worker.store.has(accountSessionKey(ANN)), false);
+});
+
+test("no link is sent for a window nobody can reach, and the owner is told", browserTest, async () => {
+  const noLink = () => assert.ok(!tg.calls.some((row) => row.text && row.text.includes("/#")));
+  await worker.say(ANN, "/login");
+  const tunnel = async (_port, _dir, { onSlow }) => {
+    await onSlow();
+    throw new Error("tunnel");
+  };
+  assert.equal(await actions({ tunnel }), "tunnel_failed");
+  assert.deepEqual(tg.texts(ANN), [accountText.loginStarting, accountText.linkSlow, resultText("tunnel_failed")]);
+  noLink();
+
+  // The lock is free again. A window with no screen behind it gets no link either.
+  const bin = mkdtempSync(join(tmpdir(), "no-screen-"));
+  writeFileSync(join(bin, "x11vnc"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+  const path = process.env.PATH;
+  process.env.PATH = `${bin}:${path}`;
+  try {
+    await worker.say(ANN, "/login");
+    assert.equal(worker.jobs.length, 2);
+    assert.equal(await actions(), "tunnel_failed");
+  } finally {
+    process.env.PATH = path;
+    rmSync(bin, { recursive: true });
+  }
+  noLink();
+
+  // A stop that lands just as the address starts working sends nothing.
+  await worker.say(ANN, "/login");
+  const stop = new AbortController();
+  const late = async (port) => {
+    stop.abort();
+    await sleep(50);
+    return { url: `http://127.0.0.1:${port}`, close() {} };
+  };
+  assert.equal(await actions({ tunnel: late, signal: stop.signal }), "stopped");
+  await sleep(500);
+  noLink();
+  assertPrivate(ANN);
 });
 
 test("/logout during a sign-in closes the window and saves nothing", browserTest, async () => {

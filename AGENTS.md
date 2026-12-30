@@ -81,6 +81,7 @@ Chart workflow: `letterboxd.yml`. Owner sign-in and export: `letterboxd-account.
 - KV holds ciphertext under `lebxd:account:session:<chat id>`. The key is not on the worker.
 - An exported ZIP, a login link or a session never goes to `LOGIN_CHAT_IDS`. Only manual uploads are copied there (`notifyLoginChatsOfUpload`).
 - The job opens `/sign-in/` and `/settings/data/` only. No flag, header or script that hides automation, and nothing that clicks or solves a human check. A check during `/export` stops the job.
+- Send the link only after `openTunnel` proved it: public DNS knows the name and the gate's `/up` answers through it. Quick-tunnel names can take 10 minutes or more to appear (cloudflare/cloudflared#1835). Do not restart a live tunnel to speed this up: a new name starts the wait again.
 - Never accept a password in chat. Text after these commands is deleted, not read.
 - `letterboxd.yml` masks `chat_id` and `file_id` before any step prints them. Keep that step first.
 

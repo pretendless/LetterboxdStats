@@ -3,7 +3,8 @@
 //
 // Run logs of this repository are public. This file prints fixed words only: no chat
 // id, link, cookie, file name, page address or error text from a site.
-import { appendFileSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync, closeSync } from "node:fs";
+import { appendFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { connect } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -38,6 +39,7 @@ import {
   siteCookies,
   toCdpCookies,
 } from "./letterboxd_account_session.mjs";
+import { openTunnel } from "./letterboxd_account_tunnel.mjs";
 
 const MINUTE = 60_000;
 const DEFAULT_TIMES = {
@@ -82,30 +84,23 @@ export function telegramApi({ token, base = "https://api.telegram.org", fetchImp
   };
 }
 
-/** A public https address for one local port. Quick tunnels need no account and die with the process. */
-export async function openTunnel(port, workDir, binary = "cloudflared") {
-  const log = join(workDir, "tunnel.log");
-  const fd = openSync(log, "w", 0o600);
-  const child = startProcess(binary, ["tunnel", "--no-autoupdate", "--protocol", "http2", "--url", `http://127.0.0.1:${port}`], {
-    env: { HOME: workDir },
-    stdio: ["ignore", fd, fd],
+/** noVNC's page loads even when x11vnc is dead, so ask x11vnc itself. */
+function greets(port) {
+  return new Promise((resolve) => {
+    const socket = connect(port, "127.0.0.1");
+    const done = (ok) => {
+      socket.destroy();
+      resolve(ok);
+    };
+    socket.setTimeout(2000, () => done(false));
+    socket.once("data", (data) => done(String(data).startsWith("RFB ")));
+    socket.once("error", () => done(false));
+    socket.once("close", () => done(false));
   });
-  closeSync(fd);
-  const url = await until(() => {
-    const text = readFileSync(log, "utf8");
-    if (!text.includes("Registered tunnel connection")) return null;
-    const hosts = text.match(/https:\/\/[a-z0-9-]+\.trycloudflare\.com/g) || [];
-    return hosts.find((host) => host !== "https://api.trycloudflare.com");
-  }, 60_000);
-  if (!url) {
-    child.kill("SIGKILL");
-    throw new Error("tunnel");
-  }
-  return { url, close: () => child.kill("SIGKILL") };
 }
 
 /** x11vnc and noVNC on localhost, the one-time gate in front, the tunnel in front of that. */
-async function openWindow({ display, workDir, openMs, tunnel, novncDir = "/usr/share/novnc" }) {
+async function openWindow({ display, workDir, openMs, tunnel, signal, onSlow, novncDir = "/usr/share/novnc" }) {
   const closers = [];
   const close = () => closers.splice(0).reverse().forEach((fn) => fn());
   try {
@@ -116,21 +111,23 @@ async function openWindow({ display, workDir, openMs, tunnel, novncDir = "/usr/s
       // Paste into the window works. Nothing is copied out of it.
       "-noprimary", "-noclipboard",
     ]);
-    closers.push(() => vnc.kill("SIGKILL"));
+    // SIGTERM lets x11vnc free its shared memory. The gate, the only way in, is already closed by then.
+    closers.push(() => vnc.kill("SIGTERM"));
     const web = startProcess("websockify", ["--web", novncDir, `127.0.0.1:${webPort}`, `127.0.0.1:${vncPort}`]);
     closers.push(() => web.kill("SIGKILL"));
     const up = await until(async () => {
+      if (vnc.exitCode !== null) return "dead";
       try {
-        return (await fetch(`http://127.0.0.1:${webPort}/vnc.html`)).ok;
+        return (await fetch(`http://127.0.0.1:${webPort}/vnc.html`)).ok && (await greets(vncPort));
       } catch {
         return false;
       }
     }, 20_000);
-    if (!up) throw new Error("novnc");
+    if (up !== true) throw new Error("novnc");
     const gate = createGate({ upstreamPort: webPort, openMs });
     const port = await gate.listen();
     closers.push(() => gate.close());
-    const outside = await tunnel(port, workDir);
+    const outside = await tunnel(port, workDir, { probe: gate.probe, signal, onSlow });
     closers.push(outside.close);
     return { gate, url: `${outside.url}/#${gate.token}`, close };
   } catch (err) {
@@ -186,14 +183,21 @@ async function handOver({ path, chatId, name, worker, telegram }) {
 const STOPPED = "stopped";
 
 async function login(ctx) {
-  const { browser, job, key, site, host, times, worker, telegram, workDir, tunnel } = ctx;
+  const { browser, job, key, site, host, times, worker, telegram, workDir, tunnel, signal } = ctx;
+  const onSlow = () => telegram("sendMessage", { chat_id: job.chat_id, text: accountText.linkSlow });
   let window;
   try {
-    window = await openWindow({ display: browser.display, workDir, openMs: times.openMs, tunnel });
+    window = await openWindow({ display: browser.display, workDir, openMs: times.openMs, tunnel, signal, onSlow });
   } catch {
-    return { result: "tunnel_failed" };
+    return { result: signal && signal.aborted ? STOPPED : "tunnel_failed" };
+  }
+  if (signal && signal.aborted) {
+    // Cleanup has already run.
+    window.close();
+    return { result: STOPPED };
   }
   ctx.cleanups.push(async () => window.close());
+  window.gate.start();
   const message = await telegram("sendMessage", {
     chat_id: job.chat_id,
     text: accountText.link(window.url),
@@ -262,7 +266,7 @@ export async function runJob({ job, key, worker, telegram, site = SITE, chrome, 
   assertSessionKey(key);
   const workDir = mkdtempSync(join(tmpdir(), "lebxd-"));
   const ctx = {
-    job, key, worker, telegram, site, workDir, tunnel,
+    job, key, worker, telegram, site, workDir, tunnel, signal,
     host: new URL(site).hostname,
     times: { ...DEFAULT_TIMES, ...times },
     cleanups: [],
