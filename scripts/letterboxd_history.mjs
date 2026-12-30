@@ -1,10 +1,10 @@
 // Runs letterboxd_history.py and sends its messages to the owner's own chat.
-//   is-owner, compare, rebuild  steps of letterboxd.yml, before the chart step
-//   forget, migrate             library-history.yml
-// The steps that compare, rebuild, forget and migrate hold CLOUDFLARE_API_TOKEN, which can also
+//   is-owner, previous, compare, rebuild  steps of letterboxd.yml, before the chart step
+//   forget, migrate                       library-history.yml
+// All steps except is-owner hold CLOUDFLARE_API_TOKEN, which can also
 // deploy the worker. Start no other child process here. Logs are public: fixed words only.
 import { spawnSync } from "node:child_process";
-import { appendFileSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { appendFileSync, existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -26,7 +26,7 @@ function eventInputs(env) {
   return { chatId: String(chatId || "").trim(), fileId: String(fileId || "").trim() };
 }
 
-/** { ok, messages }. messages is null when the script left no result. */
+/** { ok, status, messages }. messages is null when the script left no result. */
 function runHistory(action, chatId, env, dir, zipPath) {
   const out = join(dir, "messages.json");
   const result = spawnSync("python3", [SCRIPT, action, out, ...(zipPath ? [zipPath] : [])], {
@@ -36,7 +36,8 @@ function runHistory(action, chatId, env, dir, zipPath) {
   });
   if (result.stdout) process.stdout.write(result.stdout);
   try {
-    return { ok: result.status === 0, messages: JSON.parse(readFileSync(out, "utf8")).messages };
+    const { status, messages } = JSON.parse(readFileSync(out, "utf8"));
+    return { ok: result.status === 0, status, messages };
   } catch {
     console.error("library history: no result");
     return { ok: false, messages: null };
@@ -51,26 +52,33 @@ export async function main(action, env = process.env) {
     if (owner) appendFileSync(env.GITHUB_OUTPUT, "owner=true\n");
     return true;
   }
-  if (action === "compare" && !owner) return true;
+  if (["previous", "compare"].includes(action) && !owner) return true;
   if (action === "rebuild" && !owner) return false;
-  if (!["compare", "rebuild", "forget", "migrate"].includes(action)) throw new Error("action");
+  if (!["previous", "compare", "rebuild", "forget", "migrate"].includes(action)) throw new Error("action");
 
   const token = env.LEBXDBOT_TOKEN;
   const dir = mkdtempSync(join(tmpdir(), "library-history-"));
   // The chart step reads this file later, so it lives outside dir.
-  const libraryDir = action === "rebuild" ? mkdtempSync(join(env.RUNNER_TEMP || tmpdir(), "library-zip-")) : "";
+  const prefix = { previous: "library-before-", rebuild: "library-zip-" }[action];
+  const libraryDir = prefix ? mkdtempSync(join(env.RUNNER_TEMP || tmpdir(), prefix)) : "";
+  let written = false;
   let result = { ok: false, messages: null };
   try {
     let zipPath = "";
     if (action === "compare") zipPath = await downloadTelegramFile(token, fileId, join(dir, "export.zip"));
     if (libraryDir) zipPath = join(libraryDir, "export.zip");
     result = runHistory(action, chatId, env, dir, zipPath);
-    if (libraryDir && result.ok) appendFileSync(env.GITHUB_OUTPUT, `zip=${zipPath}\n`);
+    written = Boolean(libraryDir) && result.ok && existsSync(zipPath);
+    if (written) appendFileSync(env.GITHUB_OUTPUT, `zip=${zipPath}\n`);
+    // Only then is this ZIP the next state of the library that "previous" wrote.
+    if (action === "compare" && result.ok && result.status === "compared") {
+      appendFileSync(env.GITHUB_OUTPUT, "compared=true\n");
+    }
   } catch {
     console.error("library history: could not read the export");
   } finally {
     rmSync(dir, { recursive: true, force: true });
-    if (libraryDir && !result.ok) rmSync(libraryDir, { recursive: true, force: true });
+    if (libraryDir && !written) rmSync(libraryDir, { recursive: true, force: true });
   }
 
   // Freshness is worth less than the charts, so losing that one message fails nothing.

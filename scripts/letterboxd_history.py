@@ -8,6 +8,7 @@ CLOUDFLARE_API_TOKEN.
 
 `rebuild` goes the other way: it writes the saved library as a ZIP that the chart scripts
 read like an export, so the chart step needs neither the token nor the database.
+`previous` writes the same ZIP at the start of a run, before anything new is saved.
 
 Storage: see db/migrations/0001_owner_export_history.sql. Every statement is keyed by
 owner_id. New rows are staged under a random export_id and stay invisible until one
@@ -964,6 +965,31 @@ def rebuild(env, owner: str, zip_path, db=None) -> tuple[str, list[str]]:
     return "rebuilt", [freshness(saved, was_read(env))]
 
 
+def keep_previous(env, owner: str, zip_path, db=None) -> tuple[str, list[str]]:
+    """Write the library as the owner's last /charts or full ZIP left it. Never a message.
+
+    Runs before this run reads the feed or saves a ZIP. info.json next to the ZIP has
+    as_of: when that library was current, in the form of owner_export.exported_at.
+    """
+    from letterboxd_rss import export_moment, merged_library  # These modules import this one.
+    from letterboxd_rss_store import load
+
+    try:
+        saved = load(db or D1.from_env(env), owner)
+    except NotConfigured as err:
+        return f"failed ({err.args[0]} is missing)", []
+    except DbError as err:
+        return f"failed (database: {err.reason})", []
+    if saved is None:
+        return "no previous library", []
+    as_of, checked_at = saved.exported_at, saved.sync.checked_at
+    if checked_at and checked_at > export_moment(as_of):
+        as_of = checked_at.replace(tzinfo=None).isoformat(timespec="seconds")
+    write_chart_zip(merged_library(saved.library, saved.sync, saved.exported_at), zip_path)
+    Path(zip_path).with_name("info.json").write_text(json.dumps({"as_of": as_of}), encoding="utf-8")
+    return "previous library kept", []
+
+
 def run(action: str, env, zip_path: str | None = None, db=None) -> tuple[str, list[str]]:
     """(public status word, private messages). Expected failures become a short note."""
     owner = str(env.get("CHAT_ID") or "").strip()
@@ -987,6 +1013,8 @@ def run(action: str, env, zip_path: str | None = None, db=None) -> tuple[str, li
             return "skipped", []
         if action == "rebuild":
             return rebuild(env, owner, zip_path, db)
+        if action == "previous":
+            return keep_previous(env, owner, zip_path, db)
         snapshot = read_snapshot(zip_path)
         return process_export(db or D1.from_env(env), owner, snapshot, env)
     except UnreadableZip:

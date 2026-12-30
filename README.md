@@ -240,6 +240,12 @@ Charts from the saved library against charts from the export, with a fake TMDB (
 python3 scripts/test_letterboxd_library.py
 ```
 
+The library from the owner's previous run: the steps of `letterboxd.yml` before the charts, against a local server (needs Node.js):
+
+```bash
+python3 scripts/test_letterboxd_previous.py
+```
+
 Names of the moving parts of every chart, the capture hook, and the order of equal rows (about two minutes):
 
 ```bash
