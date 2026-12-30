@@ -86,7 +86,7 @@ export function telegramApi({ token, base = "https://api.telegram.org", fetchImp
 export async function openTunnel(port, workDir, binary = "cloudflared") {
   const log = join(workDir, "tunnel.log");
   const fd = openSync(log, "w", 0o600);
-  const child = startProcess(binary, ["tunnel", "--no-autoupdate", "--url", `http://127.0.0.1:${port}`], {
+  const child = startProcess(binary, ["tunnel", "--no-autoupdate", "--protocol", "http2", "--url", `http://127.0.0.1:${port}`], {
     env: { HOME: workDir },
     stdio: ["ignore", fd, fd],
   });

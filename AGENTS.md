@@ -5,7 +5,7 @@ This file is for Cursor agents working in this repository. It is not user-facing
 ## @lebxdbot
 
 - Bot: `@lebxdbot`
-- Commands: `/start` and `/stop`
+- Commands: `/start` and `/stop` for everyone. `/login`, `/export` and `/logout` only for owners (see **Owner sign-in and export**); they stay out of the public menu and get no reply from other chats
 - Webhook: `POST https://t2t-box.prtndz.workers.dev/lebxd`
 - Workflow **Set webhook** registers that URL
 - Workflow **Setup bot** writes the English description (empty-chat card), short description (profile), and `/start` `/stop` menu. It does not set the webhook, the display name, or the Start button. The Start button is Telegram's own control on an empty chat; a tap sends `/start`.
@@ -37,6 +37,8 @@ On worker `t2t-box`:
 - `GHTG2TM_DISPATCH_TOKEN`
 - `WEBHOOK_SECRET` — shared by both webhook paths
 - `UPLOADER_SECRET`
+- `LETTERBOXD_OWNER_IDS` — comma-separated numeric Telegram ids of the owners. Empty or missing means nobody. A secret, not a var: this repository is public and a deploy drops vars that are not in `wrangler.toml`. Never commit a real owner id
+- `LEBXD_ACCOUNT_SECRET` — bearer secret of `POST /lebxd/account/*`, same value as the Actions secret
 
 Var `LOGIN_CHAT_IDS` = `8502935020,5513343655`.
 
@@ -51,8 +53,22 @@ Secrets:
 - `TMDB_BEARER_TOKEN`
 - `CLOUDFLARE_API_TOKEN`
 - `CLOUDFLARE_ACCOUNT_ID`
+- `LEBXD_ACCOUNT_SECRET` — same value as on the worker
+- `LEBXD_SESSION_KEY` — encrypts owner sessions. Actions only; never put it on the worker
 
-Chart workflow: `letterboxd.yml`. **Deploy worker** publishes `t2t-box`.
+Chart workflow: `letterboxd.yml`. Owner sign-in and export: `letterboxd-account.yml`. **Deploy worker** publishes `t2t-box`.
+
+## Owner sign-in and export
+
+`/login` opens a one-time noVNC window on a runner's Chrome; the owner types the password there. The job then downloads the official export in the same window. `/export` repeats the download with the saved session. `/logout` deletes the session. Code: `worker/src/letterboxd_account.js`, `vm/letterboxd_account.js`, `scripts/letterboxd_account_*.mjs`.
+
+- Run logs, inputs and artifacts are public. The only workflow input is a random job id. Upload no artifacts. Print fixed words only: never a chat id, link, cookie, page address or site error.
+- The job never names a chat id. The worker takes it from the job record, and the ciphertext is bound to it.
+- KV holds ciphertext under `lebxd:account:session:<chat id>`. The key is not on the worker.
+- An exported ZIP, a login link or a session never goes to `LOGIN_CHAT_IDS`. Only manual uploads are copied there (`notifyLoginChatsOfUpload`).
+- The job opens `/sign-in/` and `/settings/data/` only. No flag, header or script that hides automation, and nothing that clicks or solves a human check. A check during `/export` stops the job.
+- Never accept a password in chat. Text after these commands is deleted, not read.
+- `letterboxd.yml` masks `chat_id` and `file_id` before any step prints them. Keep that step first.
 
 ## Dispatch tokens
 

@@ -10,6 +10,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 export const SITE = "https://letterboxd.com";
 export const SIGN_IN_PATH = "/sign-in/";
 export const EXPORT_PATH = "/settings/data/";
+const CALL_MS = 5000;
 
 /** Children get no secrets: whoever holds the window can see what Chrome can read. */
 export function startProcess(command, args, { env = {}, stdio = "ignore" } = {}) {
@@ -68,8 +69,15 @@ function openCdp(url) {
         send: (method, params = {}, sessionId) =>
           new Promise((done, fail) => {
             if (socket.readyState !== WebSocket.OPEN) return fail(new Error("browser closed"));
-            waiting.set(++nextId, { done, fail });
-            return socket.send(JSON.stringify({ id: nextId, method, params, sessionId }));
+            const id = ++nextId;
+            // A page stuck in a navigation can leave a call unanswered.
+            const timer = setTimeout(() => {
+              waiting.delete(id);
+              fail(new Error("no answer"));
+            }, CALL_MS);
+            const settle = (then) => (value) => (clearTimeout(timer), then(value));
+            waiting.set(id, { done: settle(done), fail: settle(fail) });
+            return socket.send(JSON.stringify({ id, method, params, sessionId }));
           }),
       });
   });
@@ -132,7 +140,16 @@ export function leftSignIn(url, site) {
 
 export async function startBrowser({ workDir, site = SITE, chrome = "google-chrome", startUrl = "about:blank" }) {
   const children = [];
-  const stop = () => children.splice(0).reverse().forEach((child) => child.kill("SIGKILL"));
+  // Waits for the exits: a dying Chrome can write its profile back after it was deleted.
+  const stop = async () => {
+    for (const child of children.splice(0).reverse()) {
+      const gone = () => child.exitCode !== null || child.signalCode !== null || !child.pid;
+      if (await until(gone, child === polite ? 5000 : 0, 50)) continue;
+      child.kill("SIGKILL");
+      await until(gone, 5000, 50);
+    }
+  };
+  let polite = null;
   try {
     const screen = spawn("Xvfb", ["-displayfd", "3", "-screen", "0", "1280x800x24", "-nolisten", "tcp"], {
       stdio: ["ignore", "ignore", "ignore", "pipe"],
@@ -172,10 +189,11 @@ export async function startBrowser({ workDir, site = SITE, chrome = "google-chro
       }
     }, 30_000);
     if (!version) throw new Error("chrome did not start");
+    polite = children.at(-1);
     const cdp = await openCdp(version.webSocketDebuggerUrl);
     return browserApi(cdp, { display, stop, site, workDir });
   } catch (err) {
-    stop();
+    await stop();
     throw err;
   }
 }
@@ -259,9 +277,9 @@ function browserApi(cdp, { display, stop, site, workDir }) {
       }
     },
 
-    close() {
-      cdp.close();
-      stop();
+    async close() {
+      await cdp.send("Browser.close").catch(() => {});
+      await stop();
     },
   };
 }
