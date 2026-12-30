@@ -1,0 +1,19 @@
+{
+  "URLBlocklist": ["*"],
+  "URLAllowlist": [
+    "https://letterboxd.com",
+    "https://challenges.cloudflare.com",
+    "https://www.google.com/recaptcha",
+    "https://www.recaptcha.net/recaptcha",
+    "https://hcaptcha.com"
+  ],
+  "PasswordManagerEnabled": false,
+  "AutofillAddressEnabled": false,
+  "AutofillCreditCardEnabled": false,
+  "BrowserSignin": 0,
+  "SyncDisabled": true,
+  "IncognitoModeAvailability": 1,
+  "ExtensionInstallBlocklist": ["*"],
+  "AllowFileSelectionDialogs": false,
+  "PrintingEnabled": false
+}

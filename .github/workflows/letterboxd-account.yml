@@ -1,0 +1,68 @@
+# Owner-only Letterboxd sign-in window and export for @lebxdbot. The Worker starts it.
+# Run logs, inputs and artifacts of this repository are public, so the only input is a
+# random job id, nothing is uploaded as an artifact, and the scripts print fixed words.
+# Secrets: LEBXDBOT_TOKEN, LEBXD_ACCOUNT_SECRET, LEBXD_SESSION_KEY.
+name: Letterboxd account
+
+on:
+  workflow_dispatch:
+    inputs:
+      job_id:
+        description: Job id from Worker KV (la-…). A run started by hand has no job and stops.
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+env:
+  LEBXD_WORKER_URL: https://t2t-box.prtndz.workers.dev
+  CLOUDFLARED_VERSION: "2026.10.0"
+  CLOUDFLARED_SHA256: d33ff2d14475178d2012c2c56beba87389ac5ded27649519f198a7d3134a99db
+
+jobs:
+  account:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Claim the job
+        id: job
+        env:
+          JOB_ID: ${{ inputs.job_id }}
+          LEBXD_ACCOUNT_SECRET: ${{ secrets.LEBXD_ACCOUNT_SECRET }}
+        run: node scripts/letterboxd_account_run.mjs claim
+
+      - name: Install the sign-in window
+        if: steps.job.outputs.mode == 'login'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends x11vnc novnc websockify >/dev/null
+          sudo install -D -m 644 scripts/letterboxd_account_policy.json /etc/opt/chrome/policies/managed/lebxd.json
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/cloudflared" \
+            "https://github.com/cloudflare/cloudflared/releases/download/${CLOUDFLARED_VERSION}/cloudflared-linux-amd64"
+          echo "${CLOUDFLARED_SHA256}  $RUNNER_TEMP/cloudflared" | sha256sum -c - >/dev/null
+          sudo install -m 755 "$RUNNER_TEMP/cloudflared" /usr/local/bin/cloudflared
+
+      - name: Run
+        if: steps.job.outputs.mode == 'login' || steps.job.outputs.mode == 'export'
+        env:
+          JOB_ID: ${{ inputs.job_id }}
+          LEBXD_ACCOUNT_SECRET: ${{ secrets.LEBXD_ACCOUNT_SECRET }}
+          LEBXD_SESSION_KEY: ${{ secrets.LEBXD_SESSION_KEY }}
+          LEBXDBOT_TOKEN: ${{ secrets.LEBXDBOT_TOKEN }}
+        # exec: a cancelled run must reach node, which deletes the link message.
+        run: exec node scripts/letterboxd_account_run.mjs run
+
+      - name: Tell the chat the run failed
+        if: failure() || cancelled()
+        env:
+          JOB_ID: ${{ inputs.job_id }}
+          LEBXD_ACCOUNT_SECRET: ${{ secrets.LEBXD_ACCOUNT_SECRET }}
+        run: node scripts/letterboxd_account_run.mjs report-failure

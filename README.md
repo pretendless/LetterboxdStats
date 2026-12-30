@@ -68,6 +68,8 @@ You send the ZIP from Letterboxd → Settings → Import & Export → Export You
 | `/start letterboxd` | The same wizard. This is what `https://t.me/lebxdbot?start=letterboxd` opens. |
 | `/stop` | Clears the wizard. If a chart run is already in GitHub Actions, it stops that run. |
 
+The bot's owners also have `/login`, `/export` and `/logout`; see [Owner sign-in and export](#owner-sign-in-and-export). Everyone else sends the ZIP.
+
 Dates are month before year. `2021-06.2022` means 2021-01-01 through 2022-06-30. A year is that whole year. A month is `06-2012` or `June 2012`. A day is `15-06-2012` or `15.06.2012`.
 
 ## Customize averages and which rows appear
@@ -159,6 +161,18 @@ Commands: start — Start a Letterboxd chart report. stop — Cancel the wizard 
 
 If the live chat still answers in Russian, also run **Deploy worker**. Those replies are already English on `main` and reach Telegram only after that deploy. **Set webhook** registers `https://t2t-box.prtndz.workers.dev/lebxd` and refreshes the same command menu.
 
+## Owner sign-in and export
+
+For the Telegram ids in `LETTERBOXD_OWNER_IDS`, in a private chat with the bot. Other chats get no reply to these commands.
+
+| Command | What it does |
+| --- | --- |
+| `/login` | Sends a one-time link to a remote browser on the Letterboxd sign-in page. The owner signs in there by hand, and completes a human check there if Letterboxd shows one. The bot then downloads the official export in the same window and opens the chart questions. |
+| `/export` | Downloads a fresh export with the saved sign-in. If the sign-in has expired it asks for `/login`. If Letterboxd shows a human check it stops and says so. |
+| `/logout` | Deletes the saved sign-in and stops a running job. It does not sign out on Letterboxd itself. |
+
+The link opens once, within 5 minutes, and the window closes after 15. The password goes into that browser only. Do not send it in the chat. The saved sign-in is a set of Letterboxd cookies, encrypted separately for each owner and kept for up to 90 days. The ZIP goes to the owner's chat only. When the charts start, it is compared with the previous export like a ZIP sent by hand; see [Export comparison](#export-comparison-owners-only). `/logout` keeps that history and `/forget` keeps the saved sign-in.
+
 ## Configuration
 
 GitHub Actions secrets on this repository:
@@ -171,6 +185,8 @@ GitHub Actions secrets on this repository:
 | `CLOUDFLARE_API_TOKEN` | **Deploy worker**, **Library history** and the owners' comparison step. Needs Account → D1 → Edit besides the deploy permissions |
 | `CLOUDFLARE_ACCOUNT_ID` | **Deploy worker**, **Library history** and the owners' comparison step |
 | `LETTERBOXD_OWNER_IDS` | Chart workflow: Telegram ids that get the export comparison, comma-separated. A secret, not a variable |
+| `LEBXD_ACCOUNT_SECRET` | **Letterboxd account**. Same value as on the worker, at least 32 characters |
+| `LEBXD_SESSION_KEY` | **Letterboxd account**. Encrypts saved sign-ins, at least 32 characters. Actions only |
 
 Cloudflare worker `t2t-box` secrets used by this bot:
 
@@ -178,8 +194,9 @@ Cloudflare worker `t2t-box` secrets used by this bot:
 | --- | --- |
 | `LEBXDBOT_TOKEN` | Telegram bot token |
 | `WEBHOOK_SECRET` | Check on `POST /lebxd` |
-| `GHLEBXD_DISPATCH_TOKEN` | Starts and cancels `letterboxd.yml`, starts `library-history.yml` |
-| `LETTERBOXD_OWNER_IDS` | Same ids as in Actions. Enables `/forget` |
+| `GHLEBXD_DISPATCH_TOKEN` | Starts and cancels `letterboxd.yml` and `letterboxd-account.yml`, starts `library-history.yml` |
+| `LETTERBOXD_OWNER_IDS` | Same ids as in Actions. Enables `/login`, `/export`, `/logout` and `/forget`. Empty means nobody |
+| `LEBXD_ACCOUNT_SECRET` | Check on `POST /lebxd/account/*`. Same value as in GitHub Actions |
 
 Do not put secret values in git.
 
@@ -192,6 +209,8 @@ cd worker
 npm ci
 npm test
 ```
+
+`npm run test:account` runs the sign-in and export job against a local fake site. Its browser tests need Google Chrome, Xvfb, x11vnc, noVNC and websockify, and are skipped without them.
 
 Export comparison against a local SQLite copy of the schema, with synthetic exports:
 
@@ -209,6 +228,7 @@ Manual workflows, after merge to `main`:
 3. **Setup bot** — English BotFather profile and command menu. Run this after merge. It does not register the webhook.
 4. **Letterboxd** — the chart job. The worker starts it.
 5. **Library history** — `migrate` checks that `CLOUDFLARE_API_TOKEN` can read and write D1, then creates the comparison tables. Run it once before setting `LETTERBOXD_OWNER_IDS`. `forget` deletes one owner's history; the worker starts it on `/forget yes`.
+6. **Letterboxd account** — the owner sign-in and export job. The worker starts it.
 
 Layout:
 

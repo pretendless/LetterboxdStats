@@ -1,4 +1,5 @@
 // @lebxdbot webhook on the shared t2t-box worker. Path: POST /lebxd.
+// POST /lebxd/account/* is the callback API of letterboxd-account.yml.
 // Token: LEBXDBOT_TOKEN. Dispatch: GHLEBXD_DISPATCH_TOKEN. Same WEBHOOK_SECRET as /tg2tm.
 import { handleForgetCommand } from "./library_history.js";
 import {
@@ -15,6 +16,13 @@ import {
   handleLetterboxdDocument,
   handleLetterboxdText,
 } from "./letterboxd.js";
+import {
+  ACCOUNT_COMMANDS,
+  handleAccountApi,
+  handleAccountCommand,
+  stopAccountJob,
+} from "./letterboxd_account.js";
+import { ACCOUNT_API_PREFIX, accountText } from "../../vm/letterboxd_account.js";
 
 export function botToken(env) {
   return env.LEBXDBOT_TOKEN || "";
@@ -120,6 +128,10 @@ async function defaultAnswerCallback(env, id, text) {
   return telegram(env, "answerCallbackQuery", payload);
 }
 
+async function defaultDeleteMessage(env, chatId, messageId) {
+  return telegram(env, "deleteMessage", { chat_id: chatId, message_id: messageId });
+}
+
 async function defaultClearKeyboard(env, chatId, messageId) {
   try {
     await telegram(env, "editMessageReplyMarkup", {
@@ -166,7 +178,16 @@ async function answer(env, update, send, deps = {}) {
     });
     return;
   }
+  if (ACCOUNT_COMMANDS.has(cmd)) {
+    await handleAccountCommand(env, message, cmd, {
+      ...deps,
+      send,
+      deleteMessage: deps.deleteMessage || defaultDeleteMessage,
+    });
+    return;
+  }
   if (cmd === "/stop") {
+    if (await stopAccountJob(env, message, deps)) await send(env, chatId, accountText.stopped);
     const wizard = await clearLetterboxdAwait(env.BOT_KV, chatId);
     const job = await cancelDispatchedLetterboxd(env, chatId, deps);
     const failStatus = job.status != null && job.cancelled === false && !job.pending ? String(job.status) : "";
@@ -234,6 +255,9 @@ export async function handle(request, env, deps = {}) {
   if (request.method === "GET" && (url.pathname === "/" || url.pathname === "/health")) return json({ ok: true });
   if (request.method === "POST" && url.pathname === "/lebxd") {
     return handleTelegram(request, env, send, { ...deps, sendDocument, editMessage });
+  }
+  if (request.method === "POST" && url.pathname.startsWith(ACCOUNT_API_PREFIX)) {
+    return handleAccountApi(request, env, { ...deps, send });
   }
   return new Response("not found", { status: 404 });
 }
