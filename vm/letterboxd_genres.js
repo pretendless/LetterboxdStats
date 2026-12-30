@@ -105,6 +105,11 @@ export const LETTERBOXD_MIN_RATED_MIN = 1;
 export const LETTERBOXD_MIN_RATED_MAX = 50;
 export const LETTERBOXD_RATING_SCALE_DEFAULT = 5;
 export const LETTERBOXD_RATING_SCALES = [5, 10, 100];
+/** Months on the Viewing pace chart. LETTERBOXD_PACE_ALL is the whole selected period. */
+export const LETTERBOXD_PACE_DEFAULT = 12;
+export const LETTERBOXD_PACE_MIN = 2;
+export const LETTERBOXD_PACE_MAX = 120;
+export const LETTERBOXD_PACE_ALL = "all";
 export const LETTERBOXD_EXCLUDE_KEYWORDS_MAX = 20;
 export const LETTERBOXD_EXCLUDE_KEYWORD_MAX_LEN = 40;
 export const LETTERBOXD_SEARCH_KEYWORDS_MAX = LETTERBOXD_EXCLUDE_KEYWORDS_MAX;
@@ -119,6 +124,7 @@ export function defaultLetterboxdOptions() {
     showReviews: true,
     showTopReview: true,
     ratingScale: LETTERBOXD_RATING_SCALE_DEFAULT,
+    pace: LETTERBOXD_PACE_DEFAULT,
     includeUSA: true,
     includeEnglish: true,
     includeDrama: true,
@@ -187,6 +193,11 @@ function clampRatingScale(value, fallback = LETTERBOXD_RATING_SCALE_DEFAULT) {
   return n;
 }
 
+function normalizePace(value, fallback = LETTERBOXD_PACE_DEFAULT) {
+  if (String(value ?? "").trim().toLowerCase() === LETTERBOXD_PACE_ALL) return LETTERBOXD_PACE_ALL;
+  return clampInt(value, LETTERBOXD_PACE_MIN, LETTERBOXD_PACE_MAX, fallback);
+}
+
 export function normalizeLetterboxdOptions(options) {
   const src = options && typeof options === "object" ? options : {};
   const dateFrom = /^\d{4}-\d{2}-\d{2}$/.test(String(src.dateFrom || "")) ? String(src.dateFrom) : "";
@@ -208,6 +219,7 @@ export function normalizeLetterboxdOptions(options) {
     showReviews,
     showTopReview,
     ratingScale: clampRatingScale(src.ratingScale, LETTERBOXD_RATING_SCALE_DEFAULT),
+    pace: normalizePace(src.pace),
     includeUSA: src.includeUSA == null ? true : Boolean(src.includeUSA),
     includeEnglish: src.includeEnglish == null ? true : Boolean(src.includeEnglish),
     includeDrama: src.includeDrama == null ? true : Boolean(src.includeDrama),
@@ -237,6 +249,7 @@ export function encodeAwaitLetterboxd(state = {}) {
   if (state.showReviews != null) out.showReviews = Boolean(state.showReviews);
   if (state.showTopReview != null) out.showTopReview = Boolean(state.showTopReview);
   if (state.ratingScale != null) out.ratingScale = clampRatingScale(state.ratingScale);
+  if (state.pace != null) out.pace = normalizePace(state.pace);
   if (state.promptMessageId != null) {
     const mid = Number(state.promptMessageId);
     if (Number.isFinite(mid) && mid > 0) out.promptMessageId = mid;
@@ -281,6 +294,7 @@ export function decodeAwaitLetterboxd(raw) {
       showReviews: parsed.showReviews == null ? null : Boolean(parsed.showReviews),
       showTopReview: parsed.showTopReview == null ? null : Boolean(parsed.showTopReview),
       ratingScale: parsed.ratingScale == null ? null : clampRatingScale(parsed.ratingScale, null),
+      pace: parsed.pace == null ? null : normalizePace(parsed.pace, null),
       promptMessageId: parsed.promptMessageId == null ? null : Number(parsed.promptMessageId) || null,
       includeUSA: parsed.includeUSA == null ? null : Boolean(parsed.includeUSA),
       includeEnglish: parsed.includeEnglish == null ? null : Boolean(parsed.includeEnglish),
@@ -429,6 +443,7 @@ export function formatLetterboxdSettingsBody(options) {
     reviewsOrTop +
     `Exclude: ${formatExcludeSummaryList(opts)}. ` +
     `Search: ${formatKeywordSummaryList(opts.searchKeywords)}. ` +
+    `Pace: ${opts.pace}. ` +
     `Period: ${period}.` +
     undated
   );
@@ -461,10 +476,21 @@ export function letterboxdSettingsSummaryHasInvalidScale(text) {
   return !(Number.isInteger(n) && LETTERBOXD_RATING_SCALES.includes(n));
 }
 
+// Read only right before Period: the report in the chat has a line "Pace: 4.2 films per month" too.
+const PACE_BEFORE_PERIOD_RE = /Pace:\s*([^"\n]*?)\.\s*Period:/i;
+
+/** True when the Pace: field is present but not "all" or a whole number of months in range. */
+export function letterboxdSettingsSummaryHasInvalidPace(text) {
+  const m = plainTextForSettingsPaste(text).match(PACE_BEFORE_PERIOD_RE);
+  return Boolean(m) && normalizePace(m[1], null) == null;
+}
+
 const SCALE_AFTER_TOPS = String.raw`Tops:\s*(\d+)\.\s*Scale:\s*(5|10|100)\.\s*Threshold:\s*(\d+)\.\s*`;
 const TOPS_THRESHOLD = String.raw`Tops:\s*(\d+)\.\s*Threshold:\s*(\d+)\.\s*`;
 const TEN_POINT_SUMMARY_OPT = String.raw`(?:10-point ratings:\s*(yes|no)\.\s*)?`;
-const EXCLUDE_SEARCH_PERIOD = String.raw`(?:Keyword exclusions|Exclude):\s*(none|(?:(?:"[^"]*"|USA|English|Drama|Comedy)(?:\s*,\s*(?:"[^"]*"|USA|English|Drama|Comedy))*))\.\s*(?:Search keywords|Search):\s*(none|(?:"[^"]*"(?:\s*,\s*"[^"]*")*))\.\s*Period:\s*(full|\d{4}-\d{2}-\d{2}\s*[—–-]\s*\d{4}-\d{2}-\d{2})\.`;
+// Not captured: parsePaceAndPeriod reads it. Missing in summaries older than the setting.
+const PACE_SUMMARY_OPT = String.raw`(?:Pace:\s*(?:\d{1,3}|all)\.\s*)?`;
+const EXCLUDE_SEARCH_PERIOD = String.raw`(?:Keyword exclusions|Exclude):\s*(none|(?:(?:"[^"]*"|USA|English|Drama|Comedy)(?:\s*,\s*(?:"[^"]*"|USA|English|Drama|Comedy))*))\.\s*(?:Search keywords|Search):\s*(none|(?:"[^"]*"(?:\s*,\s*"[^"]*")*))\.\s*${PACE_SUMMARY_OPT}Period:\s*(full|\d{4}-\d{2}-\d{2}\s*[—–-]\s*\d{4}-\d{2}-\d{2})\.`;
 
 // Current emit: Tops + Scale + Threshold … Top review on.
 // Optional trailing legacy `10-point ratings:` is ignored (Scale wins).
@@ -520,7 +546,7 @@ const SETTINGS_SUMMARY_LEGACY_BOTH_RE = new RegExp(
 const SETTINGS_SUMMARY_PRE_LIKES_RE = new RegExp(
   TOPS_THRESHOLD +
     REWATCHES_SUMMARY_LABEL +
-    String.raw`\s*(yes|no)\.\s*(?:Keyword exclusions|Exclude):\s*(none|(?:(?:"[^"]*"|USA|English|Drama|Comedy)(?:\s*,\s*(?:"[^"]*"|USA|English|Drama|Comedy))*))\.\s*(?:Search keywords|Search):\s*(none|(?:"[^"]*"(?:\s*,\s*"[^"]*")*))\.\s*Period:\s*(full|\d{4}-\d{2}-\d{2}\s*[—–-]\s*\d{4}-\d{2}-\d{2})\.`,
+    String.raw`\s*(yes|no)\.\s*(?:Keyword exclusions|Exclude):\s*(none|(?:(?:"[^"]*"|USA|English|Drama|Comedy)(?:\s*,\s*(?:"[^"]*"|USA|English|Drama|Comedy))*))\.\s*(?:Search keywords|Search):\s*(none|(?:"[^"]*"(?:\s*,\s*"[^"]*")*))\.\s*${PACE_SUMMARY_OPT}Period:\s*(full|\d{4}-\d{2}-\d{2}\s*[—–-]\s*\d{4}-\d{2}-\d{2})\.`,
   "i",
 );
 
@@ -528,7 +554,7 @@ const SETTINGS_SUMMARY_PRE_LIKES_RE = new RegExp(
 const SETTINGS_SUMMARY_LEGACY_RE = new RegExp(
   TOPS_THRESHOLD +
     REWATCHES_SUMMARY_LABEL +
-    String.raw`\s*(yes|no)\.\s*USA:\s*(yes|no)\.\s*English:\s*(yes|no)\.\s*Drama:\s*(yes|no)\.\s*Comedy:\s*(yes|no)\.\s*(?:Keyword exclusions|Exclude):\s*(none|(?:"[^"]*"(?:\s*,\s*"[^"]*")*))\.\s*(?:Search keywords|Search):\s*(none|(?:"[^"]*"(?:\s*,\s*"[^"]*")*))\.\s*Period:\s*(full|\d{4}-\d{2}-\d{2}\s*[—–-]\s*\d{4}-\d{2}-\d{2})\.`,
+    String.raw`\s*(yes|no)\.\s*USA:\s*(yes|no)\.\s*English:\s*(yes|no)\.\s*Drama:\s*(yes|no)\.\s*Comedy:\s*(yes|no)\.\s*(?:Keyword exclusions|Exclude):\s*(none|(?:"[^"]*"(?:\s*,\s*"[^"]*")*))\.\s*(?:Search keywords|Search):\s*(none|(?:"[^"]*"(?:\s*,\s*"[^"]*")*))\.\s*${PACE_SUMMARY_OPT}Period:\s*(full|\d{4}-\d{2}-\d{2}\s*[—–-]\s*\d{4}-\d{2}-\d{2})\.`,
   "i",
 );
 
@@ -581,7 +607,10 @@ function parseExcludeSummaryList(raw) {
   return out;
 }
 
-function parsePeriodAndUndated(src, match, periodGroupIndex, yesNo) {
+function parsePaceAndPeriod(src, match, periodGroupIndex, yesNo) {
+  const paceField = match[0].match(PACE_BEFORE_PERIOD_RE);
+  const pace = paceField ? normalizePace(paceField[1], null) : LETTERBOXD_PACE_DEFAULT;
+  if (pace == null) return null;
   const periodRaw = String(match[periodGroupIndex] || "").trim();
   let dateFrom = "";
   let dateTo = "";
@@ -595,7 +624,7 @@ function parsePeriodAndUndated(src, match, periodGroupIndex, yesNo) {
     const undated = afterPeriod.match(NO_DIARY_DATE_RE);
     if (undated) includeUndated = yesNo(undated[1]);
   }
-  return { dateFrom, dateTo, includeUndated };
+  return { pace, dateFrom, dateTo, includeUndated };
 }
 
 /**
@@ -618,7 +647,7 @@ export function parseLetterboxdSettingsSummary(text) {
     if (topN < LETTERBOXD_TOP_N_MIN || topN > LETTERBOXD_TOP_N_MAX) return null;
     if (minRated < LETTERBOXD_MIN_RATED_MIN || minRated > LETTERBOXD_MIN_RATED_MAX) return null;
     if (![5, 10, 100].includes(ratingScale)) return null;
-    const period = parsePeriodAndUndated(src, scaleTopOn, 9, yesNo);
+    const period = parsePaceAndPeriod(src, scaleTopOn, 9, yesNo);
     if (!period) return null;
     const exclude = parseExcludeSummaryList(scaleTopOn[7]);
     return normalizeLetterboxdOptions({
@@ -650,7 +679,7 @@ export function parseLetterboxdSettingsSummary(text) {
     if (topN < LETTERBOXD_TOP_N_MIN || topN > LETTERBOXD_TOP_N_MAX) return null;
     if (minRated < LETTERBOXD_MIN_RATED_MIN || minRated > LETTERBOXD_MIN_RATED_MAX) return null;
     if (![5, 10, 100].includes(ratingScale)) return null;
-    const period = parsePeriodAndUndated(src, scaleCurrent, 10, yesNo);
+    const period = parsePaceAndPeriod(src, scaleCurrent, 10, yesNo);
     if (!period) return null;
     const exclude = parseExcludeSummaryList(scaleCurrent[8]);
     const reviewsOn = yesNo(scaleCurrent[6]);
@@ -682,7 +711,7 @@ export function parseLetterboxdSettingsSummary(text) {
     if (!Number.isInteger(topN) || !Number.isInteger(minRated)) return null;
     if (topN < LETTERBOXD_TOP_N_MIN || topN > LETTERBOXD_TOP_N_MAX) return null;
     if (minRated < LETTERBOXD_MIN_RATED_MIN || minRated > LETTERBOXD_MIN_RATED_MAX) return null;
-    const period = parsePeriodAndUndated(src, legacyBoth, 10, yesNo);
+    const period = parsePaceAndPeriod(src, legacyBoth, 10, yesNo);
     if (!period) return null;
     const exclude = parseExcludeSummaryList(legacyBoth[8]);
     const reviewsOn = yesNo(legacyBoth[5]);
@@ -714,7 +743,7 @@ export function parseLetterboxdSettingsSummary(text) {
     if (!Number.isInteger(topN) || !Number.isInteger(minRated)) return null;
     if (topN < LETTERBOXD_TOP_N_MIN || topN > LETTERBOXD_TOP_N_MAX) return null;
     if (minRated < LETTERBOXD_MIN_RATED_MIN || minRated > LETTERBOXD_MIN_RATED_MAX) return null;
-    const period = parsePeriodAndUndated(src, topReviewOn, 8, yesNo);
+    const period = parsePaceAndPeriod(src, topReviewOn, 8, yesNo);
     if (!period) return null;
     const exclude = parseExcludeSummaryList(topReviewOn[6]);
     return normalizeLetterboxdOptions({
@@ -744,7 +773,7 @@ export function parseLetterboxdSettingsSummary(text) {
     if (!Number.isInteger(topN) || !Number.isInteger(minRated)) return null;
     if (topN < LETTERBOXD_TOP_N_MIN || topN > LETTERBOXD_TOP_N_MAX) return null;
     if (minRated < LETTERBOXD_MIN_RATED_MIN || minRated > LETTERBOXD_MIN_RATED_MAX) return null;
-    const period = parsePeriodAndUndated(src, current, 9, yesNo);
+    const period = parsePaceAndPeriod(src, current, 9, yesNo);
     if (!period) return null;
     const exclude = parseExcludeSummaryList(current[7]);
     const reviewsOn = yesNo(current[5]);
@@ -773,7 +802,7 @@ export function parseLetterboxdSettingsSummary(text) {
     if (!Number.isInteger(topN) || !Number.isInteger(minRated)) return null;
     if (topN < LETTERBOXD_TOP_N_MIN || topN > LETTERBOXD_TOP_N_MAX) return null;
     if (minRated < LETTERBOXD_MIN_RATED_MIN || minRated > LETTERBOXD_MIN_RATED_MAX) return null;
-    const period = parsePeriodAndUndated(src, preLikes, 6, yesNo);
+    const period = parsePaceAndPeriod(src, preLikes, 6, yesNo);
     if (!period) return null;
     const exclude = parseExcludeSummaryList(preLikes[4]);
     return normalizeLetterboxdOptions({
@@ -801,7 +830,7 @@ export function parseLetterboxdSettingsSummary(text) {
   if (!Number.isInteger(topN) || !Number.isInteger(minRated)) return null;
   if (topN < LETTERBOXD_TOP_N_MIN || topN > LETTERBOXD_TOP_N_MAX) return null;
   if (minRated < LETTERBOXD_MIN_RATED_MIN || minRated > LETTERBOXD_MIN_RATED_MAX) return null;
-  const period = parsePeriodAndUndated(src, legacy, 10, yesNo);
+  const period = parsePaceAndPeriod(src, legacy, 10, yesNo);
   if (!period) return null;
 
   return normalizeLetterboxdOptions({
@@ -827,6 +856,9 @@ export const LETTERBOXD_PASTE_SETTINGS_RETRY =
 
 export const LETTERBOXD_PASTE_SCALE_RETRY =
   "Scale must be 5, 10, or 100. Paste the Tops: … Period: paragraph. Charts have not started.";
+
+export const LETTERBOXD_PASTE_PACE_RETRY =
+  "Pace must be all, or a number of months from 2 to 120. Paste the Tops: … Period: paragraph. Charts have not started.";
 
 export function letterboxdAckText(jobId, options, source = "") {
   return (
@@ -1148,6 +1180,19 @@ export function letterboxdScaleKeyboard() {
   );
 }
 
+export function letterboxdPaceKeyboard() {
+  return withDefaultButton(
+    [[
+      button("6", "lb:pace:6"),
+      button("12", "lb:pace:12"),
+      button("24", "lb:pace:24"),
+      button("All", "lb:pace:all"),
+    ]],
+    defaultButtonLabel("", "12"),
+    "lb:pace:12",
+  );
+}
+
 export function letterboxdYesNoKeyboard(prefix, fallback = "yes") {
   const no = fallback === "no" || fallback === "нет";
   const data = no ? `${prefix}:0` : `${prefix}:1`;
@@ -1431,6 +1476,17 @@ function promptFor(step, state, now = new Date()) {
       reply_markup: letterboxdSearchKeywordsKeyboard(words.length > 0),
     };
   }
+  if (step === "pace") {
+    return {
+      text: wizardPrompt(
+        "Pace",
+        "How many months the Viewing pace chart shows, counted back from the last month with a diary entry. All shows the whole period. Tap a button, or type a number from 2 to 120.",
+        "6, 12, 24, all",
+        "12",
+      ),
+      reply_markup: letterboxdPaceKeyboard(),
+    };
+  }
   if (step === "period") {
     return {
       text: choicePrompt(
@@ -1506,6 +1562,8 @@ export function parseLetterboxdCallback(data) {
   if (raw === "lb:kw:done") return { step: "keywords", choice: "done" };
   if (raw === "lb:search:1" || raw === "lb:search:0") return { step: "search", value: raw.endsWith("1") };
   if (raw === "lb:sk:done") return { step: "search_keywords", choice: "done" };
+  match = raw.match(/^lb:pace:(6|12|24|all)$/);
+  if (match) return { step: "pace", value: normalizePace(match[1]) };
   if (raw === "lb:span") return { step: "period", choice: "full" };
   if (raw === "lb:rng") return { step: "period", choice: "custom" };
   if (raw === "lb:y:1" || raw === "lb:y:3" || raw === "lb:y:5") {
@@ -1557,6 +1615,11 @@ function parseBounded(text, min, max) {
   return n;
 }
 
+function parsePaceText(text) {
+  if (["all", "все", "всё"].includes(normReply(text))) return LETTERBOXD_PACE_ALL;
+  return parseBounded(text, LETTERBOXD_PACE_MIN, LETTERBOXD_PACE_MAX);
+}
+
 function go(state, step, now = new Date()) {
   return { state: { ...state, step }, messages: [promptFor(step, { ...state, step }, now)] };
 }
@@ -1601,6 +1664,9 @@ export function advanceLetterboxdWizard(state, input, now = new Date()) {
     }
     if (letterboxdSettingsSummaryHasInvalidScale(input.text)) {
       return retry(state, LETTERBOXD_PASTE_SCALE_RETRY, now);
+    }
+    if (letterboxdSettingsSummaryHasInvalidPace(input.text)) {
+      return retry(state, LETTERBOXD_PASTE_PACE_RETRY, now);
     }
     const parsed = parseLetterboxdSettingsSummary(input.text);
     if (!parsed) return retry(state, LETTERBOXD_PASTE_SETTINGS_RETRY, now);
@@ -1737,7 +1803,7 @@ export function advanceLetterboxdWizard(state, input, now = new Date()) {
     const value = kind === "callback" ? input.value : parseYesNoText(input.text);
     if (value == null) return retry(state, "Need yes or no. The report has not started.");
     if (!value) {
-      return go({ ...state, searchKeywords: [] }, "period", now);
+      return go({ ...state, searchKeywords: [] }, "pace", now);
     }
     return go({ ...state, searchKeywords: normalizeSearchKeywords(state.searchKeywords) }, "search_keywords", now);
   }
@@ -1748,7 +1814,7 @@ export function advanceLetterboxdWizard(state, input, now = new Date()) {
     if (done) {
       return go(
         { ...state, searchKeywords: normalizeSearchKeywords(state.searchKeywords) },
-        "period",
+        "pace",
         now,
       );
     }
@@ -1779,6 +1845,13 @@ export function advanceLetterboxdWizard(state, input, now = new Date()) {
       return retry(state, "That search keyword is already on the list. Send another, or tap Done.", now);
     }
     return go({ ...state, searchKeywords: next }, "search_keywords", now);
+  }
+  if (step === "pace") {
+    const value = kind === "callback" ? input.value : parsePaceText(input.text);
+    if (value == null) {
+      return retry(state, "Need a number of months from 2 to 120, or \"all\". Buttons: 6, 12, 24, All. The report has not started.");
+    }
+    return go({ ...state, pace: value }, "period", now);
   }
   if (step === "period") {
     const choice = kind === "callback" ? input.choice : parsePeriodText(input.text);
@@ -1852,6 +1925,9 @@ export function buildLetterboxdDispatch({ repo, workflow, ref, jobId, chatId, fi
         show_reviews: opts.showReviews ? "true" : "false",
         show_top_review: opts.showTopReview ? "true" : "false",
         rating_scale: String(opts.ratingScale),
+        // GitHub refuses an input that the workflow on that ref does not have. Left out for the
+        // default, so that most runs start even when this Worker is newer than letterboxd.yml.
+        ...(opts.pace === LETTERBOXD_PACE_DEFAULT ? {} : { pace: String(opts.pace) }),
         include_usa: opts.includeUSA ? "true" : "false",
         include_english: opts.includeEnglish ? "true" : "false",
         include_drama: opts.includeDrama ? "true" : "false",

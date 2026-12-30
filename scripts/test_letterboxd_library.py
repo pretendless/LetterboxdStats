@@ -179,7 +179,7 @@ def test_every_chart_matches_the_export():
     path = rebuilt(db)
     customized = {
         "LETTERBOXD_TOP_N": "5", "LETTERBOXD_MIN_RATED": "2", "LETTERBOXD_INCLUDE_REWATCH_IN_AVERAGES": "true",
-        "LETTERBOXD_RATING_SCALE": "10", "LETTERBOXD_DATE_FROM": "2024-06-01", "LETTERBOXD_DATE_TO": "2026-11-30",
+        "LETTERBOXD_RATING_SCALE": "10", "LETTERBOXD_PACE": "all", "LETTERBOXD_DATE_FROM": "2024-06-01", "LETTERBOXD_DATE_TO": "2026-11-30",
         "LETTERBOXD_INCLUDE_UNDATED": "true", "LETTERBOXD_INCLUDE_DRAMA": "false",
         "LETTERBOXD_SEARCH_KEYWORDS": json.dumps(["Actor 1", "1984", "france"]),
     }

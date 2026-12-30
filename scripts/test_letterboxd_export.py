@@ -22,6 +22,7 @@ from letterboxd_calendar_charts import (
     watch_time_grain,
     main as cal_main,
 )
+from letterboxd_capture import capturing, tag_of
 from letterboxd_export import (
     latest_rated_union,
     liked_film_keys,
@@ -195,6 +196,100 @@ def test_viewing_pace_is_monthly_not_yearly() -> None:
     assert path.is_file() and path.stat().st_size > 0
 
 
+def _watches(*days: str) -> pd.DataFrame:
+    rows = [{"Name": f"Film {n}", "Year": 2000, "Rating": 4.0, "Watched Date": day} for n, day in enumerate(days)]
+    diary = pd.DataFrame(rows)
+    diary["Watched Date"] = pd.to_datetime(diary["Watched Date"])
+    return diary
+
+
+def test_viewing_pace_shows_the_last_months() -> None:
+    # 24 films a month in 2023, then one in Feb 2025, two in Dec 2025, one in Jan 2026.
+    old = [f"2023-{month:02d}-{day:02d}" for month in range(1, 13) for day in range(1, 25)]
+    diary = _watches(*old, "2025-02-01", "2025-12-30", "2025-12-31", "2026-01-31")
+    period = {"span_start": "2023-01-01", "span_end": "2026-12-31"}
+
+    year = viewing_pace_stats(diary, months=12, **period)
+    assert year["periods"] == [f"2025-{month:02d}" for month in range(2, 13)] + ["2026-01"]
+    assert year["counts"] == [1, *[0] * 9, 2, 1]
+    assert year["films_per_month"] == round(4 / 12, 1)
+    assert year["title"] == "Viewing pace by month — last 12 months"
+
+    # A window can start with months without views when the history is older.
+    half = viewing_pace_stats(diary, months=6, **period)
+    assert (half["periods"][0], half["counts"]) == ("2025-08", [0, 0, 0, 0, 2, 1])
+    assert half["films_per_month"] == 0.5
+    assert half["title"] == "Viewing pace by month — last 6 months"
+
+    # All: the whole period, empty edges too, and no number of months in the title.
+    whole = viewing_pace_stats(diary, months=None, **period)
+    assert (whole["periods"][0], whole["periods"][-1], whole["span_months"]) == ("2023-01", "2026-12", 48)
+    assert whole["films_per_month"] == round(len(diary) / 48, 1)
+    assert whole["title"] == "Viewing pace by month"
+
+    # Less history than the window: from the first month with an entry, not from the period's start.
+    short = viewing_pace_stats(_watches("2025-03-31", "2025-05-01"), months=12, span_start="2025-01-01", span_end="2025-12-31")
+    assert (short["periods"], short["counts"]) == (["2025-03", "2025-04", "2025-05"], [1, 0, 1])
+    assert short["title"] == "Viewing pace by month"
+
+    # The daily chart of a short period stays as it is.
+    daily = {"grain": "day", "span_start": "2025-12-30", "span_end": "2026-01-31"}
+    days = _watches("2025-12-30", "2025-12-31", "2026-01-31")
+    assert viewing_pace_stats(days, months=2, **daily) == viewing_pace_stats(days, **daily)
+    assert viewing_pace_stats(days, **daily)["title"] == "Viewing pace by day"
+
+
+def test_viewing_pace_picture_and_caption_follow_the_setting(tmp: Path) -> None:
+    export = tmp / "pace.zip"
+    # One film a month for 15 months, then ten in each of the last 15.
+    months = [f"{2024 + n // 12}-{n % 12 + 1:02d}" for n in range(30)]
+    days = [f"{month}-{day:02d}" for n, month in enumerate(months) for day in range(1, 2 if n < 15 else 11)]
+    rows = [f"{day},Film {n},2000,https://boxd.it/{n},4,,,{day}" for n, day in enumerate(days)]
+    with zipfile.ZipFile(export, "w") as archive:
+        archive.writestr("diary.csv", "Date,Name,Year,Letterboxd URI,Rating,Rewatch,Tags,Watched Date\n" + "\n".join(rows))
+
+    def run(pace: str | None):
+        seen = {}
+
+        def keep(fig, path, _options) -> None:
+            if Path(path).name == "viewing_pace.png":
+                ax = fig.axes[0]
+                line = next(a for a in ax.lines if tag_of(a).part == "line")
+                seen["keys"] = list(tag_of(line).key)
+                seen["title"] = ax.get_title()
+                seen["mean"] = ax.get_legend().get_texts()[0].get_text()
+                seen["mean at"] = next(a for a in ax.lines if tag_of(a).part == "mean").get_ydata()[0]
+
+        os.environ.pop("LETTERBOXD_PACE", None)
+        if pace is not None:
+            os.environ["LETTERBOXD_PACE"] = pace
+        try:
+            with capturing(keep):
+                assert cal_main([str(export)]) == 0
+        finally:
+            os.environ.pop("LETTERBOXD_PACE", None)
+        summary = json.loads(Path("diary_summary.json").read_text(encoding="utf-8"))
+        assert summary["viewing_pace_title"] == seen["title"]
+        assert summary["films_per_month"] == 5.5  # the report's own number covers the whole period
+        return seen
+
+    # An older Worker sends no input: the workflow passes its default, a local run passes nothing.
+    for pace, shown, title in (
+        (None, months[-12:], "Viewing pace by month — last 12 months"),
+        ("", months[-12:], "Viewing pace by month — last 12 months"),
+        ("12", months[-12:], "Viewing pace by month — last 12 months"),
+        ("6", months[-6:], "Viewing pace by month — last 6 months"),
+    ):
+        assert run(pace) == {"keys": shown, "title": title, "mean": "mean 10.0/mo", "mean at": 10.0}
+    assert run("24") == {
+        "keys": months[-24:],
+        "title": "Viewing pace by month — last 24 months",
+        "mean": "mean 6.6/mo",
+        "mean at": 6.6,
+    }
+    assert run("all") == {"keys": months, "title": "Viewing pace by month", "mean": "mean 5.5/mo", "mean at": 5.5}
+
+
 def test_peak_viewing_day_from_diary() -> None:
     """Peak day = calendar date with most diary Watched Date rows."""
     diary = pd.DataFrame(
@@ -323,6 +418,9 @@ def test_rewatch_in_averages_mean_and_unique_threshold() -> None:
     assert scale_100.rating_scale == 100
     scale_5 = read_chart_options({"LETTERBOXD_RATING_SCALE": "5"})
     assert scale_5.rating_scale == 5
+    pace = {raw: read_chart_options({"LETTERBOXD_PACE": raw}).pace_months for raw in ("6", "24", "all", " ALL ", "", "x", "6.5", "1", "9999")}
+    assert pace == {"6": 6, "24": 24, "all": None, " ALL ": None, "": 12, "x": 12, "6.5": 12, "1": 2, "9999": 120}
+    assert opts_off.pace_months == 12
     # Legacy env: yes → 10, no → 5.
     ten_on = read_chart_options({"LETTERBOXD_TEN_POINT_DISPLAY": "true"})
     assert ten_on.rating_scale == 10
@@ -815,6 +913,8 @@ def main() -> int:
         test_union_and_diary_wins(tmp)
         test_watch_year_avg_uses_each_diary_rating()
         test_viewing_pace_is_monthly_not_yearly()
+        test_viewing_pace_shows_the_last_months()
+        test_viewing_pace_picture_and_caption_follow_the_setting(tmp)
         test_peak_viewing_day_from_diary()
         test_diary_latest_beats_older_diary_and_ratings_csv()
         test_rewatch_in_averages_mean_and_unique_threshold()

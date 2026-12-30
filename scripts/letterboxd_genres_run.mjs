@@ -49,7 +49,8 @@ export function calendarCaptions(summary) {
     ...CALENDAR_CAPTIONS,
     "views_by_year.png": `Film watches ${phrase}`,
     "average_rating_by_year.png": `Average rating ${phrase}`,
-    "viewing_pace.png": grain === "day" ? "Viewing pace by day" : "Viewing pace by month",
+    "viewing_pace.png":
+      (summary && summary.viewing_pace_title) || (grain === "day" ? "Viewing pace by day" : "Viewing pace by month"),
   };
 }
 

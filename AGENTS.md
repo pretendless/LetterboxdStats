@@ -179,6 +179,16 @@ Wizard / Actions / `ChartOptions.show_top_review` (env `LETTERBOXD_SHOW_TOP_REVI
 
 Wizard / Actions / `ChartOptions.rating_scale` (env `LETTERBOXD_RATING_SCALE`). Choices **5**, **10**, **100**; default **5**. Wizard step is 2nd after Tops (Tops → Scale → Threshold → …). Every **displayed** rating / average number is `value × (scale/5)` on full-precision 0.5–5 means (never round-then-scale). After scaling, round by first match: scale ≥ 100 → integer; scale > 10 → 1dp; scale < 5 → 3dp; else (5–10) → 2dp. Tips/HTML/axes use that consistently. Internal ratings stay Letterboxd 0.5–5 for color mapping, ranking, thresholds, and fractional steps. Top review ★/½ stay on the 5-point value. Counts, ♥/≡, percentages, ranks, years are not scaled. Settings summary: `Scale: 5|10|100` (second after `Tops:`). Paste accepts it; legacy `10-point ratings: yes/no` maps yes→10, no→5 (missing legacy → 5).
 
+## Viewing pace window
+
+Wizard / Actions input `pace` / `ChartOptions.pace_months` (env `LETTERBOXD_PACE`). A whole number of months from **2** to **120**, or `all`; default **12**. Python keeps `all` as `None`. Wizard step `pace` sits between Search (keywords) and Period, for a ZIP and for `/charts`. Buttons 6 / 12 / 24 / All.
+
+- Only `viewing_pace.png` by month uses it. The window is the last N calendar months up to the latest month with a dated diary entry in the period, with 0 for empty months. A shorter history starts at its first month with an entry. `all` keeps the whole period, empty edges included. The daily chart (period up to 45 days) ignores it.
+- The mean and the title cover the months shown. The title says “last N months” only when N months are shown. `viewing_pace_stats` makes the title, and the photo caption reads it from `viewing_pace_title` in `diary_summary.json`. `films_per_month` in the text report stays the mean of the whole period.
+- Point keys stay `YYYY-MM`, so a month keeps its name when the window slides.
+- Settings summary: `Pace: 12.` or `Pace: all.` right before `Period:`. Paste without it → 12. Read the field only there: the text report has a `Pace:` line of its own.
+- The Worker leaves the input out when it is 12, so change that default in `letterboxd_options.py`, `letterboxd.yml` and `vm/letterboxd_genres.js` together. GitHub refuses a dispatch with an input the workflow does not have: merge a new input first, then run **Deploy worker**. GitHub allows 25 inputs; `letterboxd.yml` has 21.
+
 ## Single-message wizard
 
 Customize / mode / step prompts edit **one** Telegram message in place (`editMessageText` + reply markup). Do not send a new bubble per step. Final “ZIP received. Building charts…” + settings summary may edit that same message (preferred) or stay a new message; prefer not leaving a trail of step bubbles. Copyable summary uses short labels (`Rewatches:`, `Exclude:`, `Search:`); paste accepts legacy `Rewatches in averages:`. The Tops…Period (+ optional No diary date) block is HTML `<pre>…</pre>` for tap-copy; the paste-settings footnote is `<i>…</i>` outside that block; `id:` stays outside. Same HTML `parse_mode` as wizard `<b>` prompts.

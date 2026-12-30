@@ -12,7 +12,7 @@ export const DESCRIPTION =
   "\n" +
   "/start, then the ZIP. Default, Customize, or paste settings. Customize edits one message: tops 1–100, " +
   "scale 5/10/100, threshold, rewatches in averages, likes (♥), reviews (≡), Top review, " +
-  "Exclude on count tops, Search keywords, watch period. /stop leaves the questions. " +
+  "Exclude on count tops, Search keywords, Pace months, watch period. /stop leaves the questions. " +
   "A started chart run stops too.\n" +
   "\n" +
   "Author:\n" +
