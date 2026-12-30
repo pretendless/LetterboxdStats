@@ -260,6 +260,7 @@ async function actions({ times = {}, signal, tunnel = async (port) => ({ url: `h
   assert.equal(claim.status, 200);
   return runJob({
     job: claim.body,
+    jobId,
     key: SESSION_KEY,
     worker: api,
     telegram: telegramApi({ token: "bot-token", base: tg.url }),
@@ -479,6 +480,35 @@ test("an unopened link and an unfinished sign-in save nothing", browserTest, asy
   await win.type("ann");
   assert.equal(await done, "login_timeout");
   assert.equal(worker.store.has(accountSessionKey(ANN)), false);
+});
+
+test("claim omits the job id, and the relay still receives the workflow job id", browserTest, async () => {
+  await worker.say(ANN, "/login");
+  const jobId = worker.jobs.at(-1);
+  const api = workerApi({ base: worker.url, secret: SECRET, jobId });
+  const claim = await api("claim", { run_id: "123" });
+  assert.equal(claim.status, 200);
+  assert.equal(claim.body.id, undefined);
+  assert.deepEqual(Object.keys(claim.body).sort(), ["chat_id", "mode"]);
+
+  let seen;
+  const tunnel = async (port, _dir, options) => {
+    seen = options.jobId;
+    return { url: `http://127.0.0.1:${port}`, close() {} };
+  };
+  const done = runJob({
+    job: claim.body,
+    jobId,
+    key: SESSION_KEY,
+    worker: api,
+    telegram: telegramApi({ token: "bot-token", base: tg.url }),
+    site: site.url,
+    chrome: CHROME,
+    tunnel,
+    times: { ...TIMES, openMs: 500 },
+  });
+  assert.equal(await done, "link_unused");
+  assert.equal(seen, jobId);
 });
 
 test("no link is sent for a window nobody can reach, and the owner is told", browserTest, async () => {

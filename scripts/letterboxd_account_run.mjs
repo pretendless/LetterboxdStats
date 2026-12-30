@@ -266,13 +266,14 @@ async function exportWithSession(ctx) {
 /** Run a claimed job to its end and report the outcome to the Worker. Returns the outcome word. */
 export async function runJob({
   job, key, worker, telegram, site = SITE, chrome, tunnel = openRelay, times = {}, signal,
-  workerUrl = "", accountSecret = "",
+  workerUrl = "", accountSecret = "", jobId = "",
 }) {
   assertSessionKey(key);
   const workDir = mkdtempSync(join(tmpdir(), "lebxd-"));
   const ctx = {
     job, key, worker, telegram, site, workDir, tunnel, signal,
-    relay: { workerUrl, secret: accountSecret, jobId: job.id },
+    // Claim returns mode and chat_id only. The relay must use the workflow job id.
+    relay: { workerUrl, secret: accountSecret, jobId },
     host: new URL(site).hostname,
     times: { ...DEFAULT_TIMES, ...times },
     cleanups: [],
@@ -354,6 +355,7 @@ async function main(command) {
     for (const name of ["SIGINT", "SIGTERM"]) process.once(name, () => stop.abort());
     const result = await runJob({
       job,
+      jobId,
       key: required("LEBXD_SESSION_KEY"),
       worker,
       telegram: telegramApi({ token: required("LEBXDBOT_TOKEN") }),
