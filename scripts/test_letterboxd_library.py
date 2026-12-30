@@ -27,6 +27,7 @@ SCRIPTS = Path(__file__).resolve().parent
 OWNER_ENV = {**ENV, "CHAT_ID": ANN}
 
 # Runs a chart script with TMDB answered from the title alone. FAKE_TMDB picks a failure.
+# FAKE_TMDB_LOG is a file that gets one line per request.
 FAKE_TMDB = r'''
 import io, os, runpy, sys, urllib.error, urllib.parse, urllib.request, json, zlib
 sys.path.insert(0, os.environ["SCRIPTS"])
@@ -42,6 +43,9 @@ def urlopen(request, timeout=None):
     url = urllib.parse.urlsplit(request.full_url)
     assert url.netloc == "api.themoviedb.org", url.netloc
     query = dict(urllib.parse.parse_qsl(url.query))
+    if os.environ.get("FAKE_TMDB_LOG"):
+        with open(os.environ["FAKE_TMDB_LOG"], "a") as log:
+            log.write(url.path + " " + query.get("query", "") + "\n")
     if url.path.endswith("/search/movie"):
         title = query["query"]
         seed = zlib.crc32((title + query.get("year", "")).encode())
@@ -50,12 +54,18 @@ def urlopen(request, timeout=None):
             raise urllib.error.HTTPError(request.full_url, 404, title, {}, None)
         if mode == "network":
             raise urllib.error.URLError(request.full_url)
+        if mode == "some" and seed % 5 == 0:
+            raise urllib.error.URLError(request.full_url)
+        if mode == "odd answer":
+            return io.BytesIO(b'{"status_message": "try later"}')
         if mode == "value":
             raise ValueError("bad answer for " + title)
         found = [] if seed % 11 == 0 else [{"id": seed, "title": title, "release_date": query.get("year", "")}]
         body = {"results": found}
     else:
         seed = int(url.path.rsplit("/", 1)[1])
+        if mode == "some" and seed % 5 == 1:
+            raise urllib.error.HTTPError(request.full_url, 503, titles[seed], {}, None)
         body = {
             "title": titles[seed], "original_language": ["en", "fr", "ja"][seed % 3],
             "genres": pick(["Drama", "Comedy", "Horror", "Western"], seed, 1 + seed % 2),
@@ -64,10 +74,17 @@ def urlopen(request, timeout=None):
             "credits": {"crew": [{"job": "Director", **p} for p in pick(["Ann D", "Bob D", "Cy D"], seed, 1)],
                         "cast": pick(["Actor 1", "Actor 2", "Actor 3", "Actor 4"], seed, 3)},
         }
+        if mode == "no credits":
+            del body["credits"]
     return io.BytesIO(json.dumps(body).encode())
 
 urllib.request.urlopen = urlopen
 sys.argv = sys.argv[1:]
+if mode == "crash":  # after TMDB, before the first chart is written
+    import letterboxd_palette
+    def save_dark_figure(*args, **kwargs):
+        raise ValueError("Secret Title")
+    letterboxd_palette.save_dark_figure = save_dark_figure
 runpy.run_path(sys.argv[0], run_name="__main__")
 '''
 

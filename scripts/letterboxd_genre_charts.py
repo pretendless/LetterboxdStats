@@ -7,6 +7,9 @@ Usage:
   2) Set TMDB_BEARER_TOKEN in your environment (TMDB Settings -> API).
   3) Run: python letterboxd_genre_charts.py path/to/letterboxd-export.zip
 
+In the chart job, letterboxd_film_cache.py brings the films of earlier runs from Cloudflare D1 and
+saves the new ones. Without it every film is asked for, as in a local run.
+
 Optional Telegram progress (chart job): LEBXDBOT_TOKEN + CHAT_ID.
 Edits one message "Loading TMDB details: N/total…" during enrichment; does not print tokens.
 
@@ -37,6 +40,7 @@ import pandas as pd
 import matplotlib.pyplot as plt
 import numpy as np
 
+from letterboxd_film_cache import CAST_TOP_BILLED, keep_new, saved_films  # noqa: E402
 from letterboxd_export import (  # noqa: E402
     film_name_year_key,
     liked_film_keys,
@@ -96,7 +100,6 @@ PROGRESS_EVERY = max(1, int(os.getenv("LETTERBOXD_PROGRESS_EVERY", "25") or "25"
 PROGRESS_MIN_SEC = max(5.0, float(os.getenv("LETTERBOXD_PROGRESS_MIN_SEC", "45") or "45"))
 # Director, actor, and studio watch charts use the wizard threshold (min_rated)
 # as their hit floor.
-CAST_TOP_BILLED = max(1, int(os.getenv("LETTERBOXD_CAST_TOP", "5") or "5"))
 
 
 def format_genre_progress(done, total):
@@ -229,6 +232,9 @@ def public_error(err):
     return type(err).__name__
 
 
+REQUESTS = Counter()  # every request sent to TMDB, repeats included
+
+
 def request_json(url):
     req = urllib.request.Request(url, headers={
         "Authorization": f"Bearer {TOKEN}",
@@ -236,6 +242,7 @@ def request_json(url):
         "User-Agent": "LetterboxdGenreCharts/1.0"
     })
     for attempt in range(5):
+        REQUESTS["sent"] += 1
         try:
             with urllib.request.urlopen(req, timeout=30) as resp:
                 return json.loads(resp.read().decode("utf-8"))
@@ -267,6 +274,13 @@ def empty_tmdb_entry():
         "cast": [],
         "deep": True,
     }
+
+
+def has_every_part(details):
+    """False when TMDB left a part out of its answer, so the film is asked for again next time."""
+    credits = details.get("credits") or {}
+    parts = [details.get(f) for f in ("genres", "production_countries", "production_companies")]
+    return all(isinstance(part, list) for part in (*parts, credits.get("cast"), credits.get("crew")))
 
 
 def extract_deep_fields(details):
@@ -306,7 +320,8 @@ def extract_deep_fields(details):
         "original_language": original_language,
         "directors": directors_unique,
         "cast": cast,
-        "deep": True,
+        "cast_top": CAST_TOP_BILLED,
+        "deep": has_every_part(details),
     }
 
 
@@ -329,61 +344,55 @@ def fetch_movie_deep(tmdb_id):
     return request_json(url)
 
 
-def find_tmdb(name, year, cache):
+def find_tmdb(name, year, cache, keep=None):
+    """The film from the cache, else from TMDB: a search, then its details with credits.
+
+    keep(key, film) gets every full answer, film None when TMDB has no such film. A failed
+    request raises and leaves no trace in the cache, because it does not mean "not found".
+    """
     key = f"{name}|||{int(year) if pd.notna(year) else ''}"
     existing = cache.get(key)
     if existing is not None and not cache_needs_deep(existing):
         return existing
 
-    # Upgrade legacy cache: same tmdb_id, fetch deep fields only.
-    if existing and existing.get("tmdb_id") and cache_needs_deep(existing):
-        try:
-            details = fetch_movie_deep(existing["tmdb_id"])
-            deep = extract_deep_fields(details)
-            out = {**existing, **deep, "tmdb_id": existing["tmdb_id"]}
-            if not out.get("genres"):
-                out["genres"] = existing.get("genres") or deep.get("genres") or []
-            cache[key] = out
-            time.sleep(0.12)
-            return out
-        except Exception as e:
-            print(f"TMDB details failed for one film: {public_error(e)}")
-            existing = {**existing, "deep": True}
-            existing.setdefault("countries", [])
-            existing.setdefault("companies", [])
-            existing.setdefault("original_language", "")
-            existing.setdefault("directors", [])
-            existing.setdefault("cast", [])
-            cache[key] = existing
-            return existing
+    if existing and existing.get("tmdb_id"):
+        # The id is known and only the details are missing.
+        found = {"id": existing["tmdb_id"], "title": existing.get("tmdb_title") or ""}
+    else:
+        params = {"query": name, "include_adult": "true"}
+        if pd.notna(year):
+            params["year"] = int(year)
+        data = request_json(BASE + "/search/movie?" + urllib.parse.urlencode(params))
+        results = data.get("results")
+        if not isinstance(results, list):
+            raise ValueError("TMDB search answer has no result list")
+        if not results:
+            cache[key] = empty_tmdb_entry()
+            if keep:
+                keep(key, None)
+            return cache[key]
 
-    params = {"query": name, "include_adult": "true"}
-    if pd.notna(year):
-        params["year"] = int(year)
-    url = BASE + "/search/movie?" + urllib.parse.urlencode(params)
-    data = request_json(url)
-    results = data.get("results", [])
-    if not results:
-        cache[key] = empty_tmdb_entry()
-        return cache[key]
+        target_year = int(year) if pd.notna(year) else None
 
-    target_year = int(year) if pd.notna(year) else None
-    # Prefer exact year; then closest year; then most popular result.
-    def score(r):
-        ry = year_of_release(r)
-        exact = 1 if target_year is not None and ry == target_year else 0
-        distance = abs(ry - target_year) if target_year is not None and ry is not None else 9999
-        return (exact, -distance, r.get("popularity", 0))
+        # Prefer exact year; then closest year; then most popular result.
+        def score(r):
+            ry = year_of_release(r)
+            exact = 1 if target_year is not None and ry == target_year else 0
+            distance = abs(ry - target_year) if target_year is not None and ry is not None else 9999
+            return (exact, -distance, r.get("popularity", 0))
 
-    best = max(results, key=score)
-    details = fetch_movie_deep(best["id"])
-    deep = extract_deep_fields(details)
+        found = max(results, key=score)
+
+    film = extract_deep_fields(fetch_movie_deep(found["id"]))
     out = {
-        "tmdb_id": best["id"],
-        **deep,
-        "tmdb_title": deep.get("tmdb_title") or best.get("title", ""),
+        "tmdb_id": found["id"],
+        **film,
+        "tmdb_title": film["tmdb_title"] or found.get("title") or "",
+        "genres": film["genres"] or (existing or {}).get("genres") or [],
     }
     cache[key] = out
+    if keep and out["deep"]:
+        keep(key, out)
     time.sleep(0.12)
     return out
 
@@ -1389,6 +1398,8 @@ def main():
         print("No diary entries with a watch date in the selected range.", file=sys.stderr)
         sys.exit(2)
     cache = json.loads(CACHE_PATH.read_text(encoding="utf-8")) if CACHE_PATH.exists() else {}
+    for key, film in saved_films(os.environ).items():
+        cache[key] = film or empty_tmdb_entry()
     # Enrich unique titles across diary ∪ watched.
     films = catalog[["Name", "Year"]].drop_duplicates().reset_index(drop=True)
     total = len(films)
@@ -1400,6 +1411,8 @@ def main():
     progress.update(0, total, force=True)
     done = 0
     resolved = 0
+    from_cache = failed = 0
+    unsaved = False
     for i, row in films.iterrows():
         name, year = row["Name"], row["Year"]
         if not name:
@@ -1407,11 +1420,14 @@ def main():
         key = f"{name}|||{int(year) if pd.notna(year) else ''}"
         try:
             # Always call: fills new titles and upgrades legacy genre-only cache.
-            find_tmdb(name, year, cache)
+            before = REQUESTS["sent"]
+            find_tmdb(name, year, cache, keep=lambda *film: keep_new(os.environ, *film))
+            asked = REQUESTS["sent"] > before
+            from_cache += not asked
+            unsaved = unsaved or asked
         except Exception as e:
             print(f"TMDB lookup failed for one film: {public_error(e)}")
-            if key not in cache:
-                cache[key] = empty_tmdb_entry()
+            failed += 1
         done += 1
         entry = cache.get(key) or {}
         if entry.get("genres"):
@@ -1419,10 +1435,18 @@ def main():
         # Progress: unique titles looked up so far / total (Telegram edits one message).
         progress.update(done, total, force=(done >= total))
         if done % 25 == 0:
-            save_cache(cache)
+            if unsaved:
+                save_cache(cache)
+                unsaved = False
             print(f"  {done}/{total} (with genres {resolved})")
     save_cache(cache)
     progress.update(done, total, force=True)
+    # ::notice:: also puts the line on the run page. Counts only: the log is public.
+    print(
+        f"{'::notice::' if os.getenv('GITHUB_ACTIONS') else ''}TMDB cache: {from_cache} of {done} films from the cache, "
+        f"{done - from_cache - failed} fetched, {failed} failed. TMDB requests: {REQUESTS['sent']}",
+        flush=True,
+    )
 
     diary = _attach_tmdb_columns(diary, cache)
     catalog = _attach_tmdb_columns(catalog, cache)
