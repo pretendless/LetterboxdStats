@@ -14,6 +14,7 @@ import os
 import re
 import sqlite3
 import subprocess
+import time
 import zipfile
 from pathlib import Path
 
@@ -188,6 +189,7 @@ def test_every_case_of_an_owner():
     assert names(third.after) - names(third.before) == {"Secret New Film"}
 
     # Nothing new, then no answer from the feed: both libraries are the same.
+    time.sleep(1)  # Checks are timed in whole seconds, and a second one within a second is ignored.
     fourth = Run(db)
     assert fourth.before == fourth.after == third.after
     [checked] = db.con.execute("SELECT checked_at FROM owner_feed").fetchone()
