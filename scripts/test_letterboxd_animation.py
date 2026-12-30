@@ -152,10 +152,8 @@ def line_color(morph) -> np.ndarray:
 def test_a_window_of_months_slides():
     """The Pace setting says how many months the charts show. The animation takes them from the charts."""
     before = YEAR * 3
-    for size in (2, 6, 12, 24):
+    for size in (13, 24):  # up to 12 months are shown by week
         for added, changed in (([9], 0), ([5, 0, 9, 4], 1)):  # the second one also adds films to December
-            if len(added) > 1 and size < 6:
-                continue
             new = len(added) - changed
             after = [*before[:-1], *added] if changed else [*before, *added]
             morph = Morph(pace("2025-12", before, size), pace(f"2026-{new:02d}", after, size), DATES)
@@ -186,15 +184,15 @@ def test_a_window_of_months_slides():
 
 
 def test_a_window_that_stays_jumps_or_grows():
-    morph = Morph(pace("2025-12", YEAR, 6), pace("2025-12", YEAR[:-1] + [5], 6), DATES)
+    morph = Morph(pace("2025-12", YEAR * 2, 18), pace("2025-12", [*YEAR, *YEAR[:-1], 5], 18), DATES)
     assert morph.change == Change(1, 0, 0) and not morph.sliding
     assert [text for text, _ in morph.mark((0, "2025-12"))] == ["+2"]
-    morph = Morph(pace("2025-12", YEAR, 12), pace("2027-06", YEAR + [0] * 6 + YEAR[::-1], 12), DATES)
-    assert morph.change == Change(0, 12, 12) and not morph.sliding
+    morph = Morph(pace("2025-12", YEAR * 2, 13), pace("2027-06", YEAR * 2 + [0] * 5 + YEAR[::-1] + [2], 13), DATES)
+    assert morph.change == Change(0, 13, 13) and not morph.sliding
     morph.frame(0.5)
     assert not line_color(morph).any(), "the old line is gone before the new one comes"
     # All months, or a diary shorter than the window: nothing leaves. The title may get its number of months.
-    for months, window in ((YEAR * 5, None), (YEAR[-5:], 12), (YEAR[-11:], 12)):
+    for months, window in ((YEAR * 5, None), (YEAR + YEAR[-5:], 24), (YEAR + YEAR[-11:], 24)):
         morph = Morph(pace("2025-12", months, window), pace("2026-01", [*months, 2], window), DATES)
         assert morph.change == Change(0, 1, 0) and not morph.sliding
         check_ends(morph, window)
@@ -273,8 +271,8 @@ def test_different_steps_are_not_compared():
 
 
 def test_no_pace_chart_before_or_after():
-    """A window with one month has no chart. The caller goes through the later charts, so only the earlier one can be missing."""
-    assert pace("2025-12", [3], 12) is None and pace("2025-12", [3], None) is None
+    """Films on one day only make no chart. The caller goes through the later charts, so only the earlier one can be missing."""
+    assert pace("2025-12", [1], 12) is None and pace("2025-12", [1], None) is None
     with TemporaryDirectory() as folder:
         path = Path(folder) / "out.mp4"
         assert animate(None, pace("2026-01", [3, 2], 12), DATES, path) is None
