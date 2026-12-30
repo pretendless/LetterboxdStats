@@ -161,6 +161,10 @@ Watch-year stacks: dated years alone feed `categorical_positions` via `watch_yea
 
 - Every artist that can move between two pictures of a chart has a name from `tag` in `scripts/letterboxd_capture.py`: a part and a key such as a year, a genre or `Name|||Year`. Give one to every new bar, point, label and panel row. The key must not depend on the other rows or on a shortened label. `test_letterboxd_capture.py` fails when a name is missing or used twice.
 - `save_dark_figure` calls the hook of `capturing` after the picture is written. Every chart must be saved through it. Naming and capturing must not change a byte of the PNG.
+- `scripts/letterboxd_animation.py` turns two captured pictures of a chart into an MP4. The bot does not use it yet. It knows parts, not charts: do not add code for one chart, name the parts instead. `test_every_chart_is_redrawn_whole` fails when a chart draws something that it cannot redraw.
+- A line chart with a window slides when points left at its start and came at its end. The window is read from the two pictures: never put a number of months there. Two charts with different steps (days, weeks, months) are not compared and give no animation. The step comes from the keys, which must be `YYYY-MM` or `YYYY-MM-DD`, in order, with no gaps.
+- A chart with the same rows, points and lists gives no animation, even when its colors differ.
+- A `Picture` holds film titles and review text. Never print it, put it in an artifact, or keep it after the run.
 - Rows with equal values need an order of their own, such as by name. The row order of an export is not one: it changes between exports.
 
 ## Rewatch averages toggle

@@ -270,6 +270,12 @@ Names of the moving parts of every chart, the capture hook, and the order of equ
 python3 scripts/test_letterboxd_capture.py
 ```
 
+Chart animation: redrawing every chart from its parts, moving rows, sliding days, weeks and months, and the MP4 (about two minutes, needs ffmpeg):
+
+```bash
+python3 scripts/test_letterboxd_animation.py
+```
+
 Film cache: chart runs with and without it, against a local server and a fake TMDB (about three minutes):
 
 ```bash
