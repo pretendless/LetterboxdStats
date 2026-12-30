@@ -168,10 +168,9 @@ GitHub Actions secrets on this repository:
 | `LEBXDBOT_TOKEN` | Chart workflow `letterboxd.yml` (download the ZIP and send the PNGs) |
 | `WEBHOOK_SECRET` | **Set webhook** |
 | `TMDB_BEARER_TOKEN` | Chart workflow (TMDB Read Access Token, not an API key) |
-| `CLOUDFLARE_API_TOKEN` | **Deploy worker** |
-| `CLOUDFLARE_ACCOUNT_ID` | **Deploy worker**, chart workflow and **Library history** (comparison) |
+| `CLOUDFLARE_API_TOKEN` | **Deploy worker**, **Library history** and the owners' comparison step. Needs Account → D1 → Edit besides the deploy permissions |
+| `CLOUDFLARE_ACCOUNT_ID` | **Deploy worker**, **Library history** and the owners' comparison step |
 | `LETTERBOXD_OWNER_IDS` | Chart workflow: Telegram ids that get the export comparison, comma-separated. A secret, not a variable |
-| `LETTERBOXD_D1_TOKEN` | Chart workflow and **Library history**: Cloudflare token with D1 edit only |
 
 Cloudflare worker `t2t-box` secrets used by this bot:
 
@@ -209,7 +208,7 @@ Manual workflows, after merge to `main`:
 2. **Set webhook** — points @lebxdbot at `https://t2t-box.prtndz.workers.dev/lebxd`.
 3. **Setup bot** — English BotFather profile and command menu. Run this after merge. It does not register the webhook.
 4. **Letterboxd** — the chart job. The worker starts it.
-5. **Library history** — `migrate` creates the comparison tables. Run it once before setting `LETTERBOXD_OWNER_IDS`. `forget` deletes one owner's history; the worker starts it on `/forget yes`.
+5. **Library history** — `migrate` checks that `CLOUDFLARE_API_TOKEN` can read and write D1, then creates the comparison tables. Run it once before setting `LETTERBOXD_OWNER_IDS`. `forget` deletes one owner's history; the worker starts it on `/forget yes`.
 
 Layout:
 

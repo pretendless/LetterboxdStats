@@ -1,7 +1,8 @@
 # Owner export history in D1 (letterboxd-film-catalog).
-# migrate: create the history tables. Run once by hand after merge. Safe to repeat.
+# migrate: check that the token can read and write D1, then create the history tables.
+#   Run once by hand after merge. Safe to repeat.
 # forget: delete one owner's history. The Worker starts it on "/forget yes".
-# Secrets: LETTERBOXD_D1_TOKEN, CLOUDFLARE_ACCOUNT_ID, LEBXDBOT_TOKEN.
+# Secrets: CLOUDFLARE_API_TOKEN (needs Account, D1, Edit), CLOUDFLARE_ACCOUNT_ID, LEBXDBOT_TOKEN.
 name: Library history
 
 on:
@@ -35,7 +36,7 @@ jobs:
       - name: Run
         env:
           LEBXDBOT_TOKEN: ${{ secrets.LEBXDBOT_TOKEN }}
-          LETTERBOXD_D1_TOKEN: ${{ secrets.LETTERBOXD_D1_TOKEN }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           LETTERBOXD_D1_DATABASE_ID: af478048-65b8-4778-99dd-956a21da532c
           ACTION: ${{ inputs.action }}

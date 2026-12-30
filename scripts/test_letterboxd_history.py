@@ -352,6 +352,16 @@ def test_failed_save_keeps_the_previous_state():
             assert db.con.execute(orphans).fetchone()[0] == 0
 
 
+def test_access_check_changes_nothing():
+    db = LocalDb()
+    send(db, ann().zip(D1))
+    schema = "SELECT name, sql FROM sqlite_master ORDER BY name"
+    before = db.dump(), [tuple(r) for r in db.con.execute(schema)]
+    h.check_access(db)
+    h.migrate(db)
+    assert (db.dump(), [tuple(r) for r in db.con.execute(schema)]) == before
+
+
 def test_an_incomplete_stage_is_never_published():
     db, path = LocalDb(), ann().zip(D1)
     db.fail = lambda sql: sql.startswith("INSERT OR IGNORE INTO owner_export_change")  # silently lost
@@ -502,8 +512,10 @@ def test_long_lists_fit_telegram():
 def test_public_log_has_fixed_words_only():
     path, out = ann().zip(D1), TMP / "out.json"
     saved = dict(os.environ)
+    for name in ("CLOUDFLARE_API_TOKEN", "GITHUB_ACTIONS"):
+        os.environ.pop(name, None)
     try:
-        for extra in ({}, {"LETTERBOXD_D1_TOKEN": "t", "CLOUDFLARE_ACCOUNT_ID": "a", "LETTERBOXD_D1_DATABASE_ID": "d",
+        for extra in ({}, {"CLOUDFLARE_API_TOKEN": "cf-secret", "CLOUDFLARE_ACCOUNT_ID": "a", "LETTERBOXD_D1_DATABASE_ID": "d",
                            "LETTERBOXD_D1_API": "nonsense://"}):
             os.environ.update({**ENV, "CHAT_ID": ANN, **extra})
             log = io.StringIO()
@@ -512,8 +524,8 @@ def test_public_log_has_fixed_words_only():
                 code = h.main(["x", "compare", str(out), str(path)])
                 h.time.sleep = nap
             assert code == 1 and log.getvalue().startswith("library history: failed (")
-            for private in (ANN, "Alpha", "ann", "Good."):
-                assert private not in log.getvalue().replace("LETTERBOXD_D1_TOKEN is missing", "")
+            for private in (ANN, "Alpha", "ann", "Good.", "cf-secret"):
+                assert private not in log.getvalue().replace("CLOUDFLARE_API_TOKEN is missing", "")
             assert json.loads(out.read_text())["messages"]
     finally:
         os.environ.clear()
@@ -538,7 +550,7 @@ def test_http_client():
     threading.Thread(target=server.serve_forever, daemon=True).start()
     nap, h.time.sleep = h.time.sleep, lambda s: None
     try:
-        db = h.D1.from_env({"LETTERBOXD_D1_API": f"http://127.0.0.1:{server.server_port}", "LETTERBOXD_D1_TOKEN": "tok",
+        db = h.D1.from_env({"LETTERBOXD_D1_API": f"http://127.0.0.1:{server.server_port}", "CLOUDFLARE_API_TOKEN": "tok",
                             "CLOUDFLARE_ACCOUNT_ID": "acc", "LETTERBOXD_D1_DATABASE_ID": "db"})
         good = (200, {"success": True, "result": [{"results": [{"a": 1}], "meta": {"rows_written": 3}}]})
         replies[:] = [(500, {}), (429, {}), good]
@@ -553,6 +565,32 @@ def test_http_client():
                 assert err.reason == reason
             else:
                 raise AssertionError(reason)
+
+        # migrate proves read and write access first and stops at the first refusal.
+        env = {"LETTERBOXD_D1_API": f"http://127.0.0.1:{server.server_port}", "CLOUDFLARE_API_TOKEN": "tok",
+               "CLOUDFLARE_ACCOUNT_ID": "acc", "LETTERBOXD_D1_DATABASE_ID": "db"}
+        denied = {"success": False, "errors": [{"code": 10000, "message": "Authentication error"}]}
+        for answers, words in (
+            ([(401, denied)], "has no access to this D1 database"),
+            ([(403, {"errors": [{"code": 7403}]})], "has no access to this D1 database"),
+            ([good, (403, denied)], "can read this D1 database but not write"),
+            ([good, (400, {"errors": [{"code": 7500, "message": "not allowed"}]})], "can read this D1 database but not write"),
+            ([(404, {})], "Check CLOUDFLARE_ACCOUNT_ID"),
+        ):
+            seen.clear()
+            replies[:] = list(answers)
+            status, messages = h.run("migrate", env)
+            assert status.startswith("failed. ") and words in status and messages == [], status
+            assert "tok" not in status.replace("token", "").replace("TOKEN", "")
+            assert not any("CREATE" in body["sql"] for _, body in seen) and not replies
+        replies[:] = [good] * 5
+        seen.clear()
+        with contextlib.redirect_stdout(io.StringIO()):
+            assert h.run("migrate", env) == ("migrated", [])
+        assert [body["sql"].split()[0] for _, body in seen] == ["SELECT", "DROP", "CREATE", "CREATE", "CREATE"]
+        replies[:] = [(401, denied)]
+        status, [text] = h.run("compare", {**env, **ENV, "CHAT_ID": ANN}, ann().zip(D1))
+        assert status == "failed (database: no access)" and "CLOUDFLARE_API_TOKEN cannot use the D1 database" in text
     finally:
         h.time.sleep = nap
         server.shutdown()

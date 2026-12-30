@@ -29,10 +29,11 @@ This file is for Cursor agents working in this repository. It is not user-facing
 
 ## Owner export history (D1)
 
-- Module: `scripts/letterboxd_history.py` (ZIP, D1, comparison, copy), run by `scripts/letterboxd_history.mjs`. The chart job has one hook, `sendLibraryComparison`, before the calendar charts. It never throws and does nothing for non-owners.
+- Module: `scripts/letterboxd_history.py` (ZIP, D1, comparison, copy), run by `scripts/letterboxd_history.mjs`. `letterboxd.yml` runs it in its own steps before the chart step: `is-owner`, then `compare` for owners only. Both have `continue-on-error`, so they cannot stop the charts.
 - Owners: secret `LETTERBOXD_OWNER_IDS`, comma-separated Telegram ids, empty means nobody. Set it in Actions **and** on worker `t2t-box`. Never commit the ids and never use an Actions *variable*: variables are printed in the public log.
 - Database `letterboxd-film-catalog`, id `af478048-65b8-4778-99dd-956a21da532c`. Tables `owner_export` and `owner_export_change`, from `db/migrations/`. The taste tables `watch`, `rating`, `like`, `review`, `import_batch` have no owner column: never write owner data there.
-- The Worker has no D1 binding. The jobs use the HTTP API with `LETTERBOXD_D1_TOKEN`, not the deploy token.
+- The Worker has no D1 binding. The jobs use the HTTP API with `CLOUDFLARE_API_TOKEN` (needs Account, D1, Edit).
+- `CLOUDFLARE_API_TOKEN` can also deploy the worker, and the chart step reads ZIPs from any user. Keep it out of that step, of job-level `env`, and of every process except `letterboxd_history`. A separate step is needed: a child process can read its parent's environment through `/proc`.
 - Every statement filters by `owner_id`. Rows with `owner_export.seq` NULL are staged: ignore them.
 - One written row per item. A secondary index on `owner_export_change` would double the write cost (Free plan: 100,000 rows written per day).
 - An owner's history is bound to the username in `profile.csv`, because owners also receive other people's ZIPs as forwards. Do not drop that check.
@@ -62,10 +63,9 @@ Secrets:
 - `LEBXDBOT_TOKEN`
 - `WEBHOOK_SECRET`
 - `TMDB_BEARER_TOKEN`
-- `CLOUDFLARE_API_TOKEN`
+- `CLOUDFLARE_API_TOKEN` — deploys the worker and reads/writes D1
 - `CLOUDFLARE_ACCOUNT_ID`
 - `LETTERBOXD_OWNER_IDS`
-- `LETTERBOXD_D1_TOKEN` — D1 edit only, separate from the deploy token
 
 Chart workflow: `letterboxd.yml`. **Deploy worker** publishes `t2t-box`.
 

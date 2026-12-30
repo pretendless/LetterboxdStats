@@ -3,7 +3,8 @@
 
 Reads the whole library from the ZIP (never the chart period or filters), compares it
 with the owner's previous export in Cloudflare D1, stores the changes, and writes the
-chat messages to a JSON file. letterboxd_history.mjs runs this and sends them.
+chat messages to a JSON file. letterboxd_history.mjs runs this and sends them. Only this process and its parent get
+CLOUDFLARE_API_TOKEN.
 
 Storage: see db/migrations/0001_owner_export_history.sql. Every statement is keyed by
 owner_id. New rows are staged under a random export_id and stay invisible until one
@@ -255,7 +256,7 @@ class D1:
 
     @classmethod
     def from_env(cls, env) -> "D1":
-        names = ("LETTERBOXD_D1_TOKEN", "CLOUDFLARE_ACCOUNT_ID", "LETTERBOXD_D1_DATABASE_ID")
+        names = ("CLOUDFLARE_API_TOKEN", "CLOUDFLARE_ACCOUNT_ID", "LETTERBOXD_D1_DATABASE_ID")
         for name in names:
             if not str(env.get(name) or "").strip():
                 raise NotConfigured(name)
@@ -298,11 +299,28 @@ class D1:
     def _reason(err: urllib.error.HTTPError) -> str:
         """A fixed word. The response text stays out of the public log."""
         text = err.read().decode("utf-8", errors="replace").lower()
+        # 10000: rejected token or missing permission. 7403: no access to this account.
+        if err.code in (401, 403) or re.search(r'"code":\s*(10000|7403)\b', text):
+            return "no access"
+        if err.code == 404:
+            return "not found"
         if "no such table" in text:
             return "no table"
         if "limit" in text and ("daily" in text or "exceeded" in text):
             return "limit"
         return f"http {err.code}"
+
+
+def check_access(db) -> None:
+    """Prove that the token can read and write, without changing anything."""
+    db.query("SELECT 1 AS ok")
+    try:
+        # A write by type that never does anything: this table does not exist.
+        db.query("DROP TABLE IF EXISTS _d1_access_check")
+    except DbError as err:
+        if err.reason in ("no access", "http 400"):
+            raise DbError("read only") from None
+        raise
 
 
 def migrate(db) -> None:
@@ -771,7 +789,20 @@ def process_export(db, owner: str, snapshot: Snapshot, env, now: datetime | None
     raise DbError("conflict")
 
 
+TOKEN_FIX = (
+    "Edit the token in Cloudflare and add the permission Account, D1, Edit for the account "
+    "that owns letterboxd-film-catalog. The secret value stays the same."
+)
+ACCESS_ERRORS = {
+    "no access": f"CLOUDFLARE_API_TOKEN has no access to this D1 database. {TOKEN_FIX}",
+    "read only": f"CLOUDFLARE_API_TOKEN can read this D1 database but not write to it. {TOKEN_FIX}",
+    "not found": "The D1 database was not found. Check CLOUDFLARE_ACCOUNT_ID and LETTERBOXD_D1_DATABASE_ID.",
+}
+
+
 def db_note(reason: str) -> str:
+    if reason in ACCESS_ERRORS:
+        return "Library comparison is not set up: CLOUDFLARE_API_TOKEN cannot use the D1 database. Charts are not affected."
     if reason == "no table":
         return "Library comparison is not set up: run the Library history workflow with the action migrate."
     if reason == "limit":
@@ -790,7 +821,10 @@ def run(action: str, env, zip_path: str | None = None, db=None) -> tuple[str, li
     owner = str(env.get("CHAT_ID") or "").strip()
     try:
         if action == "migrate":
-            migrate(db or D1.from_env(env))
+            db = db or D1.from_env(env)
+            check_access(db)
+            print("library history: D1 read and write access confirmed")
+            migrate(db)
             return "migrated", []
         if action == "forget":
             if not is_owner_id(owner):
@@ -812,6 +846,8 @@ def run(action: str, env, zip_path: str | None = None, db=None) -> tuple[str, li
     except HistoryNote as note:
         return "not compared", [f"{HEADER}\n{note}"]
     except DbError as err:
+        if action == "migrate":
+            return f"failed. {ACCESS_ERRORS.get(err.reason, f'Database error: {err.reason}.')}", []
         if action == "forget":
             return f"failed (database: {err.reason})", [
                 "The library database is not available, so your history was not fully deleted. Send /forget again later."
@@ -827,8 +863,10 @@ def main(argv: list[str]) -> int:
         print(f"library history: failed ({type(err).__name__})")
         return 1
     Path(out_path).write_text(json.dumps({"status": status, "messages": messages}), encoding="utf-8")
-    print(f"library history: {status}")
-    return 1 if status.startswith("failed") else 0
+    failed = status.startswith("failed")
+    # ::error:: puts the reason on the run page.
+    print(f"{'::error::' if failed and os.environ.get('GITHUB_ACTIONS') else ''}library history: {status}")
+    return 1 if failed else 0
 
 
 if __name__ == "__main__":

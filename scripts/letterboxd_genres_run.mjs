@@ -4,7 +4,6 @@ import { mkdirSync, readFileSync, writeFileSync, existsSync, readdirSync } from 
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { tmpdir } from "node:os";
-import { sendLibraryComparison } from "./letterboxd_history.mjs";
 
 // Genre PNGs: watches → higher rating → (lower rating) → release decade → watch year.
 export const GENRE_PNGS = [
@@ -596,7 +595,7 @@ async function sendCaptionedPhotos(token, chatId, workdir, names, captions) {
   return { sent, failed, total: names.length };
 }
 
-async function downloadTelegramFile(token, fileId, destPath) {
+export async function downloadTelegramFile(token, fileId, destPath) {
   const metaRes = await telegramFetch(
     telegramApi(token, "getFile"),
     {
@@ -692,13 +691,6 @@ export async function main() {
     await sendTelegramText(token, chatId, msg);
     throw err;
   }
-
-  // Owners only. Before the charts, so a chart failure or an empty period cannot skip it.
-  await sendLibraryComparison({
-    chatId,
-    zipPath,
-    send: (html) => sendTelegramHtml(token, chatId, html, "library comparison"),
-  });
 
   // 1) Light charts first (no TMDB) — summary + photos.
   const calendar = runPython(CALENDAR_SCRIPT, zipPath, workdir);
