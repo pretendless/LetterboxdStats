@@ -15,3 +15,16 @@ export function ownerIds(raw) {
 export function isOwner(id, raw) {
   return ownerIds(raw).includes(String(id ?? ""));
 }
+
+/**
+ * The owner id for a command, or "" when it must be refused. In a private chat the
+ * chat id equals the sender id. Checking both keeps groups and channels out.
+ */
+export function ownerOfMessage(message, raw) {
+  const chat = message && message.chat;
+  const from = message && message.from;
+  if (!chat || !from || chat.type !== "private" || from.is_bot) return "";
+  const id = String(from.id ?? "");
+  if (!isOwnerId(id) || String(chat.id) !== id) return "";
+  return isOwner(id, raw) ? id : "";
+}

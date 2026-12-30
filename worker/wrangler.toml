@@ -13,15 +13,12 @@ workers_dev = true
 binding = "BOT_KV"
 id = "69c9d9f3572a48469a312e5914e8a233"
 
-# One object per sign-in window. SQLite storage is required on the Workers Free plan.
-# The object pipes bytes and does not write them.
-[[durable_objects.bindings]]
-name = "SIGN_IN_WINDOW"
-class_name = "SignInWindow"
-
+# Deletes the class of the removed sign-in window. It never stored anything.
+# Without this entry the deploy fails while the class still exists on Cloudflare. Remove it
+# only after a deploy has printed "Safe to remove from `exports`: SignInWindow".
 [exports.SignInWindow]
 type = "durable-object"
-storage = "sqlite"
+state = "deleted"
 
 # Starts letterboxd-feed.yml, UTC. An account on the Free plan can have 5 cron triggers.
 [triggers]
@@ -32,5 +29,5 @@ crons = ["17 */6 * * *"]
 LOGIN_CHAT_IDS = "8502935020,5513343655"
 
 # Secrets, not vars: LEBXDBOT_TOKEN, TG2TM_TOKEN, GHLEBXD_DISPATCH_TOKEN,
-# GHTG2TM_DISPATCH_TOKEN, WEBHOOK_SECRET, UPLOADER_SECRET, LETTERBOXD_OWNER_IDS,
-# LEBXD_ACCOUNT_SECRET. LETTERBOXD_OWNER_IDS is a secret because this repository is public.
+# GHTG2TM_DISPATCH_TOKEN, WEBHOOK_SECRET, UPLOADER_SECRET, LETTERBOXD_OWNER_IDS.
+# LETTERBOXD_OWNER_IDS is a secret because this repository is public.
