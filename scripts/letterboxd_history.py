@@ -53,6 +53,7 @@ REQUIRED = ("film", "diary", "rating")
 FIELDS = ("name", "year", "logged_on", "watched_on", "rating", "rewatch", "tags", "body")
 Item = namedtuple("Item", FIELDS)
 Snapshot = namedtuple("Snapshot", "state account exported_at zip_sha256 missing")
+Library = namedtuple("Library", "state exported_at")
 
 # ZIP times carry no zone. Letterboxd writes them in New Zealand time, while the file
 # name it gives the export is in UTC.
@@ -408,10 +409,10 @@ def _state_after(exports: list[dict], changes: dict[str, list[dict]]) -> dict:
     return state
 
 
-def load_library(db, owner: str) -> dict | None:
+def load_library(db, owner: str) -> Library | None:
     """The owner's library after the last saved export, or None when nothing is saved.
 
-    {kind: {item_key: Item}} for every kind in KINDS, the same shape as Snapshot.state.
+    state and exported_at have the same form as in Snapshot.
     """
     exports = _saved_exports(db, owner)
     if not exports:
@@ -420,7 +421,7 @@ def load_library(db, owner: str) -> dict | None:
     # /forget may delete rows between the two reads. Never chart a part of a library.
     if any(len(changes.get(e["export_id"], [])) != e["change_count"] for e in exports):
         raise DbError("conflict")
-    return _state_after(exports, changes)
+    return Library(_state_after(exports, changes), exports[-1]["exported_at"])
 
 
 def _change_rows(old: dict, new: dict) -> list[list]:
@@ -913,33 +914,48 @@ def db_note(reason: str) -> str:
 
 
 LIBRARY_HEADER = "<b>Saved library</b>"
+SEND_ZIP = "send /start, then the full Letterboxd export ZIP"
+STALE_SINCE_EXPORT = f"Anything you changed on Letterboxd since then is not in these charts. To update, {SEND_ZIP}."
+
+
+def freshness_message(exported_at: str, facts=(), *, note: str = STALE_SINCE_EXPORT) -> str:
+    """How fresh the charts are, for the owner's chat, before the first chart.
+
+    facts: more short facts for the first line, such as the last feed check. note: what may
+    be out of date and how to fix it. Both are HTML.
+    """
+    [exported] = _export_dates(exported_at)
+    first = " ".join(f"{fact}." for fact in (f"Full export: <b>{exported}</b>", *facts))
+    return f"{LIBRARY_HEADER}\n{first}\n{note}"
 
 
 def library_note(reason: str) -> str:
     if reason in ACCESS_ERRORS or reason in ("no table", "not configured"):
-        return "The saved library is not set up, so no charts were made. You can still send the export ZIP."
+        return f"The saved library is not set up, so no charts were made. For charts now, {SEND_ZIP}."
     if reason == "limit":
         return (
             "The library database reached its daily limit, so no charts were made. "
-            "Try again tomorrow, or send the export ZIP."
+            f"Try again tomorrow, or {SEND_ZIP}."
         )
-    return "The saved library could not be read, so no charts were made. Try again later, or send the export ZIP."
+    return f"The saved library could not be read, so no charts were made. Try again later, or {SEND_ZIP}."
 
 
 def rebuild(env, owner: str, zip_path, db=None) -> tuple[str, list[str]]:
     """Write the owner's saved library to zip_path. (public status word, private messages)."""
     try:
-        state = load_library(db or D1.from_env(env), owner)
+        library = load_library(db or D1.from_env(env), owner)
     except NotConfigured as err:
         return f"failed ({err.args[0]} is missing)", [f"{LIBRARY_HEADER}\n{library_note('not configured')}"]
     except DbError as err:
         return f"failed (database: {err.reason})", [f"{LIBRARY_HEADER}\n{library_note(err.reason)}"]
-    if state is None:
+    if library is None:
         return "failed (nothing saved)", [
-            f"{LIBRARY_HEADER}\nNothing is saved for this chat yet. Send your full Letterboxd export ZIP first."
+            f"{LIBRARY_HEADER}\nNothing is saved for this chat yet, so there is nothing to chart.\n\n"
+            f"First {SEND_ZIP}: Letterboxd → Settings → Import &amp; Export → Export Your Data. "
+            "The bot saves it, and /charts works from then on."
         ]
-    write_chart_zip(state, zip_path)
-    return "rebuilt", []
+    write_chart_zip(library.state, zip_path)
+    return "rebuilt", [freshness_message(library.exported_at)]
 
 
 def run(action: str, env, zip_path: str | None = None, db=None) -> tuple[str, list[str]]:

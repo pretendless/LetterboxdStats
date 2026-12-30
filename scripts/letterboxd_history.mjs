@@ -17,7 +17,7 @@ const FAILED =
   "Send the same ZIP again later. Charts are not affected.";
 const REBUILD_FAILED =
   "<b>Saved library</b>\nSomething went wrong, so no charts were made. " +
-  "Try again later, or send the export ZIP.";
+  "Try again later, or send /start, then the full Letterboxd export ZIP.";
 
 /** Workflow inputs from the event file. A step's env is printed in the public log. */
 function eventInputs(env) {
@@ -73,12 +73,18 @@ export async function main(action, env = process.env) {
     if (libraryDir && !result.ok) rmSync(libraryDir, { recursive: true, force: true });
   }
 
+  // Freshness is worth less than the charts, so losing that one message fails nothing.
+  const optional = Boolean(libraryDir) && result.ok;
   let sent = true;
   const messages = result.messages || { compare: [FAILED], rebuild: [REBUILD_FAILED] }[action] || [];
   for (const html of chatId ? messages : []) {
-    sent = (await sendTelegramHtml(token, chatId, html, "library history")) && sent;
+    try {
+      sent = (await sendTelegramHtml(token, chatId, html, "library history")) && sent;
+    } catch (err) {
+      if (!optional) throw err;
+    }
   }
-  return result.ok && sent;
+  return result.ok && (sent || optional);
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
