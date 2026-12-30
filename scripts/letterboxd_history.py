@@ -53,7 +53,7 @@ REQUIRED = ("film", "diary", "rating")
 FIELDS = ("name", "year", "logged_on", "watched_on", "rating", "rewatch", "tags", "body")
 Item = namedtuple("Item", FIELDS)
 Snapshot = namedtuple("Snapshot", "state account exported_at zip_sha256 missing")
-Library = namedtuple("Library", "state exported_at")
+Library = namedtuple("Library", "state exported_at account export_id")
 
 # ZIP times carry no zone. Letterboxd writes them in New Zealand time, while the file
 # name it gives the export is in UTC.
@@ -421,7 +421,8 @@ def load_library(db, owner: str) -> Library | None:
     # /forget may delete rows between the two reads. Never chart a part of a library.
     if any(len(changes.get(e["export_id"], [])) != e["change_count"] for e in exports):
         raise DbError("conflict")
-    return Library(_state_after(exports, changes), exports[-1]["exported_at"])
+    head = exports[-1]
+    return Library(_state_after(exports, changes), head["exported_at"], head["account"], head["export_id"])
 
 
 def _change_rows(old: dict, new: dict) -> list[list]:
@@ -531,9 +532,10 @@ def _row_order(kind: str, key: str, item: Item) -> tuple:
     Letterboxd sorts diary.csv by watched day and reviews.csv by logged day, then both by
     entry. boxd.it codes count up in base 62 with the digits 0-9a-zA-Z; swapcase turns
     that into ASCII order. The other files have no visible order, and none is needed.
+    An entry that only the feed has ("rss:" and its number) is newer than the export.
     """
     day = item.watched_on if kind == "diary" else item.logged_on
-    return day or "", len(key), key.swapcase()
+    return day or "", key.startswith("rss:"), len(key), key.swapcase()
 
 
 def _cell(field: str | None, key: str, item: Item):
@@ -941,21 +943,25 @@ def library_note(reason: str) -> str:
 
 
 def rebuild(env, owner: str, zip_path, db=None) -> tuple[str, list[str]]:
-    """Write the owner's saved library to zip_path. (public status word, private messages)."""
+    """Write the saved library, with the RSS entries, to zip_path. (public status word, private messages)."""
+    from letterboxd_rss import merged_library  # These modules import this one.
+    from letterboxd_rss_poll import freshness
+    from letterboxd_rss_store import load
+
     try:
-        library = load_library(db or D1.from_env(env), owner)
+        saved = load(db or D1.from_env(env), owner)
     except NotConfigured as err:
         return f"failed ({err.args[0]} is missing)", [f"{LIBRARY_HEADER}\n{library_note('not configured')}"]
     except DbError as err:
         return f"failed (database: {err.reason})", [f"{LIBRARY_HEADER}\n{library_note(err.reason)}"]
-    if library is None:
+    if saved is None:
         return "failed (nothing saved)", [
             f"{LIBRARY_HEADER}\nNothing is saved for this chat yet, so there is nothing to chart.\n\n"
             f"First {SEND_ZIP}: Letterboxd → Settings → Import &amp; Export → Export Your Data. "
             "The bot saves it, and /charts works from then on."
         ]
-    write_chart_zip(library.state, zip_path)
-    return "rebuilt", [freshness_message(library.exported_at)]
+    write_chart_zip(merged_library(saved.library, saved.sync, saved.exported_at), zip_path)
+    return "rebuilt", [freshness(saved)]
 
 
 def run(action: str, env, zip_path: str | None = None, db=None) -> tuple[str, list[str]]:
@@ -973,7 +979,7 @@ def run(action: str, env, zip_path: str | None = None, db=None) -> tuple[str, li
                 return "failed (chat id)", []
             had = forget(db or D1.from_env(env), owner)
             return "forgotten", [
-                "Your saved library history was deleted. The next export starts a new baseline."
+                "Your saved library history and RSS entries were deleted. The next export starts a new baseline."
                 if had
                 else "There is no saved library history for this chat."
             ]
@@ -1014,4 +1020,8 @@ def main(argv: list[str]) -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main(sys.argv))
+    # Run the imported copy: the RSS modules import it too, and a second DbError class
+    # would slip through the handlers here.
+    import letterboxd_history
+
+    raise SystemExit(letterboxd_history.main(sys.argv))

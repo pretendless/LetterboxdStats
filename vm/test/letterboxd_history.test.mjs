@@ -6,6 +6,8 @@ import test from "node:test";
 import { isOwner, ownerIds } from "../letterboxd_owners.mjs";
 import { main as chartsMain, publicStderr } from "../../scripts/letterboxd_genres_run.mjs";
 import { main } from "../../scripts/letterboxd_history.mjs";
+import { main as saveFeed } from "../../scripts/letterboxd_rss_poll.mjs";
+import { startFeedPoll } from "../../worker/src/feed_poll.js";
 import { handle } from "../../worker/src/index.js";
 import { historyText } from "../../worker/src/library_history.js";
 
@@ -188,13 +190,18 @@ function workflowSteps(file) {
   return { head, steps: steps.map((body) => ({ name: (/^name: (.*)$/m.exec(body) || [])[1] || "", body })) };
 }
 
-test("letterboxd.yml gives the Cloudflare token to one owner step per job, never to the charts", () => {
+test("letterboxd.yml gives the Cloudflare token to owner steps only, never to the charts", () => {
   const { head, steps } = workflowSteps("letterboxd.yml");
   const code = (body) => body.replace(/^\s*#.*$/gm, "");
   assert.doesNotMatch(code(head), /CLOUDFLARE|OWNER_IDS/);
   const holders = steps.filter(({ body }) => /CLOUDFLARE_API_TOKEN/.test(code(body)));
-  assert.deepEqual(holders.map(({ name }) => name), ["Compare the export with the previous one", "Rebuild the saved library"]);
-  const [compare, rebuild] = holders.map(({ body }) => code(body));
+  assert.deepEqual(holders.map(({ name }) => name), [
+    "Compare the export with the previous one", "Find the feed to read", "Save the entries", "Rebuild the saved library",
+  ]);
+  const [compare, find, save, rebuild] = holders.map(({ body }) => code(body));
+  // The check comes first, for /charts only, and cannot stop the charts.
+  assert.match(find, /^ +if: steps\.owner\.outputs\.owner == 'true' && inputs\.source == 'library'$/m);
+  for (const body of [find, save]) assert.match(body, /^ +continue-on-error: true$/m);
   assert.match(compare, /^ +if: steps\.owner\.outputs\.owner == 'true' && inputs\.source != 'library'$/m);
   assert.match(compare, /^ +continue-on-error: true$/m);
   assert.match(compare, /run: node scripts\/letterboxd_history\.mjs compare\n/);
@@ -203,10 +210,110 @@ test("letterboxd.yml gives the Cloudflare token to one owner step per job, never
   assert.match(rebuild, /run: node scripts\/letterboxd_history\.mjs rebuild\n/);
 
   const charts = steps.findIndex(({ body }) => body.includes("letterboxd_genres_run.mjs"));
-  assert.ok(charts > steps.indexOf(holders[1]));
+  assert.ok(charts > steps.indexOf(holders.at(-1)));
   assert.doesNotMatch(code(steps[charts].body), /CLOUDFLARE|OWNER_IDS|D1/);
   assert.match(steps[charts].body, /LIBRARY_ZIP: \$\{\{ steps\.library\.outputs\.zip \}\}/);
   assert.doesNotMatch(steps.map(({ body }) => code(body)).join(""), /upload-artifact|actions\/cache/);
+});
+
+test("the step that reads the feed gets no secret, and both workflows run the same three", () => {
+  const code = (body) => body.replace(/^\s*#.*$/gm, "");
+  const checks = ["letterboxd-feed.yml", "letterboxd.yml"].map((file) =>
+    workflowSteps(file).steps.map(({ body }) => code(body)).filter((body) => body.includes("letterboxd_rss_poll")));
+  for (const steps of checks) {
+    assert.deepEqual(steps.map((body) => /run: (.*)/.exec(body)[1]), [
+      "python3 scripts/letterboxd_rss_poll.py targets",
+      "python3 scripts/letterboxd_rss_poll.py fetch",
+      "node scripts/letterboxd_rss_poll.mjs",
+    ]);
+    assert.doesNotMatch(steps[1], /secrets\.|env:|inputs\./);
+    assert.match(steps[1], /if: .*steps\.targets\.outputs\.ready == 'true'/);
+    assert.match(steps[2], /if: .*\.outcome == 'success'/);
+  }
+  const { head, steps } = workflowSteps("letterboxd-feed.yml");
+  assert.doesNotMatch(code(head), /inputs|run-name|secrets\.|schedule/); // all of these are public
+  assert.match(head, /workflow_dispatch:\n\n/);
+  assert.doesNotMatch(steps.map(({ body }) => code(body)).join(""), /upload-artifact|actions\/cache|inputs\./);
+});
+
+test("the save step sends each owner their own message and cleans up", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "feed-test-"));
+  const real = { fetch: globalThis.fetch, error: console.error };
+  const sent = [];
+  const log = [];
+  const run = async (script, telegram) => {
+    const RUNNER_TEMP = mkdtempSync(join(dir, "run-"));
+    const folder = join(RUNNER_TEMP, "letterboxd-feed");
+    mkdirSync(folder);
+    writeFileSync(join(folder, "all.json"), JSON.stringify([["1001", "<b>One</b>"], ["1002", "<b>Two</b>"]]));
+    sent.length = 0;
+    globalThis.fetch = async (url, init) => {
+      const body = JSON.parse(init.body);
+      sent.push([body.chat_id, body.text]);
+      return telegram(body.chat_id);
+    };
+    const ok = await saveFeed({ PATH: fakePython(RUNNER_TEMP, script), RUNNER_TEMP, LEBXDBOT_TOKEN: "t" });
+    assert.equal(existsSync(folder), false);
+    return ok;
+  };
+  const all = 'cd "$RUNNER_TEMP/letterboxd-feed" && test "$2" = save && cp all.json messages.json';
+  const both = [["1001", "<b>One</b>"], ["1002", "<b>Two</b>"]];
+  try {
+    console.error = (...args) => log.push(args.join(" "));
+    assert.equal(await run(all, () => Response.json({ ok: true })), true);
+    assert.deepEqual(sent, both);
+    assert.equal(await run(`${all}; exit 1`, () => Response.json({ ok: true })), false);
+    assert.deepEqual(sent, both);
+    // One chat fails, the other still gets its message.
+    const broken = (id) => { if (id === "1001") throw new Error("offline"); return Response.json({ ok: true }); };
+    assert.equal(await run(all, broken), false);
+    assert.deepEqual(sent, both);
+    assert.equal(await run("exit 1", () => assert.fail("nothing to send")), false);
+    assert.doesNotMatch(log.join("\n"), /1001|1002|One|Two/);
+  } finally {
+    globalThis.fetch = real.fetch;
+    console.error = real.error;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("the schedule starts one feed check without inputs, and only when there are owners", async () => {
+  const calls = [];
+  const errors = [];
+  const real = console.error;
+  console.error = (...args) => errors.push(args.join(" "));
+  const answer = (status) => async (url, init) => {
+    calls.push([url, init.headers.authorization, JSON.parse(init.body)]);
+    if (!status) throw new Error("offline");
+    return new Response(null, { status });
+  };
+  // A binding of /tg2tm must not even be read here.
+  const env = new Proxy({ LETTERBOXD_OWNER_IDS: "1001,1002", GHLEBXD_DISPATCH_TOKEN: "gh" }, {
+    get(target, name) {
+      assert.doesNotMatch(String(name), /TG2TM|BOT_KV|UPLOADER|LOGIN_CHAT/);
+      return target[name];
+    },
+  });
+  try {
+    await startFeedPoll(env, { fetch: answer(204) });
+    assert.deepEqual(calls, [[
+      "https://api.github.com/repos/pretendless/LetterboxdStats/actions/workflows/letterboxd-feed.yml/dispatches",
+      "Bearer gh",
+      { ref: "main", inputs: {} },
+    ]]);
+    assert.deepEqual(errors, []);
+    for (const status of [403, 0]) await startFeedPoll(env, { fetch: answer(status) });
+    assert.equal(calls.length, 3); // no second try
+    assert.match(errors.join("\n"), /feed check did not start 403/);
+    for (const owners of ["", undefined, "nobody"]) {
+      await startFeedPoll({ LETTERBOXD_OWNER_IDS: owners, GHLEBXD_DISPATCH_TOKEN: "gh" }, { fetch: answer(204) });
+    }
+    assert.equal(calls.length, 3);
+  } finally {
+    console.error = real;
+  }
+  const toml = readFileSync(new URL("../../worker/wrangler.toml", import.meta.url), "utf8");
+  assert.match(toml, /^\[triggers\]\ncrons = \["\d+ \*\/6 \* \* \*"\]$/m);
 });
 
 async function command(text, { id = OWNER, chat = {}, env = {}, status = 204 } = {}) {
@@ -235,6 +342,7 @@ test("/forget asks first, then starts the delete for the sender only", async () 
   const asked = await command("/forget");
   assert.deepEqual(asked.sent, [{ chatId: OWNER, body: historyText.confirm }]);
   assert.equal(asked.calls.length, 0);
+  assert.match(historyText.confirm, /RSS/);
   assert.equal((await command("/forget yes 1002")).calls.length, 0);
 
   const done = await command("/forget@lebxdbot yes");

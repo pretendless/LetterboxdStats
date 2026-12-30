@@ -126,8 +126,9 @@ jobs:
           python-version: "3.12"
       - name: Install Python deps
         run: pip install -r scripts/requirements-letterboxd.txt
-      # Owners only. CLOUDFLARE_API_TOKEN can also deploy the worker, so it exists in one of
-      # the next two steps: never in the chart step, which reads ZIPs from any user.
+      # Owners only. CLOUDFLARE_API_TOKEN can also deploy the worker, so only some of the next
+      # steps get it: never the one that reads the feed, never the chart step, which reads
+      # ZIPs from any user.
       # The check and the comparison may not stop the charts.
       - name: Check for an owner export
         id: owner
@@ -149,6 +150,36 @@ jobs:
           LETTERBOXD_SHOW_LIKES: ${{ inputs.show_likes }}
           LETTERBOXD_SHOW_REVIEWS: ${{ inputs.show_reviews }}
         run: node scripts/letterboxd_history.mjs compare
+      # /charts: check the owner's RSS feed first, in the same three steps as letterboxd-feed.yml.
+      # Whatever happens there, the charts use what is saved.
+      - name: Find the feed to read
+        id: targets
+        if: steps.owner.outputs.owner == 'true' && inputs.source == 'library'
+        continue-on-error: true
+        timeout-minutes: 3
+        env:
+          LETTERBOXD_OWNER_IDS: ${{ secrets.LETTERBOXD_OWNER_IDS }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          LETTERBOXD_D1_DATABASE_ID: af478048-65b8-4778-99dd-956a21da532c
+        run: python3 scripts/letterboxd_rss_poll.py targets
+      - name: Read the feed
+        id: feed
+        if: steps.targets.outputs.ready == 'true'
+        continue-on-error: true
+        timeout-minutes: 3
+        run: python3 scripts/letterboxd_rss_poll.py fetch
+      - name: Save the entries
+        if: steps.feed.outcome == 'success'
+        continue-on-error: true
+        timeout-minutes: 3
+        env:
+          LEBXDBOT_TOKEN: ${{ secrets.LEBXDBOT_TOKEN }}
+          LETTERBOXD_OWNER_IDS: ${{ secrets.LETTERBOXD_OWNER_IDS }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          LETTERBOXD_D1_DATABASE_ID: af478048-65b8-4778-99dd-956a21da532c
+        run: node scripts/letterboxd_rss_poll.mjs
       # Writes a ZIP to the runner's temp folder. Without it there is nothing to chart, so a
       # failure ends the job. Never upload it as an artifact.
       - name: Rebuild the saved library

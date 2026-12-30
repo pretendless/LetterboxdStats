@@ -14,11 +14,14 @@ import os
 import subprocess
 import sys
 import zipfile
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 import letterboxd_history as h
+from letterboxd_rss import Entry
+from letterboxd_rss_store import record_check
 from test_letterboxd_history import ANN, BOB, D1, D2, D3, ENV, EVE, NOW, TMP, Library, LocalDb, ann, send
+from test_letterboxd_rss_store import LocalDb as FeedDb
 
 SCRIPTS = Path(__file__).resolve().parent
 OWNER_ENV = {**ENV, "CHAT_ID": ANN}
@@ -172,6 +175,39 @@ def test_every_chart_matches_the_export():
         assert len([n for n in pngs if "genre" in n or "director" in n or "studio" in n]) >= 8 and len(pngs) >= 25, pngs
         for name in want:
             assert comparable(name, want[name]) == comparable(name, got[name]), (env, name)
+
+
+def test_feed_entries_chart_like_a_newer_export():
+    """An old export plus the feed gives the same charts as a full export made later."""
+    db, lib = FeedDb(), big_library()
+    send(db, as_letterboxd_sorts(lib).zip(D1))
+    lib.film("new", "New & <i>Improved</i>", 2026, rating="4.5", liked="2026-12-10")
+    watches = (  # the last two are on one day, so their order decides the rating
+        ("new", "2026-12-10", "4.5", False, "Good.\n\nVery."), ("f1", "2026-12-11", None, True, None),
+        ("f2", "2026-12-12", "1", True, "Worse."), ("f2", "2026-12-12", "5", True, "Better."),
+    )
+    entries = []
+    for n, (slug, day, rating, rewatch, body) in enumerate(watches):
+        lib.entry(base62(7000 + n), slug, day, rating or "", rewatch=rewatch, review=body)
+        film = lib.watched[slug]
+        entries.append(Entry(
+            str(900 + n), "review" if body else "watch", film["Name"], int(film["Year"]), day, float(rating) if rating else None,
+            int(rewatch), int(slug == "new"), body, None, datetime.fromisoformat(f"{day}T{10 + n}:00:00+00:00"), day,
+        ))
+    assert record_check(db, ANN, "ann", entries[::-1], datetime(2026, 12, 13, tzinfo=timezone.utc)).sync.rows
+    want, _ = charts(as_letterboxd_sorts(lib).zip(D2))
+    got, _ = charts(rebuilt(db))
+    old, _ = charts(rebuilt_without_feed(db))
+    pngs = [name for name in want if name.endswith(".png")]
+    assert want.keys() == got.keys() and len(pngs) >= 25
+    for name in pngs:
+        assert want[name] == got[name], name
+    assert any(want[name] != old[name] for name in pngs)
+
+
+def rebuilt_without_feed(db):
+    h.write_chart_zip(h.load_library(db, ANN).state, TMP / "old.zip")
+    return TMP / "old.zip"
 
 
 def test_the_zip_holds_the_whole_library():
