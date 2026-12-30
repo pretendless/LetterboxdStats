@@ -1,5 +1,4 @@
 import { cancelRunUrl, githubHeaders } from "../../vm/dispatch.js";
-import { ownerOfMessage } from "../../vm/letterboxd_account.js";
 import {
   DEFAULT_REF,
   DEFAULT_REPO,
@@ -31,6 +30,7 @@ import {
   parseLetterboxdCallback,
   parseStartCommand,
 } from "../../vm/letterboxd_genres.js";
+import { ownerOfMessage } from "../../vm/letterboxd_owners.mjs";
 
 const NO_DISPATCH_TOKEN = "Run is not configured: missing secret GHLEBXD_DISPATCH_TOKEN.";
 
@@ -107,7 +107,7 @@ function workflowOf(env) {
   return env.LETTERBOXD_WORKFLOW || LETTERBOXD_WORKFLOW;
 }
 
-export async function cancelRun(fetchImpl, env, runId) {
+async function cancelRun(fetchImpl, env, runId) {
   if (!runId || !env.GHLEBXD_DISPATCH_TOKEN) return 0;
   const res = await fetchImpl(cancelRunUrl(repoOf(env), runId), {
     method: "POST",
@@ -226,7 +226,7 @@ export async function handleLetterboxdCommand(env, message, deps = {}) {
 }
 
 /** Ask the first wizard question for a ZIP that Telegram already holds, or for the saved library. */
-export async function openLetterboxdWizard(env, chatId, fileId, { since, source } = {}, deps = {}) {
+async function openLetterboxdWizard(env, chatId, fileId, { since, source } = {}, deps = {}) {
   const prompt = letterboxdModePrompt(source);
   const sent = await deps.send(env, chatId, prompt.text, { reply_markup: prompt.reply_markup });
   const promptMessageId = sent && sent.message_id != null ? Number(sent.message_id) : null;

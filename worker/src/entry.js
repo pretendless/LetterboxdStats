@@ -1,8 +1,6 @@
-// Wrangler entry. Node tests import index.js directly and must not load the
-// Durable Object runtime.
+// Wrangler entry: the routes in index.js plus the schedule.
 import { startFeedPoll } from "./feed_poll.js";
 import { handle } from "./index.js";
-export { SignInWindow } from "./sign_in_window.js";
 
 export default {
   fetch(request, env, ctx) {
