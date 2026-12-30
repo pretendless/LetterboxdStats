@@ -119,6 +119,19 @@ def test_names_do_not_depend_on_the_rest_of_the_chart():
     assert points(year, "average_rating_by_year.png") == ["2026-01"]
 
 
+def test_a_month_keeps_its_name_when_the_pace_window_slides():
+    lib = Library("ann")
+    windows = []
+    for n in range(15):
+        lib.film(f"f{n}", f"Film {n}", 2001, "4")
+        lib.entry(base62(5000 + n), f"f{n}", f"{2025 + n // 12}-{n % 12 + 1:02d}-10", "4")
+        if n >= 13:
+            windows.append(points(captured(lib.zip(D1))[1], "viewing_pace.png"))
+    before, after = windows
+    assert (before[0], before[-1], len(before)) == ("2025-03", "2026-02", 12)
+    assert after == [*before[1:], "2026-03"]
+
+
 def test_equal_rows_do_not_follow_the_order_of_the_file():
     lib = Library("ann")
     for n in range(24):

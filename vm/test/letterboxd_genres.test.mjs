@@ -8,10 +8,13 @@ import {
   isZipDocument,
   letterboxdAckText,
   LETTERBOXD_PASTE_SETTINGS_RETRY,
+  LETTERBOXD_PASTE_PACE_RETRY,
   LETTERBOXD_PASTE_SCALE_RETRY,
+  letterboxdSettingsSummaryHasInvalidPace,
   letterboxdSettingsSummaryHasInvalidScale,
   normalizeTelegramFileId,
   letterboxdMinKeyboard,
+  letterboxdPaceKeyboard,
   letterboxdScaleKeyboard,
   letterboxdModeKeyboard,
   letterboxdModePrompt,
@@ -47,7 +50,7 @@ import {
   telegramFetch,
   unmatchedFromWorkdir,
 } from "../../scripts/letterboxd_genres_run.mjs";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 
@@ -298,10 +301,11 @@ test("binary steps keep the default button and drop the repeated lines", () => {
     keywords.state,
     { kind: "callback", step: "keywords", choice: "done" },
   );
-  const period = advanceLetterboxdWizard(
+  const pace = advanceLetterboxdWizard(
     search.state,
     { kind: "callback", step: "search", value: false },
   );
+  const period = advanceLetterboxdWizard(pace.state, { kind: "callback", step: "pace", value: 12 });
   const skip = advanceLetterboxdWizard(
     { step: "exclusions", fileId, minRated: 3, includeRewatchInAverages: false },
     { kind: "callback", step: "exclusions", value: false },
@@ -442,13 +446,13 @@ test("search keyword step accumulates words until Done", () => {
     second.state,
     { kind: "callback", step: "search_keywords", choice: "done" },
   );
-  assert.equal(done.state.step, "period");
+  assert.equal(done.state.step, "pace");
   assert.deepEqual(done.state.searchKeywords, ["Elijah Wood", "2001"]);
   const skip = advanceLetterboxdWizard(
     { step: "search", fileId },
     { kind: "callback", step: "search", value: false },
   );
-  assert.equal(skip.state.step, "period");
+  assert.equal(skip.state.step, "pace");
   assert.deepEqual(skip.state.searchKeywords, []);
 });
 
@@ -488,6 +492,8 @@ test("every wizard keyboard has a one-tap default button alone on the bottom row
   assert.equal(last(letterboxdYesNoKeyboard("lb:search", "no")), "Default ❌");
   assert.equal(last(letterboxdSearchKeywordsKeyboard(false)), "Default 🚫 (none)");
   assert.equal(letterboxdSearchKeywordsKeyboard(true).inline_keyboard[0][0].text, "✔️ Done");
+  assert.equal(last(letterboxdPaceKeyboard()), "Default (12)");
+  assert.equal(lastRow(letterboxdPaceKeyboard()).length, 1);
   assert.equal(last(letterboxdPeriodKeyboard()), "Default 📅 (full)");
   assert.equal(lastRow(letterboxdPeriodKeyboard()).length, 1);
   assert.equal(last(letterboxdUndatedKeyboard()), "Default ❌");
@@ -520,6 +526,7 @@ test("ack summary folds USA English Drama Comedy into Exclude with keywords", ()
     showReviews: true,
     showTopReview: false,
     ratingScale: 10,
+    pace: 12,
     includeUSA: true,
     includeEnglish: false,
     includeDrama: false,
@@ -564,6 +571,7 @@ test("settings summary parser finds paragraph in noisy text and round-trips", ()
     showReviews: true,
     showTopReview: true,
     ratingScale: 10,
+    pace: 12,
     includeUSA: false,
     includeEnglish: true,
     includeDrama: false,
@@ -599,6 +607,7 @@ test("settings summary parser finds paragraph in noisy text and round-trips", ()
     showReviews: true,
     showTopReview: true,
     ratingScale: 10,
+    pace: 12,
     includeUSA: false,
     includeEnglish: true,
     includeDrama: false,
@@ -681,6 +690,7 @@ test("settings summary parser finds paragraph in noisy text and round-trips", ()
     showReviews: true,
     showTopReview: false,
     ratingScale: 5,
+    pace: 12,
     includeUSA: true,
     includeEnglish: true,
     includeDrama: true,
@@ -706,6 +716,7 @@ test("settings summary parser finds paragraph in noisy text and round-trips", ()
       showReviews: false,
       showTopReview: false,
       ratingScale: 5,
+      pace: 12,
       includeUSA: true,
       includeEnglish: true,
       includeDrama: true,
@@ -732,6 +743,7 @@ test("settings summary parser finds paragraph in noisy text and round-trips", ()
       showReviews: false,
       showTopReview: false,
       ratingScale: 5,
+      pace: 12,
       includeUSA: true,
       includeEnglish: true,
       includeDrama: true,
@@ -758,6 +770,7 @@ test("settings summary parser finds paragraph in noisy text and round-trips", ()
       showReviews: true,
       showTopReview: true,
       ratingScale: 5,
+      pace: 12,
       includeUSA: true,
       includeEnglish: true,
       includeDrama: true,
@@ -784,6 +797,7 @@ test("settings summary parser finds paragraph in noisy text and round-trips", ()
       showReviews: true,
       showTopReview: true,
       ratingScale: 5,
+      pace: 12,
       includeUSA: false,
       includeEnglish: false,
       includeDrama: false,
@@ -808,6 +822,7 @@ test("settings summary parser finds paragraph in noisy text and round-trips", ()
     showReviews: true,
     showTopReview: true,
     ratingScale: 5,
+    pace: 12,
     includeUSA: true,
     includeEnglish: true,
     includeDrama: true,
@@ -830,6 +845,7 @@ test("settings summary parser finds paragraph in noisy text and round-trips", ()
     showReviews: true,
     showTopReview: true,
     ratingScale: 5,
+    pace: 12,
     includeUSA: false,
     includeEnglish: false,
     includeDrama: true,
@@ -923,6 +939,7 @@ test("paste settings mode asks for summary then finishes with parsed options", (
       showReviews: false,
       showTopReview: false,
       ratingScale: 100,
+      pace: 12,
       includeUSA: true,
       includeEnglish: false,
       includeDrama: true,
@@ -934,6 +951,109 @@ test("paste settings mode asks for summary then finishes with parsed options", (
       includeUndated: false,
     },
   });
+});
+
+const PACE_STATE = { step: "pace", fileId: "BQACAgIAAxkBAAI1234567890" };
+const paceSummary = (pace) =>
+  `Tops: 20. Scale: 5. Threshold: 4. Rewatches: no. Likes: yes. Top review: yes. Exclude: none. Search: none. ${pace}Period: full.`;
+
+test("pace step: 6, 12, 24, All, or a typed number of months", () => {
+  const ask = advanceLetterboxdWizard({ ...PACE_STATE, step: "search" }, { kind: "callback", step: "search", value: false });
+  assert.equal(ask.state.step, "pace");
+  assert.match(ask.messages[0].text, /^<b>Pace<\/b>/);
+  assert.match(ask.messages[0].text, /For example: 6, 12, 24, all/);
+  assert.match(ask.messages[0].text, /Default: 12$/);
+  const buttons = ask.messages[0].reply_markup.inline_keyboard.flat();
+  assert.deepEqual(buttons.map((button) => button.text), ["6", "12", "24", "All", "Default (12)"]);
+  const picked = buttons.map((button) => {
+    const next = advanceLetterboxdWizard(ask.state, { kind: "callback", ...parseLetterboxdCallback(button.callback_data) });
+    assert.equal(next.state.step, "period");
+    return next.state.pace;
+  });
+  assert.deepEqual(picked, [6, 12, 24, "all", 12]);
+
+  for (const [text, pace] of [["2", 2], ["9", 9], [" 120 ", 120], ["all", "all"], ["All.", "all"], ["все", "all"]]) {
+    const next = advanceLetterboxdWizard(PACE_STATE, { kind: "text", text });
+    assert.equal(next.state.step, "period", text);
+    assert.equal(next.state.pace, pace, text);
+  }
+  for (const text of ["0", "1", "121", "9999", "-6", "6.5", "12 months", "year", ""]) {
+    const bad = advanceLetterboxdWizard(PACE_STATE, { kind: "text", text });
+    assert.equal(bad.state.step, "pace", text);
+    assert.equal(bad.state.pace, undefined, text);
+    assert.equal(bad.dispatch, undefined, text);
+    assert.match(bad.messages[0].text, /from 2 to 120, or "all"/);
+    assert.ok(bad.messages[0].reply_markup);
+  }
+  for (const data of ["lb:pace:7", "lb:pace:", "lb:pace:ALL"]) assert.equal(parseLetterboxdCallback(data), null);
+});
+
+test("pace survives the saved wizard state and reaches the dispatch", () => {
+  for (const pace of [6, 12, 24, 37, "all"]) {
+    const state = decodeAwaitLetterboxd(encodeAwaitLetterboxd({ ...PACE_STATE, step: "period", pace }));
+    assert.equal(state.pace, pace);
+    const done = advanceLetterboxdWizard(state, { kind: "callback", step: "period", choice: "full" });
+    assert.equal(done.dispatch.options.pace, pace);
+  }
+  // A wizard that an older Worker left at the period question.
+  const old = decodeAwaitLetterboxd(encodeAwaitLetterboxd({ ...PACE_STATE, step: "period" }));
+  assert.equal(old.pace, null);
+  assert.equal(advanceLetterboxdWizard(old, { kind: "callback", step: "period", choice: "full" }).dispatch.options.pace, 12);
+  const defaults = advanceLetterboxdWizard({ ...PACE_STATE, step: "mode", pace: 24 }, { kind: "callback", step: "mode", choice: "defaults" });
+  assert.equal(defaults.dispatch.options.pace, 12);
+  for (const pace of [undefined, null, "", 0, 1, 121, 6.5, "soon"]) {
+    assert.equal(normalizeLetterboxdOptions({ pace }).pace, 12, String(pace));
+  }
+});
+
+test("pace in the settings summary and in a pasted one", () => {
+  for (const [options, line] of [[{}, "Pace: 12."], [{ pace: 6 }, "Pace: 6."], [{ pace: "all" }, "Pace: all."]]) {
+    const summary = formatLetterboxdSettingsSummary(options);
+    assert.ok(summary.includes(`Search: none. ${line} Period: full.`), summary);
+    assert.deepEqual(parseLetterboxdSettingsSummary(summary), normalizeLetterboxdOptions(options));
+  }
+  const dated = formatLetterboxdSettingsSummary({ pace: 24, dateFrom: "2021-01-01", dateTo: "2022-06-30", includeUndated: true });
+  assert.equal(formatLetterboxdSettingsSummary(parseLetterboxdSettingsSummary(dated)), dated);
+
+  assert.equal(parseLetterboxdSettingsSummary(paceSummary("")).pace, 12);
+  assert.equal(parseLetterboxdSettingsSummary(paceSummary("Pace: ALL. ")).pace, "all");
+  // The report has its own Pace line, and a keyword can look like the field.
+  const report = "Pace: <b>4.2</b> films per month on average\n";
+  assert.equal(letterboxdSettingsSummaryHasInvalidPace(report + paceSummary("")), false);
+  assert.equal(parseLetterboxdSettingsSummary(report + paceSummary("")).pace, 12);
+  assert.equal(parseLetterboxdSettingsSummary(report + paceSummary("Pace: 6. ")).pace, 6);
+  const keyword = formatLetterboxdSettingsSummary({ pace: 6, searchKeywords: ["Pace: 99."] });
+  assert.equal(letterboxdSettingsSummaryHasInvalidPace(keyword), false);
+  assert.equal(parseLetterboxdSettingsSummary(keyword).pace, 6);
+
+  const paste = { step: "paste_settings", fileId: PACE_STATE.fileId };
+  for (const value of ["0", "1", "121", "9999", "6.5", "-6", "12 months", "year", ""]) {
+    const text = paceSummary(`Pace: ${value}. `);
+    assert.equal(parseLetterboxdSettingsSummary(text), null, value);
+    const bad = advanceLetterboxdWizard(paste, { kind: "text", text });
+    assert.equal(bad.state.step, "paste_settings", value);
+    assert.equal(bad.dispatch, undefined, value);
+    assert.equal(bad.messages[0].text, LETTERBOXD_PASTE_PACE_RETRY, value);
+  }
+  assert.equal(advanceLetterboxdWizard(paste, { kind: "text", text: paceSummary("Pace: 24. ") }).dispatch.options.pace, 24);
+});
+
+test("pace input is left out for the default, and the workflow has it with the same default", () => {
+  const inputs = (options, extra = { fileId: PACE_STATE.fileId }) =>
+    buildLetterboxdDispatch({ repo: "o/r", jobId: "lb-1", chatId: "7", options, ...extra }).body.inputs;
+  assert.equal("pace" in inputs({}), false);
+  assert.equal("pace" in inputs({ pace: 12 }), false);
+  assert.equal(inputs({ pace: 6 }).pace, "6");
+  assert.equal(inputs({ pace: "all" }).pace, "all");
+  assert.equal(inputs({ pace: "all" }, { source: "library" }).pace, "all");
+
+  const workflow = readFileSync(new URL("../../.github/workflows/letterboxd.yml", import.meta.url), "utf8");
+  const declared = workflow.slice(workflow.indexOf("    inputs:\n"), workflow.indexOf("\npermissions:"));
+  const names = [...declared.matchAll(/^ {6}(\w+):$/gm)].map((match) => match[1]);
+  assert.ok(names.length <= 25, "GitHub allows 25 inputs");
+  for (const name of Object.keys(inputs({ pace: "all" }))) assert.ok(names.includes(name), name);
+  assert.match(declared, /\n {6}pace:\n(?: {8}.*\n)*? {8}required: false\n {8}default: "12"\n/);
+  assert.match(workflow, /LETTERBOXD_PACE: \$\{\{ inputs\.pace \}\}/);
 });
 
 test("genre PNG send order puts watches before rating before decade before watch year", () => {
@@ -1071,6 +1191,9 @@ test("calendar captions name the watch-time grain", () => {
   const months = calendarCaptions({ watch_time_grain: "month" });
   assert.equal(months["views_by_year.png"], "Film watches by month");
   assert.equal(months["viewing_pace.png"], "Viewing pace by month");
+  const paced = calendarCaptions({ watch_time_grain: "year", viewing_pace_title: "Viewing pace by month — last 12 months" });
+  assert.equal(paced["viewing_pace.png"], "Viewing pace by month — last 12 months");
+  assert.equal(paced["views_by_year.png"], "Film watches by year");
   const years = calendarCaptions({});
   assert.equal(years["views_by_year.png"], "Film watches by year");
   assert.equal(years["viewing_pace.png"], "Viewing pace by month");

@@ -36,9 +36,9 @@ You send the ZIP from Letterboxd → Settings → Import & Export → Export You
 
 *Average rating over the watch months: a line, a dot colored on the rating scale, the mean above the marker, and `(n)` rated diary rows below it.*
 
-![Line chart of films watched per month, with dots and a dashed mean](docs/images/viewing-pace.png)
+![Line chart of films watched in each of the last 12 months, with dots and a dashed mean](docs/images/viewing-pace.png)
 
-*Viewing pace by month. The dashed line is the mean. Pace charts stay unlabeled (no count/avg tip).*
+*Viewing pace by month, here the last 12 months (the **Pace** setting). The dashed line is the mean of the months shown. Pace charts stay unlabeled (no count/avg tip).*
 
 ![Two stacked bar charts: films by release decade, and rating distribution with No date](docs/images/extra-stats-decade-rating.png)
 
@@ -64,7 +64,7 @@ You send the ZIP from Letterboxd → Settings → Import & Export → Export You
 
 | Command | What it does |
 | --- | --- |
-| `/start` | Asks for the Letterboxd export ZIP, then builds the charts. Default uses the usual set. Customize sets the top size (1–100), Scale (5 / 10 / 100, default 5), the rating-count threshold for average-rating tops, whether rewatches count in averages, whether to show likes (♥) and reviews (≡), optional Top review (default on), optional exclusions from watch-count tops (USA, English, Drama, Comedy, custom exclude keywords), optional search keywords (film lists after charts), the watch period, and films with no diary date. Paste settings reuses a previous `Tops: Scale: … Period:` summary from an earlier run. Wizard steps edit one bot message in place. |
+| `/start` | Asks for the Letterboxd export ZIP, then builds the charts. Default uses the usual set. Customize sets the top size (1–100), Scale (5 / 10 / 100, default 5), the rating-count threshold for average-rating tops, whether rewatches count in averages, whether to show likes (♥) and reviews (≡), optional Top review (default on), optional exclusions from watch-count tops (USA, English, Drama, Comedy, custom exclude keywords), optional search keywords (film lists after charts), Pace (months on the viewing pace chart: 6 / 12 / 24 / all, default 12), the watch period, and films with no diary date. Paste settings reuses a previous `Tops: Scale: … Period:` summary from an earlier run. Wizard steps edit one bot message in place. |
 | `/start letterboxd` | The same wizard. This is what `https://t.me/lebxdbot?start=letterboxd` opens. |
 | `/stop` | Clears the wizard. If a chart run is already in GitHub Actions, it stops that run. |
 
@@ -74,7 +74,7 @@ Dates are month before year. `2021-06.2022` means 2021-01-01 through 2022-06-30.
 
 ## Customize averages and which rows appear
 
-After the ZIP, the mode step offers **Default**, **Customize**, and **Paste settings**. Paste settings asks for a previous settings paragraph (the line that starts with `Tops:` and ends with `Period:`; when the period is a date range it may also include `No diary date:`). Extra text around that paragraph is fine. A bad paste stays on that step and asks again. The bot’s own summary is compact (`Tops: Scale: Threshold: Rewatches: Likes: … Exclude: Search: Period:`), shown as a monospace copyable block in Telegram, puts count-top filters and keywords under `Exclude:` (e.g. `Exclude: USA, Drama, "Wood".` when those are filtered out; `Exclude: none.` when nothing is), uses short `Search:` for film-list keywords, and ends with an italic note (outside the code block) that you can paste the summary into Paste settings later. Paste accepts `Rewatches:` and older `Rewatches in averages:`. Older summaries with separate `USA: yes/no` fields still parse.
+After the ZIP, the mode step offers **Default**, **Customize**, and **Paste settings**. Paste settings asks for a previous settings paragraph (the line that starts with `Tops:` and ends with `Period:`; when the period is a date range it may also include `No diary date:`). Extra text around that paragraph is fine. A bad paste stays on that step and asks again. The bot’s own summary is compact (`Tops: Scale: Threshold: Rewatches: Likes: … Exclude: Search: Pace: Period:`), shown as a monospace copyable block in Telegram, puts count-top filters and keywords under `Exclude:` (e.g. `Exclude: USA, Drama, "Wood".` when those are filtered out; `Exclude: none.` when nothing is), uses short `Search:` for film-list keywords, and ends with an italic note (outside the code block) that you can paste the summary into Paste settings later. Paste accepts `Rewatches:` and older `Rewatches in averages:`. Older summaries with separate `USA: yes/no` fields still parse.
 
 On **Customize**, after top size comes **Scale** (5 / 10 / 100, default **5**): tip and axis numbers use `value × (scale/5)` on full-precision 0.5–5 means, then round (scale ≥ 100 → integer; > 10 → 1dp; < 5 → 3dp; else 2dp). Colors, ranking, and thresholds stay on the internal scale. Top review ★/½ stay 5-point. Settings summary: `Scale: 5|10|100.` right after `Tops:` (no `10-point ratings:` line). Paste accepts `Scale:`; older `10-point ratings: yes/no` maps yes→10, no→5; when both appear, Scale wins. Invalid Scale stays on the paste step with an error.
 
@@ -98,7 +98,7 @@ Next, the wizard asks whether to remove some rows from the **watch-count** tops.
 | Choice | What happens |
 | --- | --- |
 | **No** (default) | Keep every row. Same as including USA, English, Drama, and Comedy, and adding no exclude keywords. Then ask about search keywords. |
-| **Yes** | Ask the toggles below, then optional exclude keywords, then search keywords, then the watch period. |
+| **Yes** | Ask the toggles below, then optional exclude keywords, then search keywords, then Pace and the watch period. |
 
 Built-in toggles (only on the **Yes** branch):
 
@@ -117,6 +117,13 @@ Bar and column charts label each bar with the **count** and the **average rating
 **Liked hearts** (`♥`, U+2665 only — never emoji) come from film-level `likes/films.csv` (Name+Year), scoped like the charts. Film-title bars (for example **Most often in the diary**) append `♥` after the visible title, including after a `...` truncation. Average-rating category bars (genres, directors, actors, …) show `♥ N` beside the name when that row’s average set includes N > 0 liked films. Quantitative count tips add `♥ N` only when N > 0: **inline** after count + average on horizontal bars; on a **separate** tip line above the pair on vertical columns. Charts that already show a **Watch year** legend also get a **Most liked** side list under it: top N positions by liked-film count (`1. Name ♥ 12` with bold mark and count); omitted entirely when nothing is liked. The list is a compact text block with tight line spacing (not stretched to bar height). The combined weekday + month figure uses two lists instead of one mixed ranking: **Most liked weekdays** (every weekday with likes, up to all seven) and **Most liked months** (capped by the customize top size). A list with no likes is omitted.
 
 **Review marks** use bold `≡` (U+2261 IDENTICAL TO — never emoji; no VS15), same weight emphasis as bold `♥ N` on average labels. Source is top-level `reviews.csv` (unique Name+Year for presence; not `likes/reviews.csv`). Layout matches likes: bare `≡` after film titles (including after truncation), bold `≡ M` on average-rating category labels when M > 0, bold inline after count+avg on horizontal tips, and on a separate tip line on vertical columns (combined as `♥ N ≡ M` when both apply). Charts with a Watch year legend also get **Most reviewed** directly under **Most liked** (same top-N / weekday+month split rules, compact line spacing; bold `≡` + bold count), except **Most often in the diary**, which has no Most liked list and ranks **Most reviewed** library-wide by review-row count (only films with more than one review). **Film watches by year** adds an in-plot **Most reviewed years** panel (same date-bound tip counts; top-left at the tallest-bar shelf and raised only on overlap; five rows per column wrapping right, with a short final remainder of 1–3 rebalanced across the last two columns; omitted when no year has reviews). Genre×year and decade×genre stacks share one run-wide red→violet genre color map (same name → same hex); stack and legend order follow that spectrum among the genres shown. Watch-date chart tips / Most reviewed buckets use each review’s own `Date`. Search-keyword HTML bolds the mark. DejaVu Sans has the glyph (same face as ♥).
+
+**Pace** comes after the search keywords, right before the watch period: how many months **Viewing pace by month** shows. Buttons 6, 12, 24 and All, or a typed number from 2 to 120. The default is **12**.
+
+- The months end with the last one that has a dated diary entry in the watch period. Months without views stay as 0. A shorter history starts at its first month with an entry, and then the title names no number of months.
+- **All** shows the whole watch period.
+- The mean line and the title follow the setting. No other chart changes, and the films per month in the text report stay the mean of the whole period. A period of up to 45 days still gives a chart by day.
+- Settings summary: `Pace: 12.` or `Pace: all.` right before `Period:`. A pasted summary without it means 12. An invalid value stays on the paste step with an error.
 
 ## Charts
 
@@ -164,7 +171,7 @@ Description (what Telegram shows on an unused/empty chat, and “What can this b
 
 > Letterboxd Stats (@lebxdbot) builds charts from a Letterboxd export ZIP.
 >
-> /start, then the ZIP. Default, Customize, or paste settings. Customize edits one message: tops 1–100, scale 5/10/100, threshold, rewatches in averages, likes (♥), reviews (≡), Top review, Exclude on count tops, Search keywords, watch period. /stop leaves the questions. A started chart run stops too.
+> /start, then the ZIP. Default, Customize, or paste settings. Customize edits one message: tops 1–100, scale 5/10/100, threshold, rewatches in averages, likes (♥), reviews (≡), Top review, Exclude on count tops, Search keywords, Pace months, watch period. /stop leaves the questions. A started chart run stops too.
 >
 > Author:
 > https://www.last.fm/user/pretendless

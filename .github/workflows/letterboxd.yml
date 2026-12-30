@@ -63,6 +63,11 @@ on:
         required: false
         default: "5"
         type: string
+      pace:
+        description: Months on Viewing pace by month (2–120, or all for the whole period; default 12)
+        required: false
+        default: "12"
+        type: string
       include_usa:
         description: Include USA in country tops (true/false)
         required: false
@@ -236,6 +241,7 @@ jobs:
           LETTERBOXD_SHOW_REVIEWS: ${{ inputs.show_reviews }}
           LETTERBOXD_SHOW_TOP_REVIEW: ${{ inputs.show_top_review }}
           LETTERBOXD_RATING_SCALE: ${{ inputs.rating_scale }}
+          LETTERBOXD_PACE: ${{ inputs.pace }}
           LETTERBOXD_INCLUDE_USA: ${{ inputs.include_usa }}
           LETTERBOXD_INCLUDE_ENGLISH: ${{ inputs.include_english }}
           LETTERBOXD_INCLUDE_DRAMA: ${{ inputs.include_drama }}

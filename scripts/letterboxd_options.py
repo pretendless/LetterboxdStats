@@ -3,6 +3,7 @@
 Wizard defaults (also the GitHub Actions defaults):
   top_n=20 (allowed 1–100),
   rating_scale=5 (allowed 5, 10, 100 — display × scale/5; internal 0.5–5),
+  pace_months=12 (allowed 2–120, or None for "all" — Viewing pace by month),
   min_rated=4 (allowed 1–50),
   include_rewatch_in_averages=False (unique-film means),
   show_likes=True, show_reviews=True (♥ / ≡ on charts and search),
@@ -38,6 +39,10 @@ slots). Internal Letterboxd 0.5–5 values stay unchanged for color, ranking,
 thresholds, and fractional steps. Top review ★/½ glyphs still use the 5-point
 value. Counts, ♥/≡ totals, percentages, ranks, and years are not multiplied.
 
+pace_months (default 12) is how many months Viewing pace by month shows, up to the
+last month with a dated diary entry in the period. Its mean and title follow it.
+None ("all") shows the whole period. No other chart or number uses it.
+
 Optional search keywords are separate: after all chart PNGs, each keyword
 gets a Telegram film list where the substring matches film metadata
 (genre, director, actor, studio, country, language, release year).
@@ -63,6 +68,9 @@ MIN_RATED_MAX = 50
 MIN_RATED_DEFAULT = 4
 RATING_SCALES = (5, 10, 100)
 RATING_SCALE_DEFAULT = 5
+PACE_MONTHS_MIN = 2
+PACE_MONTHS_MAX = 120
+PACE_MONTHS_DEFAULT = 12
 EXCLUDE_KEYWORDS_MAX = 20
 EXCLUDE_KEYWORD_MAX_LEN = 40
 SEARCH_KEYWORDS_MAX = EXCLUDE_KEYWORDS_MAX
@@ -124,6 +132,13 @@ def clamp_rating_scale(value, default: int = RATING_SCALE_DEFAULT) -> int:
     if n in RATING_SCALES:
         return n
     return default
+
+
+def clamp_pace_months(value, default: int = PACE_MONTHS_DEFAULT) -> int | None:
+    """Months on Viewing pace by month. "all" → None, the whole period."""
+    if str(value or "").strip().lower() == "all":
+        return None
+    return _clamp_int(value, PACE_MONTHS_MIN, PACE_MONTHS_MAX, default)
 
 
 def _clamp_int(value, lo: int, hi: int, default: int) -> int:
@@ -367,6 +382,7 @@ class ChartOptions:
     show_reviews: bool = True
     show_top_review: bool = True
     rating_scale: int = RATING_SCALE_DEFAULT
+    pace_months: int | None = PACE_MONTHS_DEFAULT
     include_usa: bool = True
     include_english: bool = True
     include_drama: bool = True
@@ -431,6 +447,7 @@ def read_chart_options(env: dict | None = None) -> ChartOptions:
         show_reviews=show_reviews,
         show_top_review=show_top_review,
         rating_scale=_rating_scale_from_env(src),
+        pace_months=clamp_pace_months(src.get("LETTERBOXD_PACE")),
         include_usa=parse_bool_flag(src.get("LETTERBOXD_INCLUDE_USA"), True),
         include_english=parse_bool_flag(src.get("LETTERBOXD_INCLUDE_ENGLISH"), True),
         include_drama=parse_bool_flag(src.get("LETTERBOXD_INCLUDE_DRAMA"), True),

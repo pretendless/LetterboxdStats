@@ -247,7 +247,7 @@ test("/charts and a ZIP give the same questions and the same settings", async ()
     await open(say);
     sent.length = 0;
     const steps = [];
-    for (const answer of ["customize", "7", "10", "3", "yes", "yes", "no", "no", "no", "custom range", "2021-06.2022", "yes"]) {
+    for (const answer of ["customize", "7", "10", "3", "yes", "yes", "no", "no", "no", "all", "custom range", "2021-06.2022", "yes"]) {
       steps.push(JSON.parse(env.BOT_KV.store.get("lebxd:await:1001") || "{}").step);
       await say(answer);
     }
@@ -261,6 +261,8 @@ test("/charts and a ZIP give the same questions and the same settings", async ()
   });
   assert.deepEqual([library.steps, library.settings], [zip.steps, zip.settings]);
   assert.equal(library.settings.date_from, "2021-01-01");
+  assert.ok(library.steps.includes("pace"));
+  assert.equal(library.settings.pace, "all");
   assert.deepEqual([library.source, library.file, zip.source, zip.file], ["library", undefined, undefined, ZIP.file_id]);
 });
 
@@ -321,6 +323,7 @@ test("inline default button answers the callback before dispatch", async () => {
     assert.equal(dispatch.body.inputs.top_n, "20");
     assert.equal(dispatch.body.inputs.min_rated, "4");
     assert.equal(dispatch.body.inputs.rating_scale, "5");
+    assert.equal("pace" in dispatch.body.inputs, false);
     assert.equal(env.BOT_KV.store.get("lebxd:await:111"), undefined);
   } finally {
     globalThis.fetch = previousFetch;
@@ -357,6 +360,7 @@ test("custom range 2021-06.2022 dispatches 2021-01-01 through 2022-06-30", async
   await say("да"); // search keywords gate
   await say("Elijah Wood");
   await say("done");
+  await say("24"); // pace
   await say("свой диапазон");
   await say("2021-06.2022");
   assert.match(sent.at(-1).text, /no diary date/i);
@@ -369,6 +373,7 @@ test("custom range 2021-06.2022 dispatches 2021-01-01 through 2022-06-30", async
   assert.equal(dispatch.body.inputs.show_reviews, "true");
   assert.equal(dispatch.body.inputs.show_top_review, "false");
   assert.equal(dispatch.body.inputs.rating_scale, "10");
+  assert.equal(dispatch.body.inputs.pace, "24");
   assert.equal(dispatch.body.inputs.include_usa, "true");
   assert.equal(dispatch.body.inputs.include_english, "false");
   assert.equal(dispatch.body.inputs.include_drama, "true");
