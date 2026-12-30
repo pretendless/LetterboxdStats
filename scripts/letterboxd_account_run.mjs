@@ -76,13 +76,22 @@ export function telegramApi({ token, base = "https://api.telegram.org", fetchImp
         signal: AbortSignal.timeout(120_000),
       });
       body = await res.json();
-    } catch {
+    } catch (err) {
       // The original error can carry the request URL, which contains the bot token.
-      throw new Error(`telegram ${method}`);
+      const code = String((err && err.cause && err.cause.code) || "");
+      throw new Error(`telegram ${method} ${/^[A-Z_]{3,40}$/.test(code) ? code : "network"}`);
     }
-    if (!body.ok) throw new Error(`telegram ${method}`);
+    if (!body.ok) throw new Error(`telegram ${method} ${Number(body.error_code) || "refused"}`);
     return body.result;
   };
+}
+
+/** Why a step threw, in words that are safe in a public log. Page and browser error text is not. */
+export function safeReason(err) {
+  const message = String((err && err.message) || "");
+  return /^(telegram [A-Za-z]+ [A-Za-z0-9_]+|browser closed|no answer|virtual screen|chrome did not start|devtools)$/.test(message)
+    ? message
+    : "other";
 }
 
 /** noVNC's page loads even when x11vnc is dead, so ask x11vnc itself. */
@@ -200,6 +209,7 @@ async function login(ctx) {
   }
   ctx.cleanups.push(async () => window.close());
   window.gate.start();
+  ctx.stage = "link";
   const message = await telegram("sendMessage", {
     chat_id: job.chat_id,
     text: accountText.link(window.url),
@@ -207,18 +217,21 @@ async function login(ctx) {
     link_preview_options: { is_disabled: true },
   });
   ctx.cleanups.push(() => telegram("deleteMessage", { chat_id: job.chat_id, message_id: message.message_id }));
+  console.log("link: sent");
 
+  ctx.stage = "sign-in";
   const deadline = Date.now() + times.windowMs;
   const problem = await waitForSignIn(browser, window.gate, { site, host, deadline, pollMs: times.pollMs });
   if (problem) return { result: problem };
 
+  ctx.stage = "session";
   const save = async () => {
     const cookies = siteCookies(await browser.cookies(), host);
     return { cookies, res: await worker("session", { session: encryptSession(cookies, job.chat_id, key) }) };
   };
   const { cookies, res } = await save();
   if (res.status === 409) return { result: STOPPED };
-  if (!res.ok) return { result: "failed" };
+  if (!res.ok) throw new Error("session");
   const name = signedInName(cookies);
   // The session is stored now, so a failure below must not read as a failed sign-in.
   try {
@@ -277,6 +290,7 @@ export async function runJob({
     host: new URL(site).hostname,
     times: { ...DEFAULT_TIMES, ...times },
     cleanups: [],
+    stage: "browser",
   };
   const cleanup = async () => {
     for (const fn of ctx.cleanups.splice(0).reverse()) await fn().catch(() => {});
@@ -294,8 +308,11 @@ export async function runJob({
         startUrl: job.mode === "login" ? new URL(SIGN_IN_PATH, site).href : "about:blank",
       });
       ctx.cleanups.push(async () => ctx.browser.close());
+      ctx.stage = job.mode === "login" ? "window" : "export";
       return await (job.mode === "login" ? login(ctx) : exportWithSession(ctx));
-    } catch {
+    } catch (err) {
+      // After a stop, cleanup closes the browser under the running step. That is not a failure.
+      if (!(signal && signal.aborted)) console.log(`failed at: ${ctx.stage} (${safeReason(err)})`);
       return { result: "failed" };
     }
   };
@@ -372,7 +389,7 @@ async function main(command) {
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
   main(process.argv[2]).catch((err) => {
     // These messages are the fixed strings above. Anything else is reduced to one word.
-    const known = /^(job id|claim( \d{3})?|command|finish|telegram \w+|LEBXD_SESSION_KEY must be .*)$/;
+    const known = /^(job id|claim( \d{3})?|command|finish|telegram \w+( \w+)?|LEBXD_SESSION_KEY must be .*)$/;
     console.error(known.test(err && err.message) ? err.message : "job failed");
     process.exit(1);
   });

@@ -13,7 +13,7 @@ import { accountSessionKey, accountText, resultText } from "../vm/letterboxd_acc
 import { classifyPage, leftSignIn, until } from "./letterboxd_account_browser.mjs";
 import { SECRET, SESSION_KEY, fakeD1, fakeSite, fakeTelegram, realWorker } from "./letterboxd_account_fakes.mjs";
 import { createGate } from "./letterboxd_account_gate.mjs";
-import { runJob, telegramApi, workerApi } from "./letterboxd_account_run.mjs";
+import { runJob, safeReason, telegramApi, workerApi } from "./letterboxd_account_run.mjs";
 import { main as historyStep } from "./letterboxd_history.mjs";
 import { decryptSession, encryptSession, siteCookies, toCdpCookies } from "./letterboxd_account_session.mjs";
 
@@ -78,7 +78,18 @@ test("a failed Telegram call never repeats the URL with the bot token", async ()
       throw new Error(`fetch failed ${url}`);
     },
   });
-  await assert.rejects(telegram("sendMessage", {}), (err) => !err.message.includes("SECRET"));
+  await assert.rejects(telegram("sendMessage", {}), { message: "telegram sendMessage network" });
+});
+
+test("a failure reason names the Telegram code and never the error text", async () => {
+  const reason = (fetchImpl) =>
+    telegramApi({ token: "123:SECRET", fetchImpl })("sendMessage", {}).then(() => "none", safeReason);
+  const refused = { ok: false, error_code: 400, description: "Bad Request: private detail" };
+  assert.equal(await reason(async () => Response.json(refused)), "telegram sendMessage 400");
+  const down = Object.assign(new Error("fetch failed"), { cause: { code: "ETIMEDOUT" } });
+  assert.equal(await reason(() => Promise.reject(down)), "telegram sendMessage ETIMEDOUT");
+  assert.equal(safeReason(new Error("browser closed")), "browser closed");
+  assert.equal(safeReason(new Error("Cannot open https://example.invalid/#token")), "other");
 });
 
 test("the gate opens once, for one browser, and expires", async () => {
@@ -509,6 +520,41 @@ test("claim omits the job id, and the relay still receives the workflow job id",
   });
   assert.equal(await done, "link_unused");
   assert.equal(seen, jobId);
+});
+
+test("a failed job logs the stage that threw, and no private text", browserTest, async (t) => {
+  const run = async (telegram, tunnel = async (port) => ({ url: `http://127.0.0.1:${port}`, close() {} })) => {
+    await worker.say(ANN, "/login");
+    const jobId = worker.jobs.at(-1);
+    const api = workerApi({ base: worker.url, secret: SECRET, jobId });
+    const claim = await api("claim", { run_id: "123" });
+    const lines = [];
+    const log = t.mock.method(console, "log", (line) => lines.push(line));
+    try {
+      const result = await runJob({
+        job: claim.body, jobId, key: SESSION_KEY, worker: api, telegram, site: site.url, chrome: CHROME, tunnel, times: TIMES,
+      });
+      return { result, lines };
+    } finally {
+      log.mock.restore();
+    }
+  };
+  const real = telegramApi({ token: "bot-token", base: tg.url });
+
+  const refused = telegramApi({ token: "bot-token", fetchImpl: async () => Response.json({ ok: false, error_code: 403 }) });
+  assert.deepEqual(await run(refused), { result: "failed", lines: ["failed at: link (telegram sendMessage 403)"] });
+  assert.equal(tg.texts(ANN).at(-1), resultText("failed"));
+
+  // Chrome dies just after the link goes out.
+  const killChrome = async (method, params) => {
+    const sent = await real(method, params);
+    if (method === "sendMessage") {
+      spawnSync("pkill", ["-9", "-f", "user-data-dir=.*/lebxd-"]);
+      await sleep(500);
+    }
+    return sent;
+  };
+  assert.deepEqual(await run(killChrome), { result: "failed", lines: ["link: sent", "failed at: sign-in (browser closed)"] });
 });
 
 test("no link is sent for a window nobody can reach, and the owner is told", browserTest, async () => {
