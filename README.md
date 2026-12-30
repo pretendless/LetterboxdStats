@@ -227,7 +227,7 @@ Manual workflows, after merge to `main`:
 2. **Set webhook** — points @lebxdbot at `https://t2t-box.prtndz.workers.dev/lebxd`.
 3. **Setup bot** — English BotFather profile and command menu. Run this after merge. It does not register the webhook.
 4. **Letterboxd** — the chart job. The worker starts it.
-5. **Library history** — `migrate` checks that `CLOUDFLARE_API_TOKEN` can read and write D1, then creates the comparison tables. Run it once before setting `LETTERBOXD_OWNER_IDS`. `forget` deletes one owner's history; the worker starts it on `/forget yes`.
+5. **Library history** — `migrate` checks that `CLOUDFLARE_API_TOKEN` can read and write D1, then creates the tables in `db/migrations/`. Run it once before setting `LETTERBOXD_OWNER_IDS`, and again when a new file appears there. It is safe to repeat. `forget` deletes one owner's history; the worker starts it on `/forget yes`.
 6. **Letterboxd account** — the owner sign-in and export job. The worker starts it.
 
 Layout:

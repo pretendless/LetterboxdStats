@@ -592,6 +592,11 @@ def test_http_client():
         replies[:] = [(500, {}), (429, {}), good]
         assert db.query("SELECT ?1", [5]) == [{"a": 1}] and db.rows_written == 3 and len(seen) == 3
         assert seen[0][1] == {"sql": "SELECT ?1", "params": ["5"]}
+        one, two = ({"results": [{"n": n}], "meta": {"rows_written": n}} for n in (1, 2))
+        replies[:] = [(200, {"success": True, "result": [one]}), (200, {"success": True, "result": [one, two]})]
+        assert db.batch([("SELECT ?1", ["é"]), ("SELECT 2", [])]) == [[{"n": 1}], [{"n": 2}]]  # half an answer is none
+        assert seen[-1][1] == {"batch": [{"sql": "SELECT ?1", "params": ["é"]}, {"sql": "SELECT 2", "params": []}]}
+        assert db.rows_written == 6
         for body, reason in (("no such table: owner_export: SQLITE_ERROR", "no table"),
                              ("You have exceeded the daily write limit", "limit"), ("secret detail", "http 400")):
             replies[:] = [(400, {"success": False, "errors": [{"message": body}]})]
@@ -619,11 +624,11 @@ def test_http_client():
             assert status.startswith("failed. ") and words in status and messages == [], status
             assert "tok" not in status.replace("token", "").replace("TOKEN", "")
             assert not any("CREATE" in body["sql"] for _, body in seen) and not replies
-        replies[:] = [good] * 5
+        replies[:] = [good] * 7
         seen.clear()
         with contextlib.redirect_stdout(io.StringIO()):
             assert h.run("migrate", env) == ("migrated", [])
-        assert [body["sql"].split()[0] for _, body in seen] == ["SELECT", "DROP", "CREATE", "CREATE", "CREATE"]
+        assert [body["sql"].split()[0] for _, body in seen] == ["SELECT", "DROP", *["CREATE"] * 5]
         replies[:] = [(401, denied)]
         status, [text] = h.run("compare", {**env, **ENV, "CHAT_ID": ANN}, ann().zip(D1))
         assert status == "failed (database: no access)" and "CLOUDFLARE_API_TOKEN cannot use the D1 database" in text

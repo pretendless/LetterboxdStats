@@ -252,7 +252,10 @@ def read_snapshot(zip_path, now: datetime | None = None) -> Snapshot:
 
 
 class D1:
-    """Cloudflare D1 over HTTP. query(sql, params) returns the result rows."""
+    """Cloudflare D1 over HTTP. query(sql, params) returns the result rows.
+
+    batch([(sql, params), ...]) runs in one transaction and returns the rows of each.
+    """
 
     def __init__(self, url: str, token: str, *, deadline_s: float = DEADLINE_S):
         self.url = url
@@ -271,8 +274,19 @@ class D1:
         return cls(f"{base}/accounts/{account}/d1/database/{database}/query", token)
 
     def query(self, sql: str, params=()) -> list[dict]:
+        return self._send(self._statement(sql, params), 1)[0]
+
+    def batch(self, statements) -> list[list[dict]]:
+        batch = [self._statement(sql, params) for sql, params in statements]
+        return self._send({"batch": batch}, len(batch))
+
+    @staticmethod
+    def _statement(sql: str, params) -> dict:
         # Bind strings only: the HTTP API turns every JSON number into REAL.
-        body = json.dumps({"sql": sql, "params": [str(p) for p in params]}, ensure_ascii=False)
+        return {"sql": sql, "params": [str(p) for p in params]}
+
+    def _send(self, payload: dict, count: int) -> list[list[dict]]:
+        body = json.dumps(payload, ensure_ascii=False)
         request = urllib.request.Request(
             self.url,
             data=body.encode("utf-8"),
@@ -288,9 +302,10 @@ class D1:
                 raise DbError("timeout")
             try:
                 with urllib.request.urlopen(request, timeout=min(35, left)) as response:
-                    result = json.loads(response.read())["result"][0]
-                self.rows_written += int((result.get("meta") or {}).get("rows_written") or 0)
-                return result.get("results") or []
+                    answer = json.loads(response.read())["result"]
+                results = [answer[n] for n in range(count)]
+                self.rows_written += sum(int((r.get("meta") or {}).get("rows_written") or 0) for r in results)
+                return [r.get("results") or [] for r in results]
             except urllib.error.HTTPError as err:
                 if err.code != 429 and err.code < 500:
                     raise DbError(self._reason(err)) from None
@@ -345,6 +360,12 @@ def forget(db, owner: str) -> bool:
     # Exports first: a job that is saving right now can then add no more rows or finish.
     db.query("DELETE FROM owner_export WHERE owner_id = ?1", [owner])
     db.query("DELETE FROM owner_export_change WHERE owner_id = ?1", [owner])
+    for table in ("owner_feed_entry", "owner_feed"):
+        try:
+            db.query(f"DELETE FROM {table} WHERE owner_id = ?1", [owner])
+        except DbError as err:
+            if err.reason != "no table":  # Migration 0002 has not run: nothing is stored there.
+                raise
     return bool(had)
 
 
