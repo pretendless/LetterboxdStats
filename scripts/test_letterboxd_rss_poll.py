@@ -34,8 +34,8 @@ ALPHA = item(1, "Alpha", "2026-12-18", at(18), rating="4")
 BETA = item(2, "Beta", "2026-12-21", at(21), rating="2.5", like=True, review="<p>Private words.</p>")
 WORDS = re.compile(
     r"(::error::)?(feed check|library history): (read \(ok\)|(refused|missing|failed|limited) \((http \d{3}|[a-z ]+)\)|saved(, possible gap)?|"
-    r"stopped( before)?|waiting for the next scheduled check|no longer waiting|no request before the time in retry-after|no export saved|no diary entries|not set up|nothing to add to|older copy, nothing saved|"
-    r"other feeds skipped after a refusal|rebuilt|failed \(database: [a-z ]+\))"
+    r"stopped( before)?|waiting for the time in retry-after|no export saved|no diary entries|not set up|nothing to add to|older copy, nothing saved|"
+    r"rebuilt|failed \(database: [a-z ]+\))"
 )
 
 
@@ -91,20 +91,23 @@ def quiet(action, *args, **kwargs):
     return out, [line.partition(": ")[2] for line in lines]
 
 
-def check(db, *owners, now=None, scheduled=True):
-    """All three steps for these owners. (messages, log lines). now replaces the time of the copy."""
-    (targets, _), log = quiet(p.find_targets, db, list(owners or (ANN,)), scheduled, (ANN, BOB), now)
-    results, more = quiet(p.fetch_all, targets)
-    for result in results:
-        if now and result["fresh"]:
-            if result["retry_at"]:
-                wait = datetime.fromisoformat(result["retry_at"]) - datetime.fromisoformat(result["fresh"])
-                result["retry_at"] = (now + wait).isoformat()
-            result["fresh"] = now.isoformat()
-    results = json.loads(json.dumps(results))  # as the file between two steps
-    (messages, ok), last = quiet(p.save_all, db, results, [ANN, BOB], scheduled)
-    assert ok
-    return messages, log + more + last
+def check(db, owner=ANN, now=None):
+    """All three steps for this owner. (log lines, whether the feed was read). now replaces the clock."""
+    target, log = quiet(p.find_target, db, owner, now)
+    if not target:
+        return log, False
+    real = datetime.now(timezone.utc)
+    result, more = quiet(p.fetch_result, target)
+    for key in ("fresh", "retry_at"):
+        if now and result[key]:
+            result[key] = (datetime.fromisoformat(result[key]) - real.replace(microsecond=0) + now).isoformat()
+    result = json.loads(json.dumps(result))  # as the file between two steps
+    read, last = quiet(p.save, db, result)
+    return log + more + last, read
+
+
+def text_of(db, read=True, now=None, owner=ANN):
+    return p.freshness(s.load(db, owner), read, now)
 
 
 def start():
@@ -116,7 +119,7 @@ def start():
 def rebuild(db, owner=ANN):
     """(message, {file: rows}) of /charts."""
     path = TMP / "library.zip"
-    (status, [text]), _ = quiet(h.run, "rebuild", {**OWNERS, "CHAT_ID": owner}, path, db)
+    (status, [text]), _ = quiet(h.run, "rebuild", {**OWNERS, "CHAT_ID": owner, "RUNNER_TEMP": str(TMP)}, path, db)
     assert status == "rebuilt", status
     with zipfile.ZipFile(path) as zf:
         return text, {n: list(csv.DictReader(io.StringIO(zf.read(n).decode()))) for n in zf.namelist()}
@@ -198,10 +201,10 @@ def test_retry_after():
         ("Tue, 22 Dec 2026 13:00:00 GMT", 3600), ("Tue, 22 Dec 2026 11:00:00 GMT", 0), ("Tue, 22 Dec 2026 13:00:00 -0000", 3600),
         ("Fri, 99 Dec 2026 11:00:00 GMT", 0),
     ):
-        assert p.retry_after(value, now) == now + timedelta(seconds=seconds), value
+        assert p.retry_after(value, now) == (now + timedelta(seconds=seconds) if seconds else None), value
     reply(429, retry_after=90)
-    answer = fetch()
-    assert answer[:2] == ("limited", "http 429") and answer.retry_at - answer.fresh == timedelta(seconds=90)
+    answer, now = fetch(), datetime.now(timezone.utc)
+    assert answer[:2] == ("limited", "http 429") and timedelta(seconds=60) < answer.retry_at - now <= timedelta(seconds=90)
 
 
 def test_unusable_answers():
@@ -256,15 +259,20 @@ def test_strange_username_is_never_requested():
 
 # --- what the owner hears ---------------------------------------------------
 
+NOT_READ = "<b>The RSS feed could not be read this time</b>, so newer entries may be missing. "
+GAP = "<b>Some diary entries may be missing.</b>"
+OFF = "<b>RSS is off.</b>"
 
-def test_new_entries_are_silent():
+
+def test_new_entries():
     db = start()
     feed(BETA, ALPHA)
-    assert check(db) == ([], ["read (ok)", "saved"])
-    text, files = rebuild(db)
+    assert check(db) == (["read (ok)", "saved"], True)
+    _, files = rebuild(db)
     assert [row["Name"] for row in files["diary.csv"]] == ["Alpha", "Beta"]
     assert files["reviews.csv"][0]["Review"] == "Private words." and files["likes/films.csv"][0]["Name"] == "Beta"
     now = s.load(db, ANN).sync.checked_at
+    text = text_of(db)
     assert text == (
         "<b>Saved library</b>\n"
         f"Full export: <b>20 December 2026</b>. Last successful RSS check: <b>{now.day} {now:%B %Y, %H:%M} UTC</b>. "
@@ -272,36 +280,100 @@ def test_new_entries_are_silent():
         "Ratings, likes and films marked watched without a diary entry may be older. "
         "To refresh them, send /start, then the full Letterboxd export ZIP."
     ), text
+    # A month without /charts is not a problem by itself: the feed was read just now.
+    check(db, now=at(60))
+    assert GAP not in text_of(db, now=at(60)) and NOT_READ not in text_of(db, now=at(60))
 
 
-def test_no_answer_waits_for_the_next_check():
+def test_every_failure_is_said_at_once():
     db = start()
+    feed(BETA, ALPHA)
+    check(db, now=at(22))
     before = db.dump()
-    for status in (500, 301):
-        reply(status)
-        assert check(db) == ([], [f"failed (http {status})"]) and db.dump() == before
-    feed(ALPHA)
-    assert check(db, now=at(22))[1] == ["read (ok)", "saved"]
-    feed()
-    before = db.dump()
-    assert check(db, now=at(23)) == ([], ["read (ok)", "no diary entries"]) and db.dump() == before
+    for answer, words in (
+        (lambda: reply(500), ["failed (http 500)"]),
+        (lambda: reply(301), ["failed (http 301)"]),
+        (lambda: reply(200, b"broken"), ["failed (not xml)"]),
+        (lambda: reply(429), ["limited (http 429)"]),
+        (feed, ["read (ok)", "no diary entries"]),
+    ):
+        answer()
+        for day in (23, 23, 24):  # The next /charts asks again, and nothing was stored.
+            Site.requests.clear()
+            assert check(db, now=at(day)) == (words, False) and len(Site.requests) == 1 and db.dump() == before
+        text = text_of(db, read=False, now=at(24))
+        assert NOT_READ + "Send /charts later to try again." in text
+        assert f"Last successful RSS check: <b>22 December 2026, {at(22):%H:%M} UTC</b>." in text
+        assert "Added since the export: <b>1</b>" in text
+    db = start()
+    reply(503)
+    check(db)
+    text, files = rebuild(db)  # The charts still use what is saved.
+    assert "Last successful RSS check: <b>none since this export</b>." in text and NOT_READ in text
+    assert [row["Name"] for row in files["diary.csv"]] == ["Alpha"]
 
 
-def test_gap_is_told_once():
+def test_retry_after_is_respected():
+    db = start()
+    feed(BETA, ALPHA)
+    check(db, now=at(22))
+    entries = db.dump("owner_feed_entry")
+    waiting = ["waiting for the time in retry-after"]
+    reply(429, retry_after=36000)
+    assert check(db, now=at(23, 0)) == (["limited (http 429)", *waiting], False)
+    saved = s.load(db, ANN)
+    assert saved.stopped is None and saved.sync.checked_at == at(22) and db.dump("owner_feed_entry") == entries
+    feed(BETA, ALPHA)
+    assert NOT_READ + "Letterboxd asked the bot to wait: send /charts after 23 December 2026, 10:00 UTC." in text_of(db, False, at(23, 6))
+    assert check(db, now=at(23, 6)) == (waiting, False) and not Site.requests
+    export(db, LIB, at(23, 7))  # Not even a new ZIP ends the wait.
+    assert check(db, now=at(23, 8)) == (waiting, False) and not Site.requests
+    # However often it happens, it never turns the feed off.
+    reply(429, retry_after=60)
+    for hour in range(10, 20):
+        assert check(db, now=at(23, hour))[0] == ["limited (http 429)", *waiting] and s.load(db, ANN).stopped is None
+    # A failure after the wait keeps the old time, which no longer matters.
+    reply(500)
+    assert check(db, now=at(24))[0] == ["failed (http 500)"]
+    assert "Send /charts later" in text_of(db, False, at(24))
+    feed(BETA, ALPHA)
+    assert check(db, now=at(24, 1)) == (["read (ok)", "saved"], True) and s.load(db, ANN).retry_at is None
+
+
+def test_state_written_by_the_first_version():
+    """It stored "limited <count> <asked_at> <retry_at>" and counted misses."""
+    db = start()
+    feed(BETA, ALPHA)
+    check(db, now=at(22))
+    db.con.execute("UPDATE owner_feed SET stopped = ?", (f"limited 3 {at(22).isoformat()} {at(23).isoformat()}",))
+    db.con.execute("UPDATE owner_feed_entry SET misses = 1")
+    saved = s.load(db, ANN)
+    assert saved.stopped is None and saved.retry_at == at(23) and s.feed_account(db, ANN)[1:] == (None, at(23))
+    assert check(db, now=at(24)) == (["read (ok)", "saved"], True)
+    assert {row["misses"] for row in db.con.execute("SELECT misses FROM owner_feed_entry")} == {0}
+
+
+def test_gap_is_told_until_a_new_export():
     db = start()
     feed(BETA)  # its oldest entry is newer than the export
-    assert check(db, now=at(22)) == ([[ANN, p.GAP_MESSAGE]], ["read (ok)", "saved, possible gap"])
-    assert "Some diary entries may be missing. Only a new ZIP" in rebuild(db)[0]
-    feed(item(3, "Gamma", "2026-12-24", at(24)))  # a second gap changes nothing for the owner
-    assert check(db, now=at(25)) == ([], ["read (ok)", "saved"])
+    assert check(db, now=at(22)) == (["read (ok)", "saved, possible gap"], True)
+    assert GAP in text_of(db)
+    feed(item(3, "Gamma", "2026-12-24", at(24)))
+    assert check(db, now=at(25)) == (["read (ok)", "saved"], True) and GAP in text_of(db)
     export(db, LIB, at(26))
-    assert "Some diary entries may be missing" not in rebuild(db)[0]
-    feed(item(4, "Delta", "2026-12-28", at(28)))
-    assert check(db, now=at(29))[0] == [[ANN, p.GAP_MESSAGE]]
+    assert GAP not in text_of(db)
+    # Between two /charts: the older one is still in the feed, or it is not.
+    delta, echo = item(4, "Delta", "2026-12-28", at(28)), item(5, "Echo", "2026-12-30", at(30))
+    feed(delta, ALPHA)
+    check(db, now=at(29))
+    feed(echo, delta)
+    assert check(db, now=at(40))[0] == ["read (ok)", "saved"] and GAP not in text_of(db)
+    feed(item(6, "Foxtrot", "2027-01-20", at(51)))
+    assert check(db, now=at(52))[0] == ["read (ok)", "saved, possible gap"] and GAP in text_of(db)
 
 
 def test_refusal_stops_until_a_new_export():
-    for status, reason, words in ((403, "refused", "refused the request"), (404, "missing", "has no feed")):
+    for status, reason, words in ((403, "refused", "refused the request"), (404, "missing", "has no RSS feed")):
         for checked_before in (False, True):
             db = start()
             if checked_before:
@@ -309,142 +381,44 @@ def test_refusal_stops_until_a_new_export():
                 check(db, now=at(22))
             entries = db.dump("owner_feed_entry")
             reply(status)
-            assert check(db) == ([[ANN, p.STOP_MESSAGES[reason]]], [f"{reason} (http {status})", "stopped"])
+            assert check(db) == ([f"{reason} (http {status})", "stopped"], False)
             assert s.load(db, ANN).stopped == reason and db.dump("owner_feed_entry") == entries
-            # No request and no message from now on, even after the site answers again.
+            # No request from now on, even after the site answers again.
             feed(BETA, ALPHA)
             for _ in range(2):
-                assert check(db) == ([], ["stopped before"]) and not Site.requests
+                assert check(db) == (["stopped before"], False) and not Site.requests
             text, files = rebuild(db)
-            assert f"RSS checks are off: Letterboxd {words}" in text and "A new ZIP starts them again" in text
+            assert f"{OFF} Letterboxd {words}" in text and "A new ZIP turns it on again" in text and NOT_READ not in text
+            assert ("/forget yes" in text) == (status == 404)
             assert len(files["diary.csv"]) == 1 + checked_before and ("none since this export" in text) != checked_before
             # The same ZIP again is not a new export. A newer one is.
-            assert export(db, LIB, at(20)) == "repeated" and check(db)[1] == ["stopped before"]
+            assert export(db, LIB, at(20)) == "repeated" and check(db)[0] == ["stopped before"]
             export(db, LIB, at(26))
-            assert "RSS checks are off" not in rebuild(db)[0] and s.load(db, ANN).stopped is None
-            assert check(db, now=at(27)) == ([], ["read (ok)", "saved"]) and s.load(db, ANN).stopped is None
-            # Refused again: one more message, because this is a new stop.
-            reply(status)
-            assert len(check(db)[0]) == 1 and check(db)[0] == []
+            assert OFF not in text_of(db) and s.load(db, ANN).stopped is None
+            assert check(db, now=at(27)) == (["read (ok)", "saved"], True) and s.load(db, ANN).stopped is None
 
 
-LIMIT_LINE = "Letterboxd answered “too many requests”. The bot tries again at a later scheduled check"
-
-
-def test_three_scheduled_429_in_a_row_stop():
-    db = start()
-    feed(BETA, ALPHA)
-    check(db, now=at(22))
-    entries = db.dump("owner_feed_entry")
-    reply(429)
-    for hour in (0, 6):
-        assert check(db, now=at(23, hour)) == ([], ["limited (http 429)", "waiting for the next scheduled check"])
-        # /charts leaves the feed alone until a scheduled check was due, and says so.
-        Site.requests.clear()
-        assert check(db, now=at(23, hour + 5), scheduled=False) == ([], ["waiting for the next scheduled check"])
-        assert not Site.requests and s.load(db, ANN).stopped is None
-        assert LIMIT_LINE + "." in p.freshness(s.load(db, ANN), at(23, hour + 5))
-    assert check(db, now=at(23, 12)) == ([[ANN, p.STOP_MESSAGES["limited"]]], ["limited (http 429)", "stopped"])
-    assert s.load(db, ANN).stopped == "limited" and db.dump("owner_feed_entry") == entries
-    feed(BETA, ALPHA)
-    assert check(db, now=at(24)) == ([], ["stopped before"]) and not Site.requests
-    text, _ = rebuild(db)
-    assert "RSS checks are off: Letterboxd answered “too many requests” three times in a row" in text and LIMIT_LINE not in text
-    export(db, LIB, at(26))
-    assert check(db, now=at(27))[1] == ["read (ok)", "saved"] and s.load(db, ANN).limit is None
-
-
-def test_another_answer_ends_the_row_of_429():
-    def failure():
-        reply(500)
-
-    for other, words in ((failure, "no longer waiting"), (lambda: feed(BETA, ALPHA), "saved"), (feed, "no diary entries")):
-        db = start()
-        reply(429)
-        check(db, now=at(23, 0))
-        check(db, now=at(23, 6))
-        other()
-        assert check(db, now=at(23, 12))[1][1:] == [words] and s.load(db, ANN).limit is None
-        reply(429)
-        assert check(db, now=at(23, 18))[0] == [] and s.load(db, ANN).limit.count == 1
-
-
-def test_429_on_charts_does_not_count():
-    db = start()
-    reply(429)
-    for day in (22, 23, 24, 25):
-        assert check(db, now=at(day), scheduled=False)[0] == [] and s.load(db, ANN).limit.count == 0
-    check(db, now=at(25, 13))  # The next scheduled check does not wait six hours.
-    assert s.load(db, ANN).limit.count == 1
-    check(db, now=at(25, 20), scheduled=False)
-    assert s.load(db, ANN).limit.count == 1
-    failed = s.load(db, ANN)
-    reply(500)  # Neither does a failure there end the row.
-    assert check(db, now=at(26), scheduled=False) == ([], ["failed (http 500)"]) and s.load(db, ANN) == failed
-
-
-def test_retry_after_holds_for_every_feed():
-    db = start()
-    export(db, library(("u9", "Omega", 18, 1.0)), at(20), BOB, "bob")
-    reply(429, retry_after=36000)
-    assert check(db, ANN, BOB, now=at(23, 0))[1] == [
-        "limited (http 429)", "other feeds skipped after a refusal", "waiting for the next scheduled check"
-    ]
-    assert len(Site.requests) == 1 and s.load(db, BOB).limit is None
-    feed(BETA, ALPHA)
-    text = p.freshness(s.load(db, ANN), at(23, 6))
-    assert LIMIT_LINE + ", not before 23 December 2026, 10:00 UTC." in text, text
-    wait = ["no request before the time in retry-after"]
-    assert check(db, ANN, BOB, now=at(23, 6)) == ([], wait) and check(db, BOB, now=at(23, 6), scheduled=False) == ([], wait)
-    export(db, LIB, at(23, 7))  # Not even a new ZIP ends the wait.
-    assert check(db, ANN, now=at(23, 8), scheduled=False) == ([], wait) and not Site.requests
-    assert check(db, ANN, BOB, now=at(23, 12))[1][:2] == ["read (ok)", "read (ok)"]
-
-
-def test_silent_failures_show_in_charts():
-    db = start()
-    warning = "<b>Newer entries may be missing</b>: "
-    none = "Last successful RSS check: <b>none since this export</b>."
-    reply(500)
-    check(db)
-    saved = s.load(db, ANN)
-    text = p.freshness(saved, at(21))
-    assert none in text and warning not in text
-    assert none in (text := p.freshness(saved, at(22))) and warning + "no RSS check has worked since this export." in text
-    feed(BETA, ALPHA)
-    check(db, now=at(22))
-    for answer in (lambda: reply(503), lambda: reply(200, b"broken")):
-        answer()
-        assert check(db)[0] == []
-    saved = s.load(db, ANN)
-    for now, stale in ((at(23), False), (at(23) + timedelta(seconds=1), True), (at(29), True)):
-        text = p.freshness(saved, now)
-        assert f"Last successful RSS check: <b>22 December 2026, {at(22):%H:%M} UTC</b>." in text, text
-        assert (warning + "the last successful RSS check was more than a day ago." in text) == stale
-
-
-def test_two_jobs_report_one_stop():
-    """/charts and the schedule are refused at the same moment."""
+def test_two_runs_at_once():
     db = start()
     reply(403)
-    (targets, _), _ = quiet(p.find_targets, db, [ANN])
-    first, second = quiet(p.fetch_all, targets)[0], quiet(p.fetch_all, targets)[0]
-    late = [{**first[0], "outcome": "read", "fresh": at(30).isoformat(), "entries": []}]
-    assert quiet(p.save_all, db, first, [ANN])[0] == ([[ANN, p.STOP_MESSAGES["refused"]]], True)
-    assert quiet(p.save_all, db, second, [ANN]) == (([], True), ["stopped before"])
+    target, _ = quiet(p.find_target, db, ANN)
+    first, second = quiet(p.fetch_result, target)[0], quiet(p.fetch_result, target)[0]
+    late = {**first, "outcome": "read", "fresh": at(30).isoformat(), "entries": []}
+    assert quiet(p.save, db, first) == (False, ["stopped"])
     before = db.dump()
-    assert quiet(p.save_all, db, late, [ANN]) == (([], True), ["stopped before"]) and db.dump() == before
+    for result in (second, late, {**first, "outcome": "limited", "retry_at": at(30).isoformat()}):
+        assert quiet(p.save, db, result) == (False, ["stopped before"]) and db.dump() == before
 
 
 def test_forget_during_a_request():
-    for status in (200, 403):
+    for status, headers in ((200, {}), (403, {}), (429, {"retry_after": 60})):
         db = start()
-        reply(status, xml(BETA))
-        (targets, _), _ = quiet(p.find_targets, db, [ANN])
-        results, _ = quiet(p.fetch_all, targets)
+        reply(status, xml(BETA), **headers)
+        target, _ = quiet(p.find_target, db, ANN)
+        result, _ = quiet(p.fetch_result, target)
         h.forget(db, ANN)
-        assert quiet(p.save_all, db, results, [ANN]) == (([], True), ["nothing to add to"]) and db.dump() == []
-        assert check(db) == ([], ["no export saved"])
+        assert quiet(p.save, db, result) == (False, ["nothing to add to"]) and db.dump() == []
+        assert check(db) == (["no export saved"], False)
 
 
 def test_outdated_copies():
@@ -455,72 +429,30 @@ def test_outdated_copies():
     before = db.dump()
     # A cache that says how old its copy is.
     feed(ALPHA, age=3600)
-    assert check(db) == ([], ["read (ok)", "older copy, nothing saved"]) and db.dump() == before
-    # A cache that does not: two /charts in a row get the same old copy and delete nothing.
+    assert check(db) == (["read (ok)", "older copy, nothing saved"], True) and db.dump() == before
+    # A cache that does not: several /charts in an hour get the same old copy and delete nothing.
     db = start()
     feed(gamma, BETA, ALPHA)
     check(db, now=at(24))
     feed(BETA, ALPHA)
-    for minutes in (10, 20, 30):
+    for minutes in (10, 20, 59):
         check(db, now=at(24) + timedelta(minutes=minutes))
-        assert s.load(db, ANN).sync.rows["3"].misses == 0
-    # With hours in between it is a deletion.
-    check(db, now=at(24, 18))
-    assert s.load(db, ANN).sync.rows["3"].misses == 1
-    check(db, now=at(25))
+        assert "3" in s.load(db, ANN).sync.rows
+    # Later it is a deletion.
+    check(db, now=at(24, 13))
     assert "3" not in s.load(db, ANN).sync.rows
 
 
 def test_owners_do_not_mix():
     db = start()
     export(db, library(("u9", "Omega", 18, 1.0)), at(20), BOB, "bob")
-
-    def answer(request):
-        name = request.path.split("/")[1]
-        reply_to[name](request)
-
-    def with_body(status, body):
-        reply(status, body)
-        return Site.answer
-
-    # A username that is gone stops one owner only.
-    reply_to = {"ann": with_body(404, b""), "bob": with_body(200, xml(item(1, "Omega", "2026-12-18", at(18), rating="1")))}
-    Site.answer = answer
-    messages, log = check(db, ANN, BOB)
-    assert [owner for owner, _ in messages] == [ANN] and log == ["missing (http 404)", "read (ok)", "stopped", "saved"]
-    assert [path for path, _ in Site.requests] == ["/ann/rss/", "/bob/rss/"]
-    assert s.load(db, BOB).stopped is None and not db.dump("owner_feed_entry", owner=ANN)
-
-    # A refusal means the bot is not welcome: the other feed is not even asked for.
-    db = start()
-    export(db, library(("u9", "Omega", 18, 1.0)), at(20), BOB, "bob")
+    before = db.dump(owner=BOB)
     reply(403)
-    messages, log = check(db, ANN, BOB)
-    assert [owner for owner, _ in messages] == [ANN] and len(Site.requests) == 1
-    assert "other feeds skipped after a refusal" in log and s.load(db, BOB).stopped is None
-
-    # Results for someone who is not an owner are not saved.
-    before = db.dump()
-    result = {"owner": "7", "account": "ann", "outcome": "refused", "fresh": None, "entries": []}
-    assert quiet(p.save_all, db, [result], [ANN, BOB]) == (([], True), []) and db.dump() == before
-
-
-def test_one_failing_owner_does_not_stop_the_other():
-    db = start()
-    export(db, library(("u9", "Omega", 18, 1.0)), at(20), BOB, "bob")
-    query = db.query
-
-    def broken(sql, params=()):
-        if params and params[0] == ANN:
-            raise h.DbError("network")
-        return query(sql, params)
-
-    db.query = broken
-    (targets, ok), log = quiet(p.find_targets, db, [ANN, BOB])
-    assert not ok and [t["owner"] for t in targets] == [BOB] and log == ["failed (database: network)"]
-    results = [{"owner": o, "account": a, "outcome": "missing", "fresh": None, "entries": [], "limited": False} for o, a in ((ANN, "ann"), (BOB, "bob"))]
-    (messages, ok), log = quiet(p.save_all, db, results, [ANN, BOB])
-    assert not ok and [owner for owner, _ in messages] == [BOB] and log == ["failed (database: network)", "stopped"]
+    check(db)
+    assert [path for path, _ in Site.requests] == ["/ann/rss/"] and db.dump(owner=BOB) == before
+    feed(item(1, "Omega", "2026-12-18", at(18), rating="1"))
+    assert check(db, BOB) == (["read (ok)", "saved"], True)
+    assert [path for path, _ in Site.requests] == ["/bob/rss/"] and s.load(db, ANN).stopped == "refused"
 
 
 def test_without_the_feed_tables():
@@ -529,13 +461,9 @@ def test_without_the_feed_tables():
         db.con.execute(statement)
     export(db, LIB, at(20))
     feed(BETA, ALPHA)
-    assert check(db, ANN, BOB) == ([], ["not set up"]) and not Site.requests
     text, files = rebuild(db)
     assert [row["Name"] for row in files["diary.csv"]] == ["Alpha"]
     assert "Last successful RSS check: <b>none since this export</b>" in text
-    # The tables vanish between two steps: still quiet.
-    result = {"owner": ANN, "account": "ann", "outcome": "refused", "fresh": None, "entries": []}
-    assert quiet(p.save_all, db, [result], [ANN]) == (([], True), ["not set up"])
 
 
 def test_feed_entries_come_after_the_export_on_the_same_day():
@@ -613,40 +541,50 @@ def test_steps_from_start_to_end():
         done = subprocess.run([sys.executable, str(SCRIPTS / command[0]), *command[1:]], env=env, text=True, capture_output=True)
         return quiet(lambda: (print(done.stdout + done.stderr, end=""), done.returncode == 0)[1])
 
-    # The schedule: no inputs, every owner. The second one has no export.
     feed(BETA, ALPHA)
-    for inputs in ({}, {"inputs": None}, {"inputs": {"chat_id": ANN, "source": "library"}}):
-        name = f"run-{len(list(TMP.iterdir()))}"
-        assert step(name, "targets", inputs) == (True, [] if inputs.get("inputs") else ["no export saved"])
-        assert (TMP / name / "output").read_text() == "ready=true\n"
-        assert step(name, "fetch", inputs, secrets=False) == (True, ["read (ok)"])
-        ok, [log] = step(name, "save", inputs)
-        assert ok and log in ("saved", "older copy, nothing saved")
-        assert json.loads((TMP / name / "letterboxd-feed" / "messages.json").read_text()) == []
-    ok, log = step(name, "rebuild", {})
-    assert (ok, log) == (True, ["rebuilt"])
-    assert "Added since the export: <b>1</b>" in json.loads((TMP / name / "m.json").read_text())["messages"][0]
+    event = {"inputs": {"chat_id": ANN, "source": "library"}}
+    assert step("run", "targets", event) == (True, [])
+    assert (TMP / "run" / "output").read_text() == "ready=true\n"
+    assert step("run", "fetch", event, secrets=False)[1] == ["read (ok)"]
+    assert step("run", "save", event) == (True, ["saved"])
+    left = TMP / "run" / "letterboxd-feed"
+    assert [path.name for path in left.iterdir()] == ["read"] and not (left / "read").read_text()
+    assert step("run", "rebuild", event) == (True, ["rebuilt"])
+    text = json.loads((TMP / "run" / "m.json").read_text())["messages"][0]
+    assert "Added since the export: <b>1</b>" in text and NOT_READ not in text
+    # A failed check of the next run says so, and leaves no file behind.
+    reply(500)
+    step("bad", "targets", event)
+    assert step("bad", "fetch", event, secrets=False)[1] == ["failed (http 500)"]
+    assert step("bad", "save", event) == (True, []) and not (TMP / "bad" / "letterboxd-feed").exists()
+    assert step("bad", "rebuild", event) == (True, ["rebuilt"])
+    assert NOT_READ in json.loads((TMP / "bad" / "m.json").read_text())["messages"][0]
     # Someone else's chat id, or none, looks nothing up.
-    for chat_id in ("7", "", "-1001"):
-        assert step("other", "targets", {"inputs": {"chat_id": chat_id}}) == (True, [])
+    for inputs in ({"chat_id": "7"}, {"chat_id": ""}, {"chat_id": "-1001"}, {}, None):
+        assert step("other", "targets", {"inputs": inputs}) == (True, [])
     assert not (TMP / "other" / "output").exists() and not (TMP / "other" / "letterboxd-feed").exists()
-    # Without 0002 the check ends quietly and /charts goes on.
+    # Without 0002 the check ends quietly and /charts goes on, also when it goes away between two steps.
+    feed(BETA, ALPHA)
+    step("gone", "targets", event)
+    step("gone", "fetch", event, secrets=False)
     for table in FEED:
         db.con.execute(f"DROP TABLE {table}")
-    assert step("late", "targets", {}) == (True, ["not set up"]) and not (TMP / "late" / "output").exists()
-    assert step("late", "rebuild", {}) == (True, ["rebuilt"])
+    assert step("gone", "save", event) == (True, ["not set up"])
+    assert step("late", "targets", event) == (True, ["not set up"]) and not (TMP / "late" / "output").exists()
+    assert step("late", "rebuild", event) == (True, ["rebuilt"])
     # Without 0001 too. The handlers of the rebuild step must know errors raised in the RSS modules.
     for table in EXPORT:
         db.con.execute(f"DROP TABLE {table}")
-    assert step("late", "targets", {}) == (True, ["not set up"])
-    assert step("late", "rebuild", {}) == (False, ["failed (database: no table)"])
+    assert step("late", "targets", event) == (True, ["not set up"])
+    assert step("late", "rebuild", event) == (False, ["failed (database: no table)"])
 
 
 def test_missing_setting_and_crash_print_fixed_words():
     folder = TMP / "crash"
     folder.mkdir()
+    (folder / "event.json").write_text(json.dumps({"inputs": {"chat_id": ANN}}))
     for env, words in (
-        ({**OWNERS}, "feed check: failed (CLOUDFLARE_API_TOKEN is missing)\n"),
+        ({**OWNERS, "GITHUB_EVENT_PATH": str(folder / "event.json")}, "feed check: failed (CLOUDFLARE_API_TOKEN is missing)\n"),
         ({**OWNERS, "GITHUB_EVENT_PATH": "/private-name"}, "feed check: failed (FileNotFoundError)\n"),
     ):
         done = subprocess.run(

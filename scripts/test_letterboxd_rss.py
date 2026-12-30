@@ -322,10 +322,10 @@ def test_deleted_entry_that_only_the_feed_had():
         item(n, name, f"2026-12-{d}", at(d)) for n, name, d in ((1, "Old", 20), (2, "Gone", 21), (3, "New", 22))
     )
     bot = Bot().check(22, gone, old)
-    assert "2" in bot.check(23, new, old).sync.rows  # once is not enough
-    assert "2" in bot.check(23, new, gone, old, hour=18).check(24, new, old).sync.rows  # not in a row
-    assert "2" not in bot.check(25, new, old).sync.rows
+    assert "2" in bot.check(22.02, new, old).sync.rows  # maybe a copy from before it was logged
+    assert "2" not in bot.check(22.05, new, old).sync.rows  # an hour after it was last seen
     assert [row[0] for row in bot.diary()] == ["New", "Old"]
+    assert "2" in bot.check(23, new, gone, old).sync.rows  # a wrong guess heals when it is back
 
 
 def test_entry_that_left_the_feed_is_not_deleted():

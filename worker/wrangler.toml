@@ -20,9 +20,9 @@ id = "69c9d9f3572a48469a312e5914e8a233"
 type = "durable-object"
 state = "deleted"
 
-# Starts letterboxd-feed.yml, UTC. An account on the Free plan can have 5 cron triggers.
+# No schedule. Keep the empty list: a deploy without this key leaves the old trigger on.
 [triggers]
-crons = ["17 */6 * * *"]
+crons = []
 
 # Same chat ids as the live tg2tmbot worker. Not a credential.
 [vars]

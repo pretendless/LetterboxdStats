@@ -4,8 +4,7 @@
     feed = feed_account(db, owner)                         whose feed to read, before the request
     saved = record_check(db, owner, account, entries, now)
     saved = record_stop(db, owner, account, REFUSED)
-    saved = record_limit(db, owner, account, Limit(1, asked_at, retry_at))   HTTP 429
-    saved = end_limit(db, owner, account)                  a scheduled check failed in another way
+    saved = record_wait(db, owner, account, retry_at)      HTTP 429 with a Retry-After
     merged_library(saved.library, saved.sync, saved.exported_at)
 
 A new ZIP needs no call here: load() applies the latest export to the stored entries.
@@ -25,29 +24,25 @@ from letterboxd_rss import Entry, Row, Sync, apply_export, apply_feed
 COLUMNS = (
     "entry_id", "kind", "name", "year", "watched_on", "rating", "rewatch", "liked", "body", "tmdb_id",
     "published_at", "logged_on", "item_key", "seen_at", "misses",
-)
+)  # misses is not used and always 0.
 # library, exported_at, account: the latest full export. sync: the feed on top of it.
-# stopped: why the feed is no longer read, or None. limit: the last answer was HTTP 429.
+# stopped: why the feed is no longer read, or None. retry_at: no request before this time, or None.
 # base: what _save compares with. result: what a record_ function did, one of the words below.
-Saved = namedtuple("Saved", "library exported_at account sync stopped limit base result", defaults=(None,))
+Saved = namedtuple("Saved", "library exported_at account sync stopped retry_at base result", defaults=(None,))
 Base = namedtuple("Base", "export_id version rows")
 
-# count: scheduled checks in a row that got HTTP 429. retry_at: Retry-After, or asked_at without it.
-Limit = namedtuple("Limit", "count asked_at retry_at")
-# retry_at: like the one of the limit, but a new export does not end it.
-Feed = namedtuple("Feed", "account stopped limit retry_at")
+Feed = namedtuple("Feed", "account stopped retry_at")
 
-# Values of owner_feed.stopped: refused, missing, or "limited <count> <asked_at> <retry_at>".
-# The last one is a stop only from MAX_LIMITED on. A stop holds for the export it was saved
-# with, so the next full export starts the checks again. Nothing else does.
+# Values of owner_feed.stopped. A stop holds for the export it was saved with, so the next
+# full export starts the checks again. Nothing else does. "limited <retry_at>" is no stop,
+# only the time from a Retry-After, and a new export does not end that wait.
 REFUSED = "refused"
 MISSING = "missing"
 LIMITED = "limited"
-MAX_LIMITED = 3
 
 SAVED, NEW_GAP, NO_ENTRIES = "saved", "saved, possible gap", "no diary entries"
 OLDER, STOPPED, STOPPED_BEFORE = "older copy, nothing saved", "stopped", "stopped before"
-WAITING, ENDED = "waiting for the next scheduled check", "no longer waiting"
+WAITING = "waiting for the time in retry-after"
 
 # ?1 owner, ?2 the export this save was computed from, ?3 the version it read.
 LATEST_EXPORT = (
@@ -61,29 +56,22 @@ def _time(text: str | None) -> datetime | None:
     return datetime.fromisoformat(text) if text else None
 
 
-def _read_stop(text: str | None) -> tuple[str | None, Limit | None]:
-    if not (text or "").startswith(LIMITED):
-        return text or None, None
-    _, count, asked_at, retry_at = text.split(" ")
-    limit = Limit(int(count), _time(asked_at), _time(retry_at))
-    return LIMITED if limit.count >= MAX_LIMITED else None, limit
-
-
-def _stop_text(stopped: str | None, limit: Limit | None) -> str:
-    if limit is None:
-        return stopped or ""
-    return f"{LIMITED} {limit.count} {limit.asked_at.isoformat()} {limit.retry_at.isoformat()}"
+def _read_stop(text: str | None) -> tuple[str | None, datetime | None]:
+    """(stopped, retry_at)."""
+    if (text or "").startswith(LIMITED):
+        return None, _time(text.split(" ")[-1])
+    return text or None, None
 
 
 def _pack(row: Row, checked_at: datetime | None) -> list:
     *fields, published, logged_on = row.entry
     seen_at = None if row.seen_at == checked_at else row.seen_at.isoformat()
-    return [*fields, published.isoformat(), logged_on, row.zip_key, seen_at, row.misses]
+    return [*fields, published.isoformat(), logged_on, row.zip_key, seen_at, 0]
 
 
 def _unpack(values: list, checked_at: datetime | None) -> Row:
-    *fields, published, logged_on, zip_key, seen_at, misses = values
-    return Row(Entry(*fields, _time(published), logged_on), zip_key, _time(seen_at) or checked_at, misses)
+    *fields, published, logged_on, zip_key, seen_at, _ = values
+    return Row(Entry(*fields, _time(published), logged_on), zip_key, _time(seen_at) or checked_at)
 
 
 def feed_account(db, owner: str) -> Feed | None:
@@ -96,9 +84,8 @@ def feed_account(db, owner: str) -> Feed | None:
     )
     if not rows:
         return None
-    stopped, limit = _read_stop(rows[0]["stopped"])
-    retry_at = limit.retry_at if limit else None
-    return Feed(rows[0]["account"], *((stopped, limit) if rows[0]["current"] else (None, None)), retry_at)
+    stopped, retry_at = _read_stop(rows[0]["stopped"])
+    return Feed(rows[0]["account"], stopped if rows[0]["current"] else None, retry_at)
 
 
 def load(db, owner: str) -> Saved | None:
@@ -117,24 +104,25 @@ def load(db, owner: str) -> Saved | None:
         if err.reason != "no table":
             raise
         found = []  # Migration 0002 has not run. The export is still good for charts.
-    sync, version, rows, stopped, limit = Sync(), "", {}, None, None
+    sync, version, rows, stopped, retry_at = Sync(), "", {}, None, None
     if found:
         state = found[0]
         version, checked_at = state["version"], _time(state["checked_at"])
-        stopped, limit = _read_stop(state["stopped"])
+        stopped, retry_at = _read_stop(state["stopped"])
         rows = {row["entry_id"]: [row[c] for c in COLUMNS] for row in found if row["entry_id"]}
         sync = Sync(
             {id_: _unpack(values, checked_at) for id_, values in rows.items()}, checked_at, _time(state["gap_until"])
         )
         if state["base_export_id"] != library.export_id:
-            sync, stopped, limit = apply_export(sync, library.state, library.exported_at), None, None
+            sync, stopped = apply_export(sync, library.state, library.exported_at), None
     base = Base(library.export_id, version, rows)
-    return Saved(library.state, library.exported_at, library.account, sync, stopped, limit, base)
+    return Saved(library.state, library.exported_at, library.account, sync, stopped, retry_at, base)
 
 
 def _save(db, owner: str, saved: Saved) -> bool:
     """All or nothing. False when the export or the stored state changed since load()."""
     sync, base = saved.sync, saved.base
+    stopped = saved.stopped or (f"{LIMITED} {saved.retry_at.isoformat()}" if saved.retry_at else "")
     new = {id_: _pack(row, sync.checked_at) for id_, row in sync.rows.items()}
     changed = [values for id_, values in new.items() if base.rows.get(id_) != values]
     gone = [id_ for id_ in base.rows if id_ not in new]
@@ -169,8 +157,7 @@ def _save(db, owner: str, saved: Saved) -> bool:
         (
             "UPDATE owner_feed SET version = ?4, base_export_id = ?2, checked_at = NULLIF(?5, ''), "
             f"gap_until = NULLIF(?6, ''), stopped = NULLIF(?7, '') WHERE owner_id = ?1 AND {UNCHANGED}",
-            [*known, version, *(t.isoformat() if t else "" for t in (sync.checked_at, sync.gap_until)),
-             _stop_text(saved.stopped, saved.limit)],
+            [*known, version, *(t.isoformat() if t else "" for t in (sync.checked_at, sync.gap_until)), stopped],
         )
     )
     # Read back: when a lost response makes the client repeat the batch, the repeat changes nothing.
@@ -203,7 +190,7 @@ def record_check(db, owner: str, account: str, entries: list[Entry], now: dateti
     now = now.replace(microsecond=0)
 
     def change(saved: Saved):
-        saved = saved._replace(limit=None)
+        saved = saved._replace(retry_at=None)
         if saved.sync.checked_at and now <= saved.sync.checked_at:
             return saved._replace(result=OLDER)  # A repeat, an outdated copy, or a slower job.
         sync = apply_feed(saved.sync, entries, saved.library, saved.exported_at, now)
@@ -217,24 +204,9 @@ def record_check(db, owner: str, account: str, entries: list[Entry], now: dateti
 
 def record_stop(db, owner: str, account: str, reason: str) -> Saved | None:
     """Read this feed no more until the next full export. reason: REFUSED or MISSING."""
-    return _record(db, owner, account, lambda saved: saved._replace(stopped=reason, limit=None, result=STOPPED))
+    return _record(db, owner, account, lambda saved: saved._replace(stopped=reason, retry_at=None, result=STOPPED))
 
 
-def record_limit(db, owner: str, account: str, limit: Limit) -> Saved | None:
-    """The feed answered HTTP 429. limit.count: 1 for a scheduled check, 0 for /charts.
-
-    MAX_LIMITED scheduled checks in a row stop the checks like a refusal.
-    """
-
-    def change(saved: Saved):
-        before = saved.limit or limit._replace(count=0)
-        new = Limit(before.count + limit.count, limit.asked_at, max(before.retry_at, limit.retry_at))
-        stop = new.count >= MAX_LIMITED
-        return saved._replace(stopped=LIMITED if stop else None, limit=new, result=STOPPED if stop else WAITING)
-
-    return _record(db, owner, account, change)
-
-
-def end_limit(db, owner: str, account: str) -> Saved | None:
-    """The row of HTTP 429 ended without a readable feed."""
-    return _record(db, owner, account, lambda saved: saved._replace(limit=None, result=ENDED))
+def record_wait(db, owner: str, account: str, retry_at: datetime) -> Saved | None:
+    """The feed answered HTTP 429 and named a time. Do not ask again before it."""
+    return _record(db, owner, account, lambda saved: saved._replace(retry_at=retry_at, result=WAITING))
