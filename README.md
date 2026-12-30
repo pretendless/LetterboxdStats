@@ -36,9 +36,9 @@ You send the ZIP from Letterboxd → Settings → Import & Export → Export You
 
 *Average rating over the watch months: a line, a dot colored on the rating scale, the mean above the marker, and `(n)` rated diary rows below it.*
 
-![Line chart of films watched in each of the last 12 months, with dots and a dashed mean](docs/images/viewing-pace.png)
+![Line chart of films watched in each week of the last 12 months, with dots and a dashed mean](docs/images/viewing-pace.png)
 
-*Viewing pace by month, here the last 12 months (the **Pace** setting). The dashed line is the mean of the months shown. Pace charts stay unlabeled (no count/avg tip).*
+*Viewing pace, here the last 12 months by week (the **Pace** setting). The dashed line is the mean per week. Pace charts stay unlabeled (no count/avg tip).*
 
 ![Two stacked bar charts: films by release decade, and rating distribution with No date](docs/images/extra-stats-decade-rating.png)
 
@@ -64,7 +64,7 @@ You send the ZIP from Letterboxd → Settings → Import & Export → Export You
 
 | Command | What it does |
 | --- | --- |
-| `/start` | Asks for the Letterboxd export ZIP, then builds the charts. Default uses the usual set. Customize sets the top size (1–100), Scale (5 / 10 / 100, default 5), the rating-count threshold for average-rating tops, whether rewatches count in averages, whether to show likes (♥) and reviews (≡), optional Top review (default on), optional exclusions from watch-count tops (USA, English, Drama, Comedy, custom exclude keywords), optional search keywords (film lists after charts), Pace (months on the viewing pace chart: 6 / 12 / 24 / all, default 12), the watch period, and films with no diary date. Paste settings reuses a previous `Tops: Scale: … Period:` summary from an earlier run. Wizard steps edit one bot message in place. |
+| `/start` | Asks for the Letterboxd export ZIP, then builds the charts. Default uses the usual set. Customize sets the top size (1–100), Scale (5 / 10 / 100, default 5), the rating-count threshold for average-rating tops, whether rewatches count in averages, whether to show likes (♥) and reviews (≡), optional Top review (default on), optional exclusions from watch-count tops (USA, English, Drama, Comedy, custom exclude keywords), optional search keywords (film lists after charts), Pace (months on the viewing pace chart: 1 / 6 / 12 / 24 / all, default 12), the watch period, and films with no diary date. Paste settings reuses a previous `Tops: Scale: … Period:` summary from an earlier run. Wizard steps edit one bot message in place. |
 | `/start letterboxd` | The same wizard. This is what `https://t.me/lebxdbot?start=letterboxd` opens. |
 | `/stop` | Clears the wizard. If a chart run is already in GitHub Actions, it stops that run. |
 
@@ -118,11 +118,22 @@ Bar and column charts label each bar with the **count** and the **average rating
 
 **Review marks** use bold `≡` (U+2261 IDENTICAL TO — never emoji; no VS15), same weight emphasis as bold `♥ N` on average labels. Source is top-level `reviews.csv` (unique Name+Year for presence; not `likes/reviews.csv`). Layout matches likes: bare `≡` after film titles (including after truncation), bold `≡ M` on average-rating category labels when M > 0, bold inline after count+avg on horizontal tips, and on a separate tip line on vertical columns (combined as `♥ N ≡ M` when both apply). Charts with a Watch year legend also get **Most reviewed** directly under **Most liked** (same top-N / weekday+month split rules, compact line spacing; bold `≡` + bold count), except **Most often in the diary**, which has no Most liked list and ranks **Most reviewed** library-wide by review-row count (only films with more than one review). **Film watches by year** adds an in-plot **Most reviewed years** panel (same date-bound tip counts; top-left at the tallest-bar shelf and raised only on overlap; five rows per column wrapping right, with a short final remainder of 1–3 rebalanced across the last two columns; omitted when no year has reviews). Genre×year and decade×genre stacks share one run-wide red→violet genre color map (same name → same hex); stack and legend order follow that spectrum among the genres shown. Watch-date chart tips / Most reviewed buckets use each review’s own `Date`. Search-keyword HTML bolds the mark. DejaVu Sans has the glyph (same face as ♥).
 
-**Pace** comes after the search keywords, right before the watch period: how many months **Viewing pace by month** shows. Buttons 6, 12, 24 and All, or a typed number from 2 to 120. The default is **12**.
+**Pace** comes after the search keywords, right before the watch period: how many months **Viewing pace** shows. Buttons 1, 6, 12, 24 and All, or a typed number from 1 to 120. The default is **12**. **All** shows the whole watch period.
 
-- The months end with the last one that has a dated diary entry in the watch period. Months without views stay as 0. A shorter history starts at its first month with an entry, and then the title names no number of months.
-- **All** shows the whole watch period.
-- The mean line and the title follow the setting. No other chart changes, and the films per month in the text report stay the mean of the whole period. A period of up to 45 days still gives a chart by day.
+The shorter the time shown, the finer the step:
+
+| Time shown | Step | Mean |
+| --- | --- | --- |
+| Up to 1 month | day | `mean 0.8/day` |
+| More than 1 and up to 12 months | week | `mean 3.8/wk` |
+| More than 12 months | month | `mean 16.9/mo` |
+
+- The time shown can be shorter than the setting: a short watch period or a short history gets the finer step too.
+- By day and by week the months are counted back from the latest dated diary entry in the watch period. By month they are calendar months.
+- A week starts on Monday. The first week is counted whole, unless the watch period starts inside it.
+- Days, weeks and months without views stay as 0. Nothing is shown after the day, week or month of the latest entry. Only All by month also keeps the empty months of the watch period.
+- The title names the step, and the number of months when the history fills them. No other chart changes, and the films per month in the text report stay the mean of the whole period.
+- With entries on one day only, there is no pace chart.
 - Settings summary: `Pace: 12.` or `Pace: all.` right before `Period:`. A pasted summary without it means 12. An invalid value stays on the paste step with an error.
 
 ## Charts

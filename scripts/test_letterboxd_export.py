@@ -16,9 +16,10 @@ from letterboxd_calendar_charts import (
     build_diary_summary,
     chart_viewing_pace,
     diary_rating_means_by_watch_year,
+    films_per_month,
     format_ru_calendar_date,
     resolve_watch_bounds,
-    viewing_pace_stats,
+    viewing_pace,
     watch_time_grain,
     main as cal_main,
 )
@@ -172,30 +173,6 @@ def test_watch_year_avg_uses_each_diary_rating() -> None:
     # Latest-per-film would put only 2016 (or overwrite); this keeps both years.
 
 
-def test_viewing_pace_is_monthly_not_yearly() -> None:
-    """Pace chart: films/month across calendar months (distinct from views_by_year)."""
-    diary = pd.DataFrame(
-        [
-            {"Name": "A", "Year": 2020, "Rating": 4.0, "Watched Date": "2021-01-05"},
-            {"Name": "B", "Year": 2019, "Rating": 3.0, "Watched Date": "2021-01-20"},
-            {"Name": "C", "Year": 2018, "Rating": 5.0, "Watched Date": "2021-03-01"},
-            {"Name": "D", "Year": 2017, "Rating": 2.0, "Watched Date": "2021-03-15"},
-            {"Name": "E", "Year": 2016, "Rating": 4.0, "Watched Date": "2021-03-20"},
-        ]
-    )
-    diary["Watched Date"] = pd.to_datetime(diary["Watched Date"])
-    stats = viewing_pace_stats(diary)
-    # Jan + Feb(0) + Mar = 3 months span, 5 watches → ~1.7/mo
-    assert stats["span_months"] == 3
-    assert stats["counts"] == [2, 0, 3]
-    assert stats["films_per_month"] == round(5 / 3, 1)
-    summary = build_diary_summary(diary, catalog=diary, watched_only=diary.iloc[0:0].copy())
-    assert summary["films_per_month"] == stats["films_per_month"]
-    path = Path("/tmp/lb-viewing-pace-test.png")
-    assert chart_viewing_pace(diary, path) is True
-    assert path.is_file() and path.stat().st_size > 0
-
-
 def _watches(*days: str) -> pd.DataFrame:
     rows = [{"Name": f"Film {n}", "Year": 2000, "Rating": 4.0, "Watched Date": day} for n, day in enumerate(days)]
     diary = pd.DataFrame(rows)
@@ -203,45 +180,95 @@ def _watches(*days: str) -> pd.DataFrame:
     return diary
 
 
-def test_viewing_pace_shows_the_last_months() -> None:
-    # 24 films a month in 2023, then one in Feb 2025, two in Dec 2025, one in Jan 2026.
+def test_films_per_month_of_the_report_covers_the_whole_diary() -> None:
+    diary = _watches("2021-01-05", "2021-01-20", "2021-03-01", "2021-03-15", "2021-03-20")
+    assert films_per_month(diary) == round(5 / 3, 1)  # January, an empty February, March
+    summary = build_diary_summary(diary, catalog=diary, watched_only=diary.iloc[0:0].copy())
+    assert summary["films_per_month"] == films_per_month(diary)
+    assert films_per_month(diary.iloc[0:0]) is None
+
+
+def test_viewing_pace_step_follows_the_months_shown() -> None:
+    def step(first: str, last: str, months: int | None, *period: str) -> str:
+        return viewing_pace(_watches(first, last), months, *period)["step"]
+
+    # The history alone decides for All and for a longer setting.
+    for months in (None, 24):
+        assert step("2025-01-01", "2025-01-31", months) == "day"
+        assert step("2025-01-01", "2025-02-01", months) == "week"
+        assert step("2025-01-01", "2025-12-31", months) == "week"
+        assert step("2025-01-01", "2026-01-01", months) == "month"
+    # A long history: the setting decides. 13 is the first by month.
+    long = ("2020-05-05", "2026-02-18")
+    assert [step(*long, months) for months in (1, 2, 12, 13, 120, None)] == ["day", "week", "week", "month", "month", "month"]
+    # A long period with little in it goes by what is there, not by the period.
+    assert step("2025-05-05", "2025-05-20", None, "2020-01-01", "2026-12-31") == "day"
+
+
+def test_viewing_pace_by_week() -> None:
+    # Wednesday 18 Feb 2026 is the latest watch, so 12 months start on Wednesday 19 Feb 2025.
+    late = ["2025-12-29", "2026-01-04", "2026-01-05", "2026-02-18"]
+    old = [f"2024-05-{day:02d}" for day in range(1, 29)]
+    pace = viewing_pace(_watches(*old, "2025-02-16", "2025-02-17", "2025-02-18", *late), 12)
+    assert (pace["step"], pace["title"]) == ("week", "Viewing pace by week — last 12 months")
+    assert (pace["keys"][0], pace["keys"][-1], len(pace["keys"])) == ("week 2025-02-17", "week 2026-02-16", 53)
+    # The first week counts from its Monday. The Sunday before belongs to the week before.
+    seen = {key: count for key, count in zip(pace["keys"], pace["counts"]) if count}
+    assert seen == {"week 2025-02-17": 2, "week 2025-12-29": 2, "week 2026-01-05": 1, "week 2026-02-16": 1}
+    assert pace["mean"] == round(6 / 53, 2)
+
+    # A period that starts on that Wednesday has no Monday and Tuesday to add.
+    cut = viewing_pace(_watches("2025-02-19", *late), 12, "2025-02-19", "2026-12-31")
+    assert (cut["keys"][0], cut["counts"][0], cut["keys"][-1]) == ("week 2025-02-17", 1, "week 2026-02-16")
+
+    # Less history than the window: its first week, and no number of months in the title.
+    short = viewing_pace(_watches("2025-03-31", "2025-05-04"), 12, "2025-01-01", "2025-12-31")
+    assert (short["title"], short["counts"]) == ("Viewing pace by week", [1, 0, 0, 0, 1])
+    assert short["keys"] == ["week 2025-03-31", "week 2025-04-07", "week 2025-04-14", "week 2025-04-21", "week 2025-04-28"]
+
+
+def test_viewing_pace_by_day() -> None:
+    pace = viewing_pace(_watches("2020-01-01", "2026-01-20", "2026-01-21", "2026-02-20", "2026-02-20"), 1)
+    assert (pace["step"], pace["title"]) == ("day", "Viewing pace by day — last month")
+    assert (pace["keys"][0], pace["keys"][-1]) == ("2026-01-21", "2026-02-20")
+    assert pace["counts"] == [1, *[0] * 29, 2]
+    assert pace["mean"] == round(3 / 31, 2)
+    # One month back from the last day of a longer month than the one before.
+    assert viewing_pace(_watches("2020-01-01", "2026-03-31"), 1)["keys"][0] == "2026-03-01"
+
+    # A short period, with the default 12: from the first watch to the last.
+    period = viewing_pace(_watches("2026-01-10", "2026-01-13"), 12, "2026-01-01", "2026-01-31")
+    assert (period["title"], period["counts"]) == ("Viewing pace by day", [1, 0, 0, 1])
+
+
+def test_viewing_pace_by_month() -> None:
     old = [f"2023-{month:02d}-{day:02d}" for month in range(1, 13) for day in range(1, 25)]
     diary = _watches(*old, "2025-02-01", "2025-12-30", "2025-12-31", "2026-01-31")
-    period = {"span_start": "2023-01-01", "span_end": "2026-12-31"}
+    period = ("2022-11-01", "2026-12-31")
+    two_years = viewing_pace(diary, 24, *period)
+    assert (two_years["keys"][0], two_years["keys"][-1], len(two_years["keys"])) == ("2024-02", "2026-01", 24)
+    assert two_years["counts"] == [*[0] * 12, 1, *[0] * 9, 2, 1]
+    assert two_years["mean"] == round(4 / 24, 1)
+    assert two_years["title"] == "Viewing pace by month — last 24 months"
+    # All: the whole period, empty edges too.
+    whole = viewing_pace(diary, None, *period)
+    assert (whole["keys"][0], whole["keys"][-1], len(whole["keys"])) == ("2022-11", "2026-12", 50)
+    assert (whole["mean"], whole["title"]) == (round(len(diary) / 50, 1), "Viewing pace by month")
+    # More months than there are.
+    short = viewing_pace(diary, 120, *period)
+    assert (short["keys"][0], short["title"]) == ("2023-01", "Viewing pace by month")
 
-    year = viewing_pace_stats(diary, months=12, **period)
-    assert year["periods"] == [f"2025-{month:02d}" for month in range(2, 13)] + ["2026-01"]
-    assert year["counts"] == [1, *[0] * 9, 2, 1]
-    assert year["films_per_month"] == round(4 / 12, 1)
-    assert year["title"] == "Viewing pace by month — last 12 months"
 
-    # A window can start with months without views when the history is older.
-    half = viewing_pace_stats(diary, months=6, **period)
-    assert (half["periods"][0], half["counts"]) == ("2025-08", [0, 0, 0, 0, 2, 1])
-    assert half["films_per_month"] == 0.5
-    assert half["title"] == "Viewing pace by month — last 6 months"
-
-    # All: the whole period, empty edges too, and no number of months in the title.
-    whole = viewing_pace_stats(diary, months=None, **period)
-    assert (whole["periods"][0], whole["periods"][-1], whole["span_months"]) == ("2023-01", "2026-12", 48)
-    assert whole["films_per_month"] == round(len(diary) / 48, 1)
-    assert whole["title"] == "Viewing pace by month"
-
-    # Less history than the window: from the first month with an entry, not from the period's start.
-    short = viewing_pace_stats(_watches("2025-03-31", "2025-05-01"), months=12, span_start="2025-01-01", span_end="2025-12-31")
-    assert (short["periods"], short["counts"]) == (["2025-03", "2025-04", "2025-05"], [1, 0, 1])
-    assert short["title"] == "Viewing pace by month"
-
-    # The daily chart of a short period stays as it is.
-    daily = {"grain": "day", "span_start": "2025-12-30", "span_end": "2026-01-31"}
-    days = _watches("2025-12-30", "2025-12-31", "2026-01-31")
-    assert viewing_pace_stats(days, months=2, **daily) == viewing_pace_stats(days, **daily)
-    assert viewing_pace_stats(days, **daily)["title"] == "Viewing pace by day"
+def test_viewing_pace_needs_two_points(tmp: Path) -> None:
+    path = tmp / "pace-points.png"
+    for diary in (_watches("2026-01-10", "2026-01-10"), _watches("2026-01-10").iloc[0:0]):
+        assert chart_viewing_pace(viewing_pace(diary, 12), path) is False and not path.exists()
+    assert chart_viewing_pace(viewing_pace(_watches("2026-01-10", "2026-01-11"), 12), path) is True and path.is_file()
 
 
 def test_viewing_pace_picture_and_caption_follow_the_setting(tmp: Path) -> None:
     export = tmp / "pace.zip"
-    # One film a month for 15 months, then ten in each of the last 15.
+    # One film a month for 15 months, then one on each of the first ten days in the last 15.
     months = [f"{2024 + n // 12}-{n % 12 + 1:02d}" for n in range(30)]
     days = [f"{month}-{day:02d}" for n, month in enumerate(months) for day in range(1, 2 if n < 15 else 11)]
     rows = [f"{day},Film {n},2000,https://boxd.it/{n},4,,,{day}" for n, day in enumerate(days)]
@@ -254,11 +281,15 @@ def test_viewing_pace_picture_and_caption_follow_the_setting(tmp: Path) -> None:
         def keep(fig, path, _options) -> None:
             if Path(path).name == "viewing_pace.png":
                 ax = fig.axes[0]
-                line = next(a for a in ax.lines if tag_of(a).part == "line")
-                seen["keys"] = list(tag_of(line).key)
-                seen["title"] = ax.get_title()
-                seen["mean"] = ax.get_legend().get_texts()[0].get_text()
-                seen["mean at"] = next(a for a in ax.lines if tag_of(a).part == "mean").get_ydata()[0]
+                keys = tag_of(next(a for a in ax.lines if tag_of(a).part == "line")).key
+                mean = next(a for a in ax.lines if tag_of(a).part == "mean").get_ydata()[0]
+                seen["keys"] = (keys[0], keys[-1], len(keys))
+                seen["text"] = (ax.get_title(), ax.get_ylabel(), ax.get_legend().get_texts()[0].get_text())
+                seen["mean"] = mean
+                fig.canvas.draw()
+                boxes = [t.get_window_extent() for t in ax.get_xticklabels()]
+                assert all(float(tick).is_integer() for tick in ax.get_yticks())
+                assert len(boxes) <= 28 and all(b.x0 - a.x0 > a.height * 0.35 for a, b in zip(boxes, boxes[1:]))
 
         os.environ.pop("LETTERBOXD_PACE", None)
         if pace is not None:
@@ -269,25 +300,34 @@ def test_viewing_pace_picture_and_caption_follow_the_setting(tmp: Path) -> None:
         finally:
             os.environ.pop("LETTERBOXD_PACE", None)
         summary = json.loads(Path("diary_summary.json").read_text(encoding="utf-8"))
-        assert summary["viewing_pace_title"] == seen["title"]
+        assert summary["viewing_pace_title"] == seen["text"][0]
         assert summary["films_per_month"] == 5.5  # the report's own number covers the whole period
         return seen
 
-    # An older Worker sends no input: the workflow passes its default, a local run passes nothing.
-    for pace, shown, title in (
-        (None, months[-12:], "Viewing pace by month — last 12 months"),
-        ("", months[-12:], "Viewing pace by month — last 12 months"),
-        ("12", months[-12:], "Viewing pace by month — last 12 months"),
-        ("6", months[-6:], "Viewing pace by month — last 6 months"),
-    ):
-        assert run(pace) == {"keys": shown, "title": title, "mean": "mean 10.0/mo", "mean at": 10.0}
-    assert run("24") == {
-        "keys": months[-24:],
-        "title": "Viewing pace by month — last 24 months",
-        "mean": "mean 6.6/mo",
-        "mean at": 6.6,
+    # The last watch is on 10 Jun 2026. The first week starts on Monday 9 Jun 2025.
+    year = {
+        "keys": ("week 2025-06-09", "week 2026-06-08", 53),
+        "text": ("Viewing pace by week — last 12 months", "Films per week", "mean 2.3/wk"),
+        "mean": round(122 / 53, 2),
     }
-    assert run("all") == {"keys": months, "title": "Viewing pace by month", "mean": "mean 5.5/mo", "mean at": 5.5}
+    # An older Worker sends no input: the workflow passes its default, a local run passes nothing.
+    for pace in (None, "", "12"):
+        assert run(pace) == year
+    assert run("1") == {
+        "keys": ("2026-05-11", "2026-06-10", 31),
+        "text": ("Viewing pace by day — last month", "Films per day", "mean 0.3/day"),
+        "mean": round(10 / 31, 2),
+    }
+    assert run("24") == {
+        "keys": ("2024-07", "2026-06", 24),
+        "text": ("Viewing pace by month — last 24 months", "Films per month", "mean 6.6/mo"),
+        "mean": 6.6,
+    }
+    assert run("all") == {
+        "keys": ("2024-01", "2026-06", 30),
+        "text": ("Viewing pace by month", "Films per month", "mean 5.5/mo"),
+        "mean": 5.5,
+    }
 
 
 def test_peak_viewing_day_from_diary() -> None:
@@ -418,8 +458,8 @@ def test_rewatch_in_averages_mean_and_unique_threshold() -> None:
     assert scale_100.rating_scale == 100
     scale_5 = read_chart_options({"LETTERBOXD_RATING_SCALE": "5"})
     assert scale_5.rating_scale == 5
-    pace = {raw: read_chart_options({"LETTERBOXD_PACE": raw}).pace_months for raw in ("6", "24", "all", " ALL ", "", "x", "6.5", "1", "9999")}
-    assert pace == {"6": 6, "24": 24, "all": None, " ALL ": None, "": 12, "x": 12, "6.5": 12, "1": 2, "9999": 120}
+    pace = {raw: read_chart_options({"LETTERBOXD_PACE": raw}).pace_months for raw in ("6", "24", "all", " ALL ", "", "x", "6.5", "1", "0", "9999")}
+    assert pace == {"6": 6, "24": 24, "all": None, " ALL ": None, "": 12, "x": 12, "6.5": 12, "1": 1, "0": 1, "9999": 120}
     assert opts_off.pace_months == 12
     # Legacy env: yes → 10, no → 5.
     ten_on = read_chart_options({"LETTERBOXD_TEN_POINT_DISPLAY": "true"})
@@ -521,11 +561,6 @@ def test_watch_time_grain_cutoffs() -> None:
     win_start, win_end = resolve_watch_bounds(short, "2010-01-01", "2020-12-31")
     assert watch_time_grain(win_start, win_end) == "year"
 
-    stats = viewing_pace_stats(
-        short, grain="day", span_start="2024-03-01", span_end="2024-03-05"
-    )
-    assert stats["counts"][:5] == [1, 0, 0, 0, 0]
-    assert stats["span_days"] == 5
     means = diary_rating_means_by_watch_year(short, grain="day")
     assert len(means) == 2  # rated buckets only, no zero days
 
@@ -912,8 +947,12 @@ def main() -> int:
         os.chdir(tmp)
         test_union_and_diary_wins(tmp)
         test_watch_year_avg_uses_each_diary_rating()
-        test_viewing_pace_is_monthly_not_yearly()
-        test_viewing_pace_shows_the_last_months()
+        test_films_per_month_of_the_report_covers_the_whole_diary()
+        test_viewing_pace_step_follows_the_months_shown()
+        test_viewing_pace_by_week()
+        test_viewing_pace_by_day()
+        test_viewing_pace_by_month()
+        test_viewing_pace_needs_two_points(tmp)
         test_viewing_pace_picture_and_caption_follow_the_setting(tmp)
         test_peak_viewing_day_from_diary()
         test_diary_latest_beats_older_diary_and_ratings_csv()

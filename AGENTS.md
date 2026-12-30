@@ -181,11 +181,14 @@ Wizard / Actions / `ChartOptions.rating_scale` (env `LETTERBOXD_RATING_SCALE`). 
 
 ## Viewing pace window
 
-Wizard / Actions input `pace` / `ChartOptions.pace_months` (env `LETTERBOXD_PACE`). A whole number of months from **2** to **120**, or `all`; default **12**. Python keeps `all` as `None`. Wizard step `pace` sits between Search (keywords) and Period, for a ZIP and for `/charts`. Buttons 6 / 12 / 24 / All.
+Wizard / Actions input `pace` / `ChartOptions.pace_months` (env `LETTERBOXD_PACE`). A whole number of months from **1** to **120**, or `all`; default **12**. Python keeps `all` as `None`. Wizard step `pace` sits between Search (keywords) and Period, for a ZIP and for `/charts`. Buttons 1 / 6 / 12 / 24 / All.
 
-- Only `viewing_pace.png` by month uses it. The window is the last N calendar months up to the latest month with a dated diary entry in the period, with 0 for empty months. A shorter history starts at its first month with an entry. `all` keeps the whole period, empty edges included. The daily chart (period up to 45 days) ignores it.
-- The mean and the title cover the months shown. The title says “last N months” only when N months are shown. `viewing_pace_stats` makes the title, and the photo caption reads it from `viewing_pace_title` in `diary_summary.json`. `films_per_month` in the text report stays the mean of the whole period.
-- Point keys stay `YYYY-MM`, so a month keeps its name when the window slides.
+- Only `viewing_pace.png` uses it. `viewing_pace` in `letterboxd_calendar_charts.py` decides step, window, keys, mean and title. `chart_viewing_pace` only draws them.
+- The step follows the span shown, after Pace, the period and the history: up to 1 month by day, up to 12 months by week, longer by month. The `grain` of the other calendar charts (45 days) has no say here.
+- By day and week the window goes back N months from the latest dated entry. By month it is N calendar months. It never starts before the first entry. Weeks start on Monday; the first one counts from its Monday, but only entries of the selected period exist here. Empty steps are 0, and nothing follows the latest entry's step. Exception: `all` by month keeps the empty months at the edges of the period.
+- Fewer than two points: no chart.
+- The mean is per step (`/day`, `/wk`, `/mo`). The title says “last N months” only when the history fills them. The photo caption reads it from `viewing_pace_title` in `diary_summary.json`. `films_per_month` in the text report is `films_per_month()`: the whole period, per calendar month, whatever the chart shows.
+- Point keys: `YYYY-MM-DD` for a day, `week YYYY-MM-DD` with its Monday for a week, `YYYY-MM` for a month. They stay when the window slides, and no key of one step can be a key of another.
 - Settings summary: `Pace: 12.` or `Pace: all.` right before `Period:`. Paste without it → 12. Read the field only there: the text report has a `Pace:` line of its own.
 - The Worker leaves the input out when it is 12, so change that default in `letterboxd_options.py`, `letterboxd.yml` and `vm/letterboxd_genres.js` together. GitHub refuses a dispatch with an input the workflow does not have: merge a new input first, then run **Deploy worker**. GitHub allows 25 inputs; `letterboxd.yml` has 21.
 

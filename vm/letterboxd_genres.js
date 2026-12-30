@@ -107,7 +107,7 @@ export const LETTERBOXD_RATING_SCALE_DEFAULT = 5;
 export const LETTERBOXD_RATING_SCALES = [5, 10, 100];
 /** Months on the Viewing pace chart. LETTERBOXD_PACE_ALL is the whole selected period. */
 export const LETTERBOXD_PACE_DEFAULT = 12;
-export const LETTERBOXD_PACE_MIN = 2;
+export const LETTERBOXD_PACE_MIN = 1;
 export const LETTERBOXD_PACE_MAX = 120;
 export const LETTERBOXD_PACE_ALL = "all";
 export const LETTERBOXD_EXCLUDE_KEYWORDS_MAX = 20;
@@ -858,7 +858,7 @@ export const LETTERBOXD_PASTE_SCALE_RETRY =
   "Scale must be 5, 10, or 100. Paste the Tops: … Period: paragraph. Charts have not started.";
 
 export const LETTERBOXD_PASTE_PACE_RETRY =
-  "Pace must be all, or a number of months from 2 to 120. Paste the Tops: … Period: paragraph. Charts have not started.";
+  "Pace must be all, or a number of months from 1 to 120. Paste the Tops: … Period: paragraph. Charts have not started.";
 
 export function letterboxdAckText(jobId, options, source = "") {
   return (
@@ -1183,6 +1183,7 @@ export function letterboxdScaleKeyboard() {
 export function letterboxdPaceKeyboard() {
   return withDefaultButton(
     [[
+      button("1", "lb:pace:1"),
       button("6", "lb:pace:6"),
       button("12", "lb:pace:12"),
       button("24", "lb:pace:24"),
@@ -1480,8 +1481,8 @@ function promptFor(step, state, now = new Date()) {
     return {
       text: wizardPrompt(
         "Pace",
-        "How many months the Viewing pace chart shows, counted back from the last month with a diary entry. All shows the whole period. Tap a button, or type a number from 2 to 120.",
-        "6, 12, 24, all",
+        "How many months the Viewing pace chart shows, counted back from the last diary entry. All shows the whole period. The step follows the length: 1 month by day, up to 12 by week, longer by month. Tap a button, or type a number from 1 to 120.",
+        "1, 6, 12, 24, all",
         "12",
       ),
       reply_markup: letterboxdPaceKeyboard(),
@@ -1562,7 +1563,7 @@ export function parseLetterboxdCallback(data) {
   if (raw === "lb:kw:done") return { step: "keywords", choice: "done" };
   if (raw === "lb:search:1" || raw === "lb:search:0") return { step: "search", value: raw.endsWith("1") };
   if (raw === "lb:sk:done") return { step: "search_keywords", choice: "done" };
-  match = raw.match(/^lb:pace:(6|12|24|all)$/);
+  match = raw.match(/^lb:pace:(1|6|12|24|all)$/);
   if (match) return { step: "pace", value: normalizePace(match[1]) };
   if (raw === "lb:span") return { step: "period", choice: "full" };
   if (raw === "lb:rng") return { step: "period", choice: "custom" };
@@ -1849,7 +1850,7 @@ export function advanceLetterboxdWizard(state, input, now = new Date()) {
   if (step === "pace") {
     const value = kind === "callback" ? input.value : parsePaceText(input.text);
     if (value == null) {
-      return retry(state, "Need a number of months from 2 to 120, or \"all\". Buttons: 6, 12, 24, All. The report has not started.");
+      return retry(state, "Need a number of months from 1 to 120, or \"all\". Buttons: 1, 6, 12, 24, All. The report has not started.");
     }
     return go({ ...state, pace: value }, "period", now);
   }
