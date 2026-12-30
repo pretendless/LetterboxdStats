@@ -321,7 +321,7 @@ def test_pace_columns_of_ratings_and_decades(tmp: Path) -> None:
     assert (ratings["title"], decades["title"]) == (rated, made) == ("Viewing pace by day and rating", "Viewing pace by day and release decade")
     assert ratings["axis"] == decades["axis"] == seen["pace"]["axis"] == ("Watch day", "Films per day", "mean 1.7/day")
     assert ratings["totals"] == decades["totals"] == {"2026-01-01": "2", "2026-01-02": "1", "2026-01-03": "2"}
-    assert ratings["legend"] == ["20", "60", "90", "Unrated"] and ratings["pieces"] == {
+    assert ratings["legend"] == ["10", "30", "50", "70", "90", "Unrated", "20", "40", "60", "80", "100"] and ratings["pieces"] == {
         ("2026-01-01", "1.0"): 1, ("2026-01-01", "4.5"): 1, ("2026-01-02", "Unrated"): 1, ("2026-01-03", "3.0"): 1, ("2026-01-03", "4.5"): 1}
     assert ratings["colors"] == {**{r: to_hex(rating_color(float(r))) for r in ("1.0", "3.0", "4.5")}, "Unrated": NO_DATA_HEX.lower()}
     assert decades["legend"] == ["1990s", "2000s", "2020s", "No year"]
@@ -331,6 +331,46 @@ def test_pace_columns_of_ratings_and_decades(tmp: Path) -> None:
     # The skip rule of the pace chart, and nothing to show when no view has a rating.
     for empty in (_watches("2026-01-01").assign(Rating=4.0), _watches("2026-01-01", "2026-01-02").assign(Rating=None)):
         assert chart_viewing_pace_by_rating(empty, tmp / "none.png", months=12) == "" and not (tmp / "none.png").exists()
+
+
+def test_rating_legend_is_the_same_for_every_window(tmp: Path) -> None:
+    grid = {}
+
+    def keep(fig, _path, _options) -> None:
+        """The legend as rows of text, read from where it is drawn."""
+        ax = fig.axes[0]
+        places = {part: {tag_of(a).key[1]: a.get_window_extent() for a in ax.get_children() if tag_of(a) and tag_of(a).part == part
+                         and isinstance(tag_of(a).key, tuple)} for part in ("name", "swatch")}
+        assert places["name"].keys() == places["swatch"].keys()
+        lefts = sorted({round(box.x0) for box in places["swatch"].values()})
+        rows: dict[int, dict] = {}
+        for name, box in places["name"].items():
+            swatch = places["swatch"][name]
+            assert swatch.x1 < box.x0 and box.y0 < (swatch.y0 + swatch.y1) / 2 < box.y1, name
+            rows.setdefault(round(box.y1), {})[lefts.index(round(swatch.x0))] = name
+        heights = sorted(rows, reverse=True)
+        assert len(heights) < 3 or np.ptp(np.diff(heights)) <= 1, "the rows are evenly spaced"
+        grid["now"] = [tuple(rows[y].get(n, "") for n in range(len(lefts))) for y in heights]
+        grid["colors"] = {tag_of(a).key[1]: to_hex(a.get_facecolor()) for a in ax.patches if tag_of(a) and tag_of(a).part == "swatch"}
+        grid["stack"] = list(dict.fromkeys(tag_of(a).key[1] for a in ax.patches if tag_of(a) and tag_of(a).part == "segment"))
+
+    def legend(*ratings, scale=5) -> list[tuple]:
+        days = [f"2026-01-{n + 1:02d}" for n in range(len(ratings))]
+        with capturing(keep):
+            assert chart_viewing_pace_by_rating(_watches(*days).assign(Rating=ratings), tmp / "legend.png", rating_scale=scale, months=1)
+        shown = {value for value in ratings if value}
+        assert grid["stack"] == [*map(str, sorted(shown)), *["Unrated"] * (None in ratings)], "the columns show what there is, in order"
+        assert grid["colors"] == {**{format_rating_compact(n / 2, scale=scale): to_hex(rating_color(n / 2)) for n in range(1, 11)}, "Unrated": NO_DATA_HEX.lower()}
+        return grid["now"]
+
+    every = [n / 2 for n in range(1, 11)]
+    full = [("0.5", "1"), ("1.5", "2"), ("2.5", "3"), ("3.5", "4"), ("4.5", "5"), ("Unrated", "")]
+    # The same grid whatever the window holds.
+    for ratings in ([*every, None], every, [*every[1:], None], [2.0, 3.5, 4.0], [3.0, 4.0], [4.5, None]):
+        assert legend(*ratings) == full, ratings
+    # The half-star value decides, not the number shown.
+    assert legend(*every, scale=10) == [("1", "2"), ("3", "4"), ("5", "6"), ("7", "8"), ("9", "10"), ("Unrated", "")]
+    assert legend(4.0, None, scale=100) == [("10", "20"), ("30", "40"), ("50", "60"), ("70", "80"), ("90", "100"), ("Unrated", "")]
 
 
 def test_pace_columns_have_all_totals_or_none(tmp: Path) -> None:
@@ -1042,6 +1082,7 @@ def main() -> int:
         test_pace_columns_split_views_equally()
         test_pace_columns_show_the_most_common_groups()
         test_pace_columns_of_ratings_and_decades(tmp)
+        test_rating_legend_is_the_same_for_every_window(tmp)
         test_pace_columns_have_all_totals_or_none(tmp)
         test_viewing_pace_needs_two_points(tmp)
         test_viewing_pace_picture_and_caption_follow_the_setting(tmp)

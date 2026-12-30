@@ -21,7 +21,7 @@ import numpy as np
 import pandas as pd
 
 from letterboxd_animation import Change, Morph, Recorder, animate, count
-from letterboxd_calendar_charts import chart_viewing_pace, chart_viewing_pace_stack
+from letterboxd_calendar_charts import chart_viewing_pace, chart_viewing_pace_by_rating, chart_viewing_pace_stack
 from letterboxd_capture import capturing, tag, tag_each
 from letterboxd_palette import save_dark_figure
 from test_letterboxd_history import D1, Library
@@ -352,6 +352,26 @@ def test_a_group_joins_and_another_leaves_the_columns():
     marks = {key: [text for text, _ in morph.mark((0, f"2026-01-0{key}"))] for key in range(1, 6)}
     assert marks == {1: [], 2: [], 3: ["+1"], 4: ["+2"], 5: []}, marks  # the third day had no films before
     check_ends(morph, "groups")
+
+
+def test_the_rating_legend_stays_when_a_rating_comes_or_goes():
+    """It lists all ratings, so only the columns change."""
+    def drawn(*ratings):
+        recorder = Recorder()
+        diary = pd.DataFrame({"Watched Date": pd.date_range("2026-01-01", periods=len(ratings)), "Rating": ratings})
+        with TemporaryDirectory() as folder, capturing(recorder):
+            assert chart_viewing_pace_by_rating(diary, Path(folder) / "pace.png", months=1)
+        return recorder.pictures["pace.png"]
+
+    morph = Morph(drawn(3, 3.5, None), drawn(3, 3.5, 4, 0.5), DATES)
+    pieces = {part.tag[2][1]: part.fade for part in morph.order if part.tag[1] == "segment"}
+    assert pieces["0.5"] == "in" and pieces["Unrated"] == "out", "a rating comes and another goes"
+    for kind in ("swatch", "name"):
+        entries = [part for part in morph.order if part.tag[1] == kind and isinstance(part.tag[2], tuple)]
+        assert len(entries) == 11 and not any(part.fade or part.swap for part in entries)
+        assert all(part.a[at] == part.b[at] for part in entries for at in ("x0", "y0", "x", "y") if at in part.a), "none of them moves"
+    assert morph.change == Change(changed=1, new=1, gone=0)  # the two last days
+    check_ends(morph, "rating legend")
 
 
 def test_columns_that_share_no_step_fade():
