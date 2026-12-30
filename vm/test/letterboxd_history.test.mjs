@@ -93,6 +93,17 @@ test("rebuild hands the chart step a file path, and nothing after a failure", as
     assert.ok(zip.startsWith(RUNNER_TEMP) && existsSync(zip));
     rmSync(join(zip, ".."), { recursive: true });
 
+    // The freshness line is sent before the charts, and losing it does not stop them.
+    writeFileSync(result, JSON.stringify({ status: "rebuilt", messages: ["Full export: today."] }));
+    const fresh = await step("rebuild", { env });
+    assert.deepEqual([fresh.ok, fresh.sent.map(({ text }) => text)], [true, ["Full export: today."]]);
+    for (const telegram of [async () => new Response("", { status: 500 }), async () => { throw new Error("offline"); }]) {
+      const lost = await step("rebuild", { env, telegram });
+      assert.equal(lost.ok, true);
+      assert.match(lost.output, /^zip=/);
+    }
+    for (const name of readdirSync(RUNNER_TEMP)) rmSync(join(RUNNER_TEMP, name), { recursive: true });
+
     writeFileSync(result, JSON.stringify({ status: "failed", messages: ["Nothing is saved"] }));
     const failed = await step("rebuild", { env });
     assert.deepEqual([failed.ok, failed.output, failed.sent.map(({ text }) => text)], [false, "", ["Nothing is saved"]]);

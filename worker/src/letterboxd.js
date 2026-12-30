@@ -1,4 +1,5 @@
 import { cancelRunUrl, githubHeaders } from "../../vm/dispatch.js";
+import { ownerOfMessage } from "../../vm/letterboxd_account.js";
 import {
   DEFAULT_REF,
   DEFAULT_REPO,
@@ -24,11 +25,14 @@ import {
   letterboxdUsageText,
   isZipDocument,
   LETTERBOXD_WORKFLOW,
+  LIBRARY_SOURCE,
   newLetterboxdJobId,
   normalizeTelegramFileId,
   parseLetterboxdCallback,
   parseStartCommand,
 } from "../../vm/letterboxd_genres.js";
+
+const NO_DISPATCH_TOKEN = "Run is not configured: missing secret GHLEBXD_DISPATCH_TOKEN.";
 
 function isAdminChat(chatId, raw) {
   return loginChatIds(raw).includes(String(chatId));
@@ -118,7 +122,7 @@ async function jobCancelled(env, jobId) {
   return flag != null && flag !== "";
 }
 
-export async function finishLetterboxdDispatch(env, { jobId, chatId, fileId, options, startedAt, deps = {} }) {
+export async function finishLetterboxdDispatch(env, { jobId, chatId, fileId, source, options, startedAt, deps = {} }) {
   const send = deps.send;
   const fetchImpl = deps.fetch || fetch;
   const repo = repoOf(env);
@@ -137,6 +141,7 @@ export async function finishLetterboxdDispatch(env, { jobId, chatId, fileId, opt
       jobId,
       chatId,
       fileId,
+      source,
       options,
     });
   } catch (err) {
@@ -220,9 +225,9 @@ export async function handleLetterboxdCommand(env, message, deps = {}) {
   return true;
 }
 
-/** Ask the first wizard question for a ZIP that Telegram already holds. */
-export async function openLetterboxdWizard(env, chatId, fileId, { since } = {}, deps = {}) {
-  const prompt = letterboxdModePrompt();
+/** Ask the first wizard question for a ZIP that Telegram already holds, or for the saved library. */
+export async function openLetterboxdWizard(env, chatId, fileId, { since, source } = {}, deps = {}) {
+  const prompt = letterboxdModePrompt(source);
   const sent = await deps.send(env, chatId, prompt.text, { reply_markup: prompt.reply_markup });
   const promptMessageId = sent && sent.message_id != null ? Number(sent.message_id) : null;
   await env.BOT_KV.put(
@@ -231,9 +236,27 @@ export async function openLetterboxdWizard(env, chatId, fileId, { since } = {}, 
       since,
       step: "mode",
       fileId,
+      source,
       promptMessageId: Number.isFinite(promptMessageId) && promptMessageId > 0 ? promptMessageId : null,
     }),
   );
+}
+
+/**
+ * /charts: the usual questions, then charts from the owner's saved library. The Worker has
+ * no database binding, so the job says when nothing is saved.
+ * False means "not handled": everyone else gets what any unknown command gets.
+ */
+export async function handleChartsCommand(env, message, deps = {}) {
+  const chatId = ownerOfMessage(message, env.LETTERBOXD_OWNER_IDS);
+  if (!chatId) return false;
+  if (!env.GHLEBXD_DISPATCH_TOKEN) {
+    await deps.send(env, chatId, NO_DISPATCH_TOKEN);
+    return true;
+  }
+  const now = typeof deps.now === "function" ? deps.now() : new Date();
+  await openLetterboxdWizard(env, chatId, "", { since: now.toISOString(), source: LIBRARY_SOURCE }, deps);
+  return true;
 }
 
 export async function handleLetterboxdDocument(env, message, deps = {}) {
@@ -256,7 +279,7 @@ export async function handleLetterboxdDocument(env, message, deps = {}) {
     return true;
   }
   if (!env.GHLEBXD_DISPATCH_TOKEN) {
-    await send(env, chatId, "Run is not configured: missing secret GHLEBXD_DISPATCH_TOKEN.");
+    await send(env, chatId, NO_DISPATCH_TOKEN);
     return true;
   }
 
@@ -275,7 +298,7 @@ export async function handleLetterboxdDocument(env, message, deps = {}) {
   return true;
 }
 
-async function beginLetterboxdJob(env, chatId, fileId, options, deps, promptMessageId = null) {
+async function beginLetterboxdJob(env, chatId, { fileId, source, options }, deps, promptMessageId = null) {
   const send = deps.send;
   const edit = deps.edit;
   const kv = env.BOT_KV;
@@ -288,6 +311,7 @@ async function beginLetterboxdJob(env, chatId, fileId, options, deps, promptMess
       id: jobId,
       chatId: String(chatId),
       fileId,
+      source,
       status: "pending",
       createdAt,
       options,
@@ -305,7 +329,7 @@ async function beginLetterboxdJob(env, chatId, fileId, options, deps, promptMess
   );
   await kv.delete(awaitLetterboxdKey(chatId));
   if (await jobCancelled(env, jobId)) return;
-  const ack = letterboxdAckText(jobId, options);
+  const ack = letterboxdAckText(jobId, options, source);
   // Prefer editing the wizard bubble into the ack so step prompts leave no trail.
   let ackEdited = false;
   if (edit && promptMessageId) {
@@ -324,6 +348,7 @@ async function beginLetterboxdJob(env, chatId, fileId, options, deps, promptMess
       jobId,
       chatId,
       fileId,
+      source,
       options,
       startedAt,
       deps: { ...deps, send },
@@ -372,14 +397,7 @@ async function applyLetterboxdWizard(env, chatId, outcome, deps) {
     await kv.put(awaitLetterboxdKey(chatId), encodeAwaitLetterboxd(next));
   }
   if (outcome.dispatch) {
-    await beginLetterboxdJob(
-      env,
-      chatId,
-      outcome.dispatch.fileId,
-      outcome.dispatch.options,
-      deps,
-      promptMessageId,
-    );
+    await beginLetterboxdJob(env, chatId, outcome.dispatch, deps, promptMessageId);
   } else if (outcome.clear) {
     await kv.delete(awaitLetterboxdKey(chatId));
   }

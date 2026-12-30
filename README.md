@@ -134,7 +134,7 @@ For the Telegram ids in `LETTERBOXD_OWNER_IDS`, the bot also remembers the libra
 - Stored per owner: diary, watched films, ratings, likes, and reviews with their text. The watchlist, lists, comments, and profile details other than the username are not stored.
 - `/forget` deletes the saved history after a confirmation.
 
-The chart workflow can also build the charts from this saved library: `source` = `library` instead of a ZIP. No bot command starts that yet.
+`/charts` builds the charts from this saved library, without a new ZIP. It asks the same questions as after a ZIP. Before the charts, the bot says when the last full export was made; later changes on Letterboxd are not included. If nothing is saved yet, it asks for a full export ZIP. These runs are not compared with anything.
 
 For everyone else nothing is stored, and an unset `LETTERBOXD_OWNER_IDS` turns the feature off.
 
@@ -197,7 +197,7 @@ Cloudflare worker `t2t-box` secrets used by this bot:
 | `LEBXDBOT_TOKEN` | Telegram bot token |
 | `WEBHOOK_SECRET` | Check on `POST /lebxd` |
 | `GHLEBXD_DISPATCH_TOKEN` | Starts and cancels `letterboxd.yml` and `letterboxd-account.yml`, starts `library-history.yml` |
-| `LETTERBOXD_OWNER_IDS` | Same ids as in Actions. Enables `/login`, `/export`, `/logout` and `/forget`. Empty means nobody |
+| `LETTERBOXD_OWNER_IDS` | Same ids as in Actions. Enables `/login`, `/export`, `/logout`, `/charts` and `/forget`. Empty means nobody |
 | `LEBXD_ACCOUNT_SECRET` | Check on `POST /lebxd/account/*`. Same value as in GitHub Actions |
 
 Do not put secret values in git.

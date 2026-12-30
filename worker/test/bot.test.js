@@ -191,6 +191,108 @@ test("defaults dispatch letterboxd.yml and hide the run link", async () => {
   assert.doesNotMatch(sent.map((row) => row.text).join("\n"), /github\.com/i);
 });
 
+/** One message to the bot. An owner writes in a private chat with a sender. */
+function chat(env, { fetch, id = 1001, type = "private", from = id } = {}) {
+  const sent = [];
+  const docs = [];
+  const deps = {
+    fetch,
+    sendMessage: async (_env, chatId, text) => ({ message_id: sent.push({ chatId: String(chatId), text }) }),
+    editMessage: async (_env, chatId, _messageId, text) => Boolean(sent.push({ chatId: String(chatId), text })),
+    sendDocument: async (_env, chatId) => void docs.push(chatId),
+  };
+  const say = (body) =>
+    handle(
+      new Request("https://t2t-box.example/lebxd", {
+        method: "POST",
+        headers: { "X-Telegram-Bot-Api-Secret-Token": "webhook-secret", "content-type": "application/json" },
+        body: JSON.stringify({
+          message: { chat: { id, type }, from: { id: from }, ...(typeof body === "string" ? { text: body } : body) },
+        }),
+      }),
+      env,
+      deps,
+    );
+  return { say, sent, docs };
+}
+
+const ownerEnv = () => ({ ...envWith(), LETTERBOXD_OWNER_IDS: "1001,1002" });
+const dispatches = (calls) => calls.filter((call) => call.url.endsWith("/dispatches")).map((call) => call.body.inputs);
+
+test("/charts asks the usual questions and dispatches the saved library", async () => {
+  const env = ownerEnv();
+  const calls = [];
+  const { say, sent } = chat(env, { fetch: githubFetch(calls) });
+  await say("/charts@lebxdbot");
+  assert.match(sent[0].text, /How should the charts be built/);
+  assert.match(sent[0].text, /library saved from your last export/);
+  assert.doesNotMatch(sent[0].text, /ZIP received/);
+  assert.equal(calls.length, 0);
+
+  await say("default");
+  const [inputs] = dispatches(calls);
+  assert.equal(inputs.source, "library");
+  assert.equal("file_id" in inputs, false);
+  assert.deepEqual([inputs.chat_id, inputs.top_n, inputs.min_rated], ["1001", "20", "4"]);
+  const texts = sent.map((row) => row.text).join("\n");
+  assert.match(texts, /Using your saved library\. Building charts/);
+  assert.doesNotMatch(texts, /ZIP received|github\.com/);
+});
+
+test("/charts and a ZIP give the same questions and the same settings", async () => {
+  const run = async (open) => {
+    const env = ownerEnv();
+    const calls = [];
+    const { say, sent } = chat(env, { fetch: githubFetch(calls) });
+    await open(say);
+    sent.length = 0;
+    const steps = [];
+    for (const answer of ["customize", "7", "10", "3", "yes", "yes", "no", "no", "no", "custom range", "2021-06.2022", "yes"]) {
+      steps.push(JSON.parse(env.BOT_KV.store.get("lebxd:await:1001") || "{}").step);
+      await say(answer);
+    }
+    const [{ job_id: _id, source, file_id: file, ...settings }] = dispatches(calls);
+    return { steps, source, file, settings };
+  };
+  const library = await run((say) => say("/charts"));
+  const zip = await run(async (say) => {
+    await say("/start");
+    await say({ document: ZIP });
+  });
+  assert.deepEqual([library.steps, library.settings], [zip.steps, zip.settings]);
+  assert.equal(library.settings.date_from, "2021-01-01");
+  assert.deepEqual([library.source, library.file, zip.source, zip.file], ["library", undefined, undefined, ZIP.file_id]);
+});
+
+test("a ZIP sent during the /charts questions replaces the saved library", async () => {
+  const calls = [];
+  const env = { ...ownerEnv(), LOGIN_CHAT_IDS: "5" };
+  const { say, sent, docs } = chat(env, { fetch: githubFetch(calls) });
+  await say("/charts");
+  assert.deepEqual(docs, []);
+  await say({ document: ZIP });
+  assert.match(sent.at(-1).text, /ZIP received/);
+  await say("default");
+  const [inputs] = dispatches(calls);
+  assert.deepEqual([inputs.source, inputs.file_id], [undefined, ZIP.file_id]);
+});
+
+test("/charts stays an unknown command for everyone else", async () => {
+  for (const [env, options] of [
+    [ownerEnv(), { id: 7 }],
+    [{ ...ownerEnv(), LETTERBOXD_OWNER_IDS: "" }, {}],
+    [ownerEnv(), { id: -100, type: "group", from: 1001 }],
+    [ownerEnv(), { id: 1002, from: 1001 }],
+  ]) {
+    const calls = [];
+    const { say, sent } = chat(env, { ...options, fetch: githubFetch(calls) });
+    await say("/charts");
+    assert.deepEqual([sent, calls, env.BOT_KV.store.size], [[], [], 0]);
+  }
+  assert.deepEqual(BOT_COMMANDS.map(({ command }) => command), ["start", "stop"]);
+  assert.doesNotMatch(DESCRIPTION + ABOUT, /\/charts/);
+});
+
 test("inline default button answers the callback before dispatch", async () => {
   const env = envWith();
   const sent = [];

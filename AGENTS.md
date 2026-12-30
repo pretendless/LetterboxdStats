@@ -5,7 +5,7 @@ This file is for Cursor agents working in this repository. It is not user-facing
 ## @lebxdbot
 
 - Bot: `@lebxdbot`
-- Commands: `/start` and `/stop` for everyone. `/login`, `/export` and `/logout` only for owners (see **Owner sign-in and export**); they stay out of the public menu and get no reply from other chats
+- Commands: `/start` and `/stop` for everyone. `/login`, `/export` and `/logout` (see **Owner sign-in and export**), `/charts` and `/forget` (see **Owner export history (D1)**) only for owners; they stay out of the public menu and get no reply from other chats
 - Webhook: `POST https://t2t-box.prtndz.workers.dev/lebxd`
 - Workflow **Set webhook** registers that URL
 - Workflow **Setup bot** writes the English description (empty-chat card), short description (profile), and `/start` `/stop` menu. It does not set the webhook, the display name, or the Start button. The Start button is Telegram's own control on an empty chat; a tap sends `/start`.
@@ -30,7 +30,9 @@ This file is for Cursor agents working in this repository. It is not user-facing
 ## Owner export history (D1)
 
 - Module: `scripts/letterboxd_history.py` (ZIP, D1, comparison, copy), run by `scripts/letterboxd_history.mjs`. `letterboxd.yml` runs it in its own steps before the chart step: `is-owner`, then `compare` for owners only. Both have `continue-on-error`, so they cannot stop the charts.
-- `letterboxd.yml` with `source=library` runs `rebuild` instead of `compare`: it writes the saved library as a ZIP in the runner's temp folder, and the chart step reads it from `LIBRARY_ZIP`. The chart scripts do not know the difference. The ZIP has no `profile.csv`, so it can never be compared or saved. Never upload it as an artifact. No bot command starts this yet.
+- `letterboxd.yml` with `source=library` runs `rebuild` instead of `compare`: it writes the saved library as a ZIP in the runner's temp folder, and the chart step reads it from `LIBRARY_ZIP`. The chart scripts do not know the difference. The ZIP has no `profile.csv`, so it can never be compared or saved. Never upload it as an artifact.
+- `/charts` starts that run after the usual wizard questions (`handleChartsCommand`, wizard state `source: "library"`). It is not in the menu, and non-owners get no reply. The Worker cannot see D1, so the job tells an owner with no saved library to send a full ZIP. A ZIP sent during the questions switches to the ZIP flow.
+- `rebuild` sends one message before the charts: `freshness_message` in `letterboxd_history.py`. More facts about the data, such as a feed check, go into its `facts` and `note` arguments. If only this message fails to send, the charts still run.
 - Diary and review rows of that ZIP follow Letterboxd's own order (`_row_order`). It decides ties such as two ratings of one film on one day.
 - The chart step's log is public too. `publicStderr` in `letterboxd_genres_run.mjs` passes on code locations and error types only; the full error goes to the chat. Never print a title in the chart scripts.
 - Owners: secret `LETTERBOXD_OWNER_IDS`, comma-separated Telegram ids, empty means nobody. Set it in Actions **and** on worker `t2t-box`. Never commit the ids and never use an Actions *variable*: variables are printed in the public log.
@@ -53,7 +55,7 @@ On worker `t2t-box`:
 - `GHTG2TM_DISPATCH_TOKEN`
 - `WEBHOOK_SECRET` — shared by both webhook paths
 - `UPLOADER_SECRET`
-- `LETTERBOXD_OWNER_IDS` — comma-separated numeric Telegram ids of the owners. Enables `/login`, `/export`, `/logout` and `/forget`. Empty or missing means nobody. A secret, not a var: this repository is public and a deploy drops vars that are not in `wrangler.toml`. Never commit a real owner id
+- `LETTERBOXD_OWNER_IDS` — comma-separated numeric Telegram ids of the owners. Enables `/login`, `/export`, `/logout`, `/charts` and `/forget`. Empty or missing means nobody. A secret, not a var: this repository is public and a deploy drops vars that are not in `wrangler.toml`. Never commit a real owner id
 - `LEBXD_ACCOUNT_SECRET` — bearer secret of `POST /lebxd/account/*`, same value as the Actions secret
 
 Var `LOGIN_CHAT_IDS` = `8502935020,5513343655`.

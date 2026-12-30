@@ -19,6 +19,9 @@ export const LETTERBOXD_JOB_PREFIX = "lebxd:job:";
 /** @deprecated use LETTERBOXD_JOB_PREFIX */
 export const GENRES_JOB_PREFIX = LETTERBOXD_JOB_PREFIX;
 
+/** Wizard and job source for /charts: the owner's saved library instead of a Telegram ZIP. */
+export const LIBRARY_SOURCE = "library";
+
 const FILE_ID_RE = /^[A-Za-z0-9_-]{10,200}$/;
 
 export function parseLetterboxdCommand(text) {
@@ -224,6 +227,7 @@ export function encodeAwaitLetterboxd(state = {}) {
     step: state.step || "zip",
   };
   if (state.fileId) out.fileId = String(state.fileId);
+  if (state.source === LIBRARY_SOURCE) out.source = LIBRARY_SOURCE;
   if (state.topN != null) out.topN = state.topN;
   if (state.minRated != null) out.minRated = state.minRated;
   if (state.includeRewatchInAverages != null) {
@@ -268,6 +272,7 @@ export function decodeAwaitLetterboxd(raw) {
       since: String(parsed.since || ""),
       step: parsed.step || "zip",
       fileId: String(parsed.fileId || ""),
+      source: parsed.source === LIBRARY_SOURCE ? LIBRARY_SOURCE : "",
       topN: parsed.topN == null ? null : parsed.topN,
       minRated: parsed.minRated == null ? null : parsed.minRated,
       includeRewatchInAverages:
@@ -823,9 +828,10 @@ export const LETTERBOXD_PASTE_SETTINGS_RETRY =
 export const LETTERBOXD_PASTE_SCALE_RETRY =
   "Scale must be 5, 10, or 100. Paste the Tops: … Period: paragraph. Charts have not started.";
 
-export function letterboxdAckText(jobId, options) {
+export function letterboxdAckText(jobId, options, source = "") {
   return (
-    "ZIP received. Building charts — PNGs will arrive here (calendar, extra stats, genres).\n\n" +
+    (source === LIBRARY_SOURCE ? "Using your saved library." : "ZIP received.") +
+    " Building charts — PNGs will arrive here (calendar, extra stats, genres).\n\n" +
     formatLetterboxdSettingsSummary(options) +
     `\n\nid: ${jobId}`
   );
@@ -1233,12 +1239,13 @@ function choicePrompt(heading, body) {
   return [`<b>${heading}</b>`, "", body].join("\n");
 }
 
-export function letterboxdModePrompt() {
+export function letterboxdModePrompt(source = "") {
+  const from = source === LIBRARY_SOURCE ? "Using the library saved from your last export." : "ZIP received.";
   return {
     text: [
       "<b>How should the charts be built?</b>",
       "",
-      "ZIP received. Default runs the usual charts now. Customize walks through size, threshold, likes, reviews, filters, and dates. Paste settings reuses a previous Tops: … Period: summary.",
+      from + " Default runs the usual charts now. Customize walks through size, threshold, likes, reviews, filters, and dates. Paste settings reuses a previous Tops: … Period: summary.",
       "",
       "Tap a button, or reply with text. Cancel with /stop.",
     ].join("\n"),
@@ -1259,7 +1266,7 @@ export function letterboxdPasteSettingsPrompt() {
 }
 
 function promptFor(step, state, now = new Date()) {
-  if (step === "mode") return letterboxdModePrompt();
+  if (step === "mode") return letterboxdModePrompt(state.source);
   if (step === "paste_settings") return letterboxdPasteSettingsPrompt();
   if (step === "top_n") {
     return {
@@ -1564,6 +1571,7 @@ function finish(state, patch) {
     clear: true,
     dispatch: {
       fileId: merged.fileId,
+      ...(merged.source ? { source: merged.source } : {}),
       options: normalizeLetterboxdOptions(merged),
     },
     messages: [],
@@ -1820,13 +1828,14 @@ export function advanceLetterboxdWizard(state, input, now = new Date()) {
   return { state, messages: [] };
 }
 
-export function buildLetterboxdDispatch({ repo, workflow, ref, jobId, chatId, fileId, options }) {
+export function buildLetterboxdDispatch({ repo, workflow, ref, jobId, chatId, fileId, source, options }) {
   const id = String(jobId || "").trim();
   const chat = String(chatId ?? "").trim();
   const file = normalizeTelegramFileId(fileId);
   if (!id || id.length > 80) throw new Error("jobId");
   if (!chat || !/^-?[0-9]{1,16}$/.test(chat)) throw new Error("chatId");
-  if (!file) throw new Error("fileId");
+  const library = source === LIBRARY_SOURCE;
+  if (!file && !library) throw new Error("fileId");
   const opts = normalizeLetterboxdOptions(options);
   return {
     url: dispatchUrl(repo, workflow || LETTERBOXD_WORKFLOW),
@@ -1835,7 +1844,7 @@ export function buildLetterboxdDispatch({ repo, workflow, ref, jobId, chatId, fi
       inputs: {
         job_id: id,
         chat_id: chat,
-        file_id: file,
+        ...(library ? { source: LIBRARY_SOURCE } : { file_id: file }),
         top_n: String(opts.topN),
         min_rated: String(opts.minRated),
         include_rewatch_in_averages: opts.includeRewatchInAverages ? "true" : "false",
@@ -1860,8 +1869,8 @@ export function buildLetterboxdDispatch({ repo, workflow, ref, jobId, chatId, fi
 /** @deprecated use buildLetterboxdDispatch */
 export const buildGenresDispatch = buildLetterboxdDispatch;
 
-export async function dispatchLetterboxdWorkflow(fetchImpl, { token, repo, workflow, ref, jobId, chatId, fileId, options }) {
-  const built = buildLetterboxdDispatch({ repo, workflow, ref, jobId, chatId, fileId, options });
+export async function dispatchLetterboxdWorkflow(fetchImpl, { token, repo, workflow, ref, jobId, chatId, fileId, source, options }) {
+  const built = buildLetterboxdDispatch({ repo, workflow, ref, jobId, chatId, fileId, source, options });
   const res = await fetchImpl(built.url, {
     method: "POST",
     headers: githubHeaders(token),
