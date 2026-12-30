@@ -559,6 +559,13 @@ def test_steps_from_start_to_end():
     assert step("bad", "save", event) == (True, []) and not (TMP / "bad" / "letterboxd-feed").exists()
     assert step("bad", "rebuild", event) == (True, ["rebuilt"])
     assert NOT_READ in json.loads((TMP / "bad" / "m.json").read_text())["messages"][0]
+    # The fetch step handles outside data, so save takes the owner from the run, not from its file.
+    feed(BETA, ALPHA)
+    step("swap", "targets", event)
+    step("swap", "fetch", event, secrets=False)
+    before = db.dump()
+    assert step("swap", "save", {"inputs": {"chat_id": BOB}}) == (True, []) and db.dump() == before
+    assert not (TMP / "swap" / "letterboxd-feed").exists()
     # Someone else's chat id, or none, looks nothing up.
     for inputs in ({"chat_id": "7"}, {"chat_id": ""}, {"chat_id": "-1001"}, {}, None):
         assert step("other", "targets", {"inputs": inputs}) == (True, [])
