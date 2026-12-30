@@ -4,19 +4,21 @@ import { isOwner, isOwnerId } from "./letterboxd_owners.mjs";
 
 export const ACCOUNT_WORKFLOW = "letterboxd-account.yml";
 export const ACCOUNT_API_PREFIX = "/lebxd/account/";
+export const WINDOW_PATH = "/lebxd/window/";
+export const WINDOW_ATTACH_SUFFIX = "/attach";
+const WINDOW_ID_RE = /^[A-Za-z0-9_-]{43}$/;
+export const isWindowId = (value) => WINDOW_ID_RE.test(String(value || ""));
 
 const KEY = "lebxd:account:";
 const JOB_ID_RE = /^la-[a-f0-9]{32}$/;
 
 export const JOB_TTL_S = 2 * 60 * 60;
 // Longer than the workflow timeout, so a lost run cannot block an owner for good.
-export const ACTIVE_TTL_S = 55 * 60;
+export const ACTIVE_TTL_S = 40 * 60;
 export const SESSION_TTL_S = 90 * 24 * 60 * 60;
 // Outlives every job that could still try to save a session after /logout.
 export const LOGOUT_TTL_S = 24 * 60 * 60;
 
-// How long a sign-in waits for its address to work before it gives up.
-export const REACH_MINUTES = 20;
 export const LINK_OPEN_MINUTES = 5;
 export const WINDOW_MINUTES = 15;
 // Bot API getFile refuses larger files, so the chart job could not read them.
@@ -49,14 +51,9 @@ export const accountText = {
   notConfigured: (name) => `Not configured: missing secret ${name}.`,
   busy: "A sign-in or export is already running. /stop cancels it.",
   loginStarting:
-    "Starting a sign-in window. A one-time link arrives here once the window can be reached, " +
-    `in a minute or two, or up to ${REACH_MINUTES} when Cloudflare is slow. ` +
+    "Starting a sign-in window. A one-time link arrives here in a minute or two. " +
     "After you sign in, your export is downloaded and the chart questions open. " +
     "Never send your Letterboxd password in this chat.",
-  linkSlow:
-    "The sign-in window is running, but its internet address does not work yet. " +
-    `This can take up to ${REACH_MINUTES} minutes. ` +
-    "The link arrives here as soon as it works. /stop cancels it.",
   exportStarting: "Downloading your Letterboxd export. This takes a minute or two. /stop cancels it.",
   notSignedIn: "No saved Letterboxd sign-in. Send /login first. /start still accepts a ZIP you export yourself.",
   dispatchFailed: (status) => `Could not start: GitHub replied ${status}. Try again later.`,
