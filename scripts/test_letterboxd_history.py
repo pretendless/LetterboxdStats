@@ -14,6 +14,7 @@ import zipfile
 from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import pandas as pd
 
@@ -84,6 +85,8 @@ class Library:
             self.reviews[uri] = {**self.diary[uri], "Review": review}
 
     def zip(self, when, *, skip=(), prefix="", profile=True):
+        """The export made at `when` (UTC). Letterboxd stamps the files in New Zealand time."""
+        stamp = datetime(*when, tzinfo=timezone.utc).astimezone(ZoneInfo("Pacific/Auckland")).timetuple()[:6]
         path = TMP / f"{self.user}-{len(list(TMP.iterdir()))}.zip"
         base = ["Date", "Name", "Year", "Letterboxd URI"]
         entry = [*base, "Rating", "Rewatch", "Tags", "Watched Date"]
@@ -102,7 +105,7 @@ class Library:
         with zipfile.ZipFile(path, "w") as zf:
             for name, text in files.items():
                 if name not in skip:
-                    zf.writestr(zipfile.ZipInfo(prefix + name, when), text)
+                    zf.writestr(zipfile.ZipInfo(prefix + name, stamp), text)
         return path
 
 
@@ -255,7 +258,40 @@ def test_same_day_exports_show_the_time():
     db, lib = LocalDb(), ann()
     send(db, lib.zip((2026, 12, 20, 9, 0, 0)))
     _, [text] = send(db, lib.zip((2026, 12, 20, 18, 30, 0)))
-    assert "Previous export: <b>20 December 2026, 09:00</b>" in text and "20 December 2026, 18:30" in text
+    assert "Previous export: <b>20 December 2026, 09:00 UTC</b>" in text and "20 December 2026, 18:30 UTC" in text
+
+
+def test_export_date_is_utc_summer_and_winter():
+    lib = ann()
+    for when, local_day in (((2026, 12, 20, 15, 38, 0), 21), ((2026, 7, 1, 15, 0, 0), 2)):
+        path = lib.zip(when)
+        with zipfile.ZipFile(path) as zf:
+            assert zf.getinfo("diary.csv").date_time[2] == local_day
+        assert h.read_snapshot(path, NOW).exported_at == datetime(*when).isoformat()
+
+
+def test_shapes_seen_in_real_exports():
+    """Long and numeric titles, one title in two years, no year, a review without text."""
+    db, lib = LocalDb(), ann()
+    lib.film("s1", "1984", 1956, "3")
+    lib.film("s2", "1984", 1984, "4")
+    lib.film("s3", "No Year", "")
+    lib.film("s4", "Long & <Winding> " * 8, 1970, "2")
+    lib.entry("r1", "s2", "2026-03-01", "4", review=" ")
+    lib.film("s5", "Fifth", 2005, "5")
+    lib.entry("r2", "s5", "2026-03-02", "3")  # rated again later on the film page only
+    send(db, lib.zip(D1))
+    assert send(db, lib.zip(D2))[1][0].endswith("No changes since the previous export.")
+    lib.ratings["s1"]["Rating"] = "3.5"
+    lib.reviews["r1"]["Review"] = "<i>Now</i> & then"
+    lib.entry("r3", "s3", "2026-12-21", review="<b>unclosed")
+    lib.entry("r4", "s4", "2026-12-22", "2")
+    _, [text] = send(db, lib.zip(D3))
+    assert "1984 (1956): 3 → 3.5" in text and "Changed ratings: 1<" in text
+    assert "<b>Edited reviews ≡: 1</b>\n1. 1984 (1984)" in text
+    assert "No Year <b>≡</b> · 2026-12-21" in text
+    assert "Long &amp; &lt;Winding&gt;" in text and "... (1970) · 2026-12-22 · 2" in text
+    assert "unclosed" not in text and "then" not in text
 
 
 def test_implausible_zip_dates_fall_back_to_the_logged_day():

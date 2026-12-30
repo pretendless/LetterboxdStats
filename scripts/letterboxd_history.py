@@ -32,6 +32,7 @@ import zipfile
 from collections import namedtuple
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 MIGRATIONS = Path(__file__).resolve().parent.parent / "db" / "migrations"
 
@@ -49,6 +50,10 @@ REQUIRED = ("film", "diary", "rating")
 FIELDS = ("name", "year", "logged_on", "watched_on", "rating", "rewatch", "tags", "body")
 Item = namedtuple("Item", FIELDS)
 Snapshot = namedtuple("Snapshot", "state account exported_at zip_sha256 missing")
+
+# ZIP times carry no zone. Letterboxd writes them in New Zealand time, while the file
+# name it gives the export is in UTC.
+EXPORT_ZONE = ZoneInfo("Pacific/Auckland")
 
 INSERT_ROWS = 1000
 INSERT_BYTES = 500_000  # one bound value; D1 allows 2 MB
@@ -179,25 +184,26 @@ def _items(kind: str, rows: list[dict]) -> dict[str, Item]:
 
 
 def _exported_at(infos: list[zipfile.ZipInfo], state: dict, now: datetime) -> str:
-    """When Letterboxd wrote the files, else the newest logged day in them.
+    """When Letterboxd wrote the files, in UTC, else the newest logged day in them.
 
     The ZIP has no other export date, and Telegram does not pass on the file name.
-    A stamp outside [newest logged day, now], with a day of slack for time zones, was
-    made by some other tool.
+    A stamp outside [newest logged day, now], with some slack for time zones, was made
+    by some other tool.
     """
     days = [i.logged_on for items in state.values() for i in items.values() if i.logged_on]
     newest = max(days) if days else ""
     stamps = []
     for info in infos:
         try:
-            stamps.append(datetime(*info.date_time))
-        except ValueError:
+            local = datetime(*info.date_time, tzinfo=EXPORT_ZONE)
+            stamps.append(local.astimezone(timezone.utc))
+        except (ValueError, OverflowError):
             continue
     if stamps:
         stamp = max(stamps)
         low = date.fromisoformat(newest) - timedelta(days=1) if newest else date(2011, 1, 1)
-        if low <= stamp.date() and stamp <= now.replace(tzinfo=None) + timedelta(days=1):
-            return stamp.isoformat(timespec="seconds")
+        if low <= stamp.date() and stamp <= now + timedelta(hours=2):
+            return stamp.replace(tzinfo=None).isoformat(timespec="seconds")
     return newest or now.date().isoformat()
 
 
@@ -570,7 +576,7 @@ def _title(item: Item) -> str:
 
 
 def _export_dates(*stamps: str) -> list[str]:
-    """«30 December 2026», with the time only when two exports share a day."""
+    """«30 December 2026» in UTC, with the time only when two exports share a day."""
     months = (
         "January February March April May June July August September October November December"
     ).split()
@@ -579,7 +585,7 @@ def _export_dates(*stamps: str) -> list[str]:
     for stamp in stamps:
         day = date.fromisoformat(stamp[:10])
         text = f"{day.day} {months[day.month - 1]} {day.year}"
-        out.append(f"{text}, {stamp[11:16]}" if same_day and len(stamp) > 10 else text)
+        out.append(f"{text}, {stamp[11:16]} UTC" if same_day and len(stamp) > 10 else text)
     return out
 
 
