@@ -7,11 +7,12 @@
 //                LEBXDBOT_TOKEN + GHLEBXD_DISPATCH_TOKEN
 // POST /lebxd/account/* — callbacks from letterboxd-account.yml
 //                LEBXD_ACCOUNT_SECRET, owners in LETTERBOXD_OWNER_IDS
+// GET/POST /lebxd/window/* — one-time sign-in window, piped to the running job
 // Both webhooks use WEBHOOK_SECRET.
 // Uploader routes keep UPLOADER_SECRET and LOGIN_CHAT_IDS.
 import { handle as handleTg2tm } from "../../tg2tm/worker/src/index.js";
 import { handle as handleLebxd } from "./lebxd.js";
-import { ACCOUNT_API_PREFIX } from "../../vm/letterboxd_account.js";
+import { ACCOUNT_API_PREFIX, WINDOW_PATH } from "../../vm/letterboxd_account.js";
 
 const UPLOADER_PATHS = new Set([
   "/progress",
@@ -47,6 +48,11 @@ export async function handle(request, env, deps = {}) {
   }
   if (request.method === "POST" && url.pathname === "/lebxd") return handleLebxd(request, env, deps);
   if (request.method === "POST" && url.pathname.startsWith(ACCOUNT_API_PREFIX)) return handleLebxd(request, env, deps);
+  if (url.pathname.startsWith(WINDOW_PATH)) {
+    if (!env.SIGN_IN_WINDOW) return new Response("not found", { status: 404 });
+    const { handleSignInWindow } = await import("./sign_in_window.js");
+    return handleSignInWindow(request, env);
+  }
   if (request.method === "POST" && url.pathname === "/tg2tm") {
     return handleTg2tm(rewritePath(request, "/telegram"), tg2tmEnv(env), deps);
   }

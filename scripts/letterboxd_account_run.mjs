@@ -14,6 +14,7 @@ import {
   LINK_OPEN_MINUTES,
   MAX_ZIP_BYTES,
   WINDOW_MINUTES,
+  WINDOW_PATH,
   accountText,
   isJobId,
 } from "../vm/letterboxd_account.js";
@@ -30,6 +31,7 @@ import {
   until,
 } from "./letterboxd_account_browser.mjs";
 import { createGate } from "./letterboxd_account_gate.mjs";
+import { newWindowId, openRelay } from "./letterboxd_account_relay.mjs";
 import {
   assertSessionKey,
   decryptSession,
@@ -39,7 +41,6 @@ import {
   siteCookies,
   toCdpCookies,
 } from "./letterboxd_account_session.mjs";
-import { openTunnel } from "./letterboxd_account_tunnel.mjs";
 
 const MINUTE = 60_000;
 const DEFAULT_TIMES = {
@@ -99,8 +100,8 @@ function greets(port) {
   });
 }
 
-/** x11vnc and noVNC on localhost, the one-time gate in front, the tunnel in front of that. */
-async function openWindow({ display, workDir, openMs, tunnel, signal, onSlow, novncDir = "/usr/share/novnc" }) {
+/** x11vnc and noVNC on localhost, the one-time gate in front, the public address in front of that. */
+async function openWindow({ display, workDir, openMs, tunnel, signal, relay, novncDir = "/usr/share/novnc" }) {
   const closers = [];
   const close = () => closers.splice(0).reverse().forEach((fn) => fn());
   try {
@@ -124,10 +125,12 @@ async function openWindow({ display, workDir, openMs, tunnel, signal, onSlow, no
       }
     }, 20_000);
     if (up !== true) throw new Error("novnc");
-    const gate = createGate({ upstreamPort: webPort, openMs });
+    const windowId = tunnel === openRelay ? newWindowId() : "";
+    const publicBase = windowId ? `${WINDOW_PATH}${windowId}` : "";
+    const gate = createGate({ upstreamPort: webPort, openMs, publicBase });
     const port = await gate.listen();
     closers.push(() => gate.close());
-    const outside = await tunnel(port, workDir, { probe: gate.probe, signal, onSlow });
+    const outside = await tunnel(port, workDir, { probe: gate.probe, signal, publicBase, windowId, ...relay });
     closers.push(outside.close);
     return { gate, url: `${outside.url}/#${gate.token}`, close };
   } catch (err) {
@@ -183,11 +186,10 @@ async function handOver({ path, chatId, name, worker, telegram }) {
 const STOPPED = "stopped";
 
 async function login(ctx) {
-  const { browser, job, key, site, host, times, worker, telegram, workDir, tunnel, signal } = ctx;
-  const onSlow = () => telegram("sendMessage", { chat_id: job.chat_id, text: accountText.linkSlow });
+  const { browser, job, key, site, host, times, worker, telegram, workDir, tunnel, signal, relay } = ctx;
   let window;
   try {
-    window = await openWindow({ display: browser.display, workDir, openMs: times.openMs, tunnel, signal, onSlow });
+    window = await openWindow({ display: browser.display, workDir, openMs: times.openMs, tunnel, signal, relay });
   } catch {
     return { result: signal && signal.aborted ? STOPPED : "tunnel_failed" };
   }
@@ -262,11 +264,15 @@ async function exportWithSession(ctx) {
 }
 
 /** Run a claimed job to its end and report the outcome to the Worker. Returns the outcome word. */
-export async function runJob({ job, key, worker, telegram, site = SITE, chrome, tunnel = openTunnel, times = {}, signal }) {
+export async function runJob({
+  job, key, worker, telegram, site = SITE, chrome, tunnel = openRelay, times = {}, signal,
+  workerUrl = "", accountSecret = "",
+}) {
   assertSessionKey(key);
   const workDir = mkdtempSync(join(tmpdir(), "lebxd-"));
   const ctx = {
     job, key, worker, telegram, site, workDir, tunnel, signal,
+    relay: { workerUrl, secret: accountSecret, jobId: job.id },
     host: new URL(site).hostname,
     times: { ...DEFAULT_TIMES, ...times },
     cleanups: [],
@@ -351,6 +357,8 @@ async function main(command) {
       key: required("LEBXD_SESSION_KEY"),
       worker,
       telegram: telegramApi({ token: required("LEBXDBOT_TOKEN") }),
+      workerUrl: required("LEBXD_WORKER_URL"),
+      accountSecret: required("LEBXD_ACCOUNT_SECRET"),
       signal: stop.signal,
     });
     console.log(`result: ${result}`);

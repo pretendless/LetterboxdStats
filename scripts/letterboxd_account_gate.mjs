@@ -1,4 +1,4 @@
-// One-time door in front of noVNC. The tunnel exposes only this server.
+// One-time door in front of noVNC. The public address exposes only this server.
 //
 // The token sits in the URL fragment, which browsers never send: link previews, the
 // tunnel and access logs do not see it. A button press POSTs it once, and the first
@@ -7,9 +7,13 @@ import { createServer, request as httpRequest } from "node:http";
 import { connect } from "node:net";
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 
-const VIEW = "/vnc.html?autoconnect=1&reconnect=1&resize=scale&path=websockify";
 const COOKIE = "__Host-lebxd";
 const STATIC = /^\/(vnc\.html|package\.json|(app|core|vendor)\/[A-Za-z0-9_./-]+)$/;
+
+const viewPath = (base) => {
+  const path = `${base.replace(/^\//, "")}${base ? "/" : ""}websockify`;
+  return `${base}/vnc.html?autoconnect=1&reconnect=1&resize=scale&path=${path}`;
+};
 
 const secret = () => randomBytes(32).toString("base64url");
 const same = (a, b) => {
@@ -17,7 +21,7 @@ const same = (a, b) => {
   return timingSafeEqual(digest(a), digest(b));
 };
 
-const landing = (nonce) => `<!doctype html>
+const landing = (nonce, base) => `<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="robots" content="noindex">
@@ -40,15 +44,15 @@ button:disabled{opacity:.55;cursor:default}
 <p id="note" role="status"></p>
 </main><script nonce="${nonce}">
 const token = location.hash.slice(1);
-history.replaceState(null, "", "/");
+history.replaceState(null, "", ${JSON.stringify(`${base}/`)});
 const button = document.getElementById("open"), note = document.getElementById("note");
 const stop = (text) => { button.disabled = true; note.textContent = text; };
 if (!token) stop("Open the full link from the chat.");
 button.addEventListener("click", async () => {
   button.disabled = true;
   try {
-    const res = await fetch("/open", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ token }) });
-    if (res.ok) location.replace(${JSON.stringify(VIEW)});
+    const res = await fetch(${JSON.stringify(`${base}/open`)}, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ token }) });
+    if (res.ok) location.replace(${JSON.stringify(viewPath(base))});
     else stop("This link was already used or has expired. Send /login in the chat for a new one.");
   } catch { button.disabled = false; note.textContent = "No connection. Try again."; }
 });
@@ -70,7 +74,8 @@ const sameOrigin = (req) => {
   }
 };
 
-export function createGate({ upstreamPort, openMs, now = Date.now }) {
+export function createGate({ upstreamPort, openMs, now = Date.now, publicBase = "" }) {
+  const base = String(publicBase || "").replace(/\/$/, "");
   const token = secret();
   const probe = { path: "/up", body: secret() };
   // The link opens only after start(): the wait for a public address must not use up its time.
@@ -95,7 +100,7 @@ export function createGate({ upstreamPort, openMs, now = Date.now }) {
         "content-security-policy",
         `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'nonce-${nonce}'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'`,
       );
-      return end(200, landing(nonce), "text/html");
+      return end(200, landing(nonce, base), "text/html");
     }
     if (req.method === "GET" && pathname === probe.path) return end(200, probe.body);
     if (req.method === "POST" && pathname === "/open") {
