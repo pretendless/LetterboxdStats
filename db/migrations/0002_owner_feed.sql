@@ -5,9 +5,9 @@
 -- and requires base_export_id to be the owner's latest export, so a parallel poll, a new
 -- ZIP or /forget makes it fail instead of mixing two states.
 -- checked_at is the start of the last successful check. Entries published before
--- gap_until may be missing. stopped is for polling (plan PR 5): a fixed word saying why it
--- stopped. It is here already because "migrate" runs every file each time, and SQLite
--- cannot repeat ALTER TABLE ADD COLUMN.
+-- gap_until may be missing. stopped is a fixed word saying why the feed is no longer read.
+-- It holds while base_export_id is the latest export, so a new ZIP starts the checks again.
+-- After HTTP 429 it is "limited <count> <asked_at> <retry_at>", a stop only from count 3 on.
 --
 -- owner_feed_entry holds diary entries by their number in the feed. item_key is the same
 -- entry in the export, NULL when it is not there. seen_at is NULL while the entry is in

@@ -38,15 +38,28 @@ This file is for Cursor agents working in this repository. It is not user-facing
 - Owners: secret `LETTERBOXD_OWNER_IDS`, comma-separated Telegram ids, empty means nobody. Set it in Actions **and** on worker `t2t-box`. Never commit the ids and never use an Actions *variable*: variables are printed in the public log.
 - Database `letterboxd-film-catalog`, id `af478048-65b8-4778-99dd-956a21da532c`. Tables `owner_export` and `owner_export_change`, from `db/migrations/`. The taste tables `watch`, `rating`, `like`, `review`, `import_batch` have no owner column: never write owner data there.
 - The Worker has no D1 binding. The jobs use the HTTP API with `CLOUDFLARE_API_TOKEN` (needs Account, D1, Edit).
-- `CLOUDFLARE_API_TOKEN` can also deploy the worker, and the chart step reads ZIPs from any user. Keep it out of that step, of job-level `env`, and of every process except `letterboxd_history`. A separate step is needed: a child process can read its parent's environment through `/proc`.
+- `CLOUDFLARE_API_TOKEN` can also deploy the worker, and the chart step reads ZIPs from any user. Keep it out of that step, of job-level `env`, and of every process except `letterboxd_history` and the `targets` and `save` steps of `letterboxd_rss_poll`. A separate step is needed: a child process can read its parent's environment through `/proc`.
 - Every statement filters by `owner_id`. Rows with `owner_export.seq` NULL are staged: ignore them.
 - One written row per item. A secondary index on `owner_export_change` would double the write cost (Free plan: 100,000 rows written per day).
 - An owner's history is bound to the username in `profile.csv`, because owners also receive other people's ZIPs as forwards. Do not drop that check.
 - Logs are public: fixed words only, no ids, titles, ratings, review text, or database error text.
-- RSS layer: `scripts/letterboxd_rss.py` (parsing, matching, no I/O) and `scripts/letterboxd_rss_store.py` (D1). Tables `owner_feed` and `owner_feed_entry`, from `0002_owner_feed.sql`. Nothing polls the feed yet. A save is one `D1.batch`, guarded by the owner's latest export and by `owner_feed.version`: keep both guards in every write, or `/forget` and a new ZIP can be undone by a running check.
+- RSS layer: `scripts/letterboxd_rss.py` (parsing, matching, no I/O), `scripts/letterboxd_rss_store.py` (D1) and `scripts/letterboxd_rss_poll.py` (the steps of a check, and all RSS chat copy). Tables `owner_feed` and `owner_feed_entry`, from `0002_owner_feed.sql`. Without them `/charts` uses the last ZIP and a check ends quietly. A save is one `D1.batch`, guarded by the owner's latest export and by `owner_feed.version`: keep both guards in every write, or `/forget` and a new ZIP can be undone by a running check.
 - **Library history** → `migrate` runs every file in `db/migrations/` each time, so each statement must be safe to repeat (no `ALTER TABLE ADD COLUMN`). Run it after a merge that adds a file.
 - `/forget` deletes the RSS tables too, and works before `0002` has run.
 - `/forget`, then `/forget yes`, starts **Library history** (`library-history.yml`) with `forget`. Non-owners get no reply, and the command is not in the menu.
+
+## RSS checks
+
+- The Cron Trigger in `worker/wrangler.toml` starts `letterboxd-feed.yml` every 6 hours (`worker/src/feed_poll.js`). It is the worker's only schedule: keep it away from `/tg2tm`. `letterboxd.yml` runs the same three steps before `/charts`. Change both together.
+- `targets` reads the usernames from D1, `fetch` makes the requests and parses the XML, `save` writes to D1 and sends messages. `fetch` gets no secret in its environment.
+- `letterboxd-feed.yml` has no inputs and no `run-name`, because both are public. It takes the owners from the secret.
+- One request per feed with the User-Agent `LetterboxdStats/1.0 (+repository URL)`. No retry. At most one redirect, only to https on `letterboxd.com`, and then the feed's own links must name the expected username. Never add a proxy, a browser User-Agent or anything else that gets around a refusal.
+- A refusal (any 4xx except 404, 408, 410 and 429, or a Cloudflare challenge with any status) or a missing feed (404, 410) sets `owner_feed.stopped` and sends one message. After a refusal the other feeds of that run are skipped. Only a new full export starts the checks again: `stopped` counts only while `base_export_id` is the latest export. There is no command or manual reset.
+- HTTP 429 is not a refusal at first, because runners share addresses. The other feeds of that run are skipped, `/charts` does not ask for 6 hours, and no run asks for any feed before the time in `Retry-After`. Three scheduled checks in a row with 429 stop the checks. `/charts` never counts, and any other answer to a scheduled check ends the row. A manual run of `letterboxd-feed.yml` counts as scheduled. The count is in `owner_feed.stopped` as `limited <count> <asked_at> <retry_at>`.
+- Everything else (another redirect, 408, 5xx, timeout, broken feed) stores no entries, sends no message and waits for the next check. So the message before the charts always gives the last successful check, and says that newer entries may be missing when it is more than a day old. Keep both.
+- A cached copy counts as made `Age` seconds ago, and one older than the last check is ignored. A missing entry counts as deleted only in checks at least an hour apart.
+- Gap and stop messages are sent after the save, so they can be lost but not repeated. `/charts` shows the same facts each time.
+- In the chart ZIP an entry that only the feed has gets the key `rss:<number>` and sorts after export entries of the same day.
 
 ## Worker secrets
 
@@ -58,7 +71,7 @@ On worker `t2t-box`:
 - `GHTG2TM_DISPATCH_TOKEN`
 - `WEBHOOK_SECRET` — shared by both webhook paths
 - `UPLOADER_SECRET`
-- `LETTERBOXD_OWNER_IDS` — comma-separated numeric Telegram ids of the owners. Enables `/login`, `/export`, `/logout`, `/charts` and `/forget`. Empty or missing means nobody. A secret, not a var: this repository is public and a deploy drops vars that are not in `wrangler.toml`. Never commit a real owner id
+- `LETTERBOXD_OWNER_IDS` — comma-separated numeric Telegram ids of the owners. Enables `/login`, `/export`, `/logout`, `/charts`, `/forget` and the RSS checks. Empty or missing means nobody. A secret, not a var: this repository is public and a deploy drops vars that are not in `wrangler.toml`. Never commit a real owner id
 - `LEBXD_ACCOUNT_SECRET` — bearer secret of `POST /lebxd/account/*`, same value as the Actions secret
 
 Var `LOGIN_CHAT_IDS` = `8502935020,5513343655`.
@@ -74,11 +87,11 @@ Secrets:
 - `TMDB_BEARER_TOKEN`
 - `CLOUDFLARE_API_TOKEN` — deploys the worker and reads/writes D1
 - `CLOUDFLARE_ACCOUNT_ID`
-- `LETTERBOXD_OWNER_IDS` — same value as on the worker. Used by the owner steps of `letterboxd.yml`
+- `LETTERBOXD_OWNER_IDS` — same value as on the worker. Used by the owner steps of `letterboxd.yml` and by `letterboxd-feed.yml`
 - `LEBXD_ACCOUNT_SECRET` — same value as on the worker
 - `LEBXD_SESSION_KEY` — encrypts owner sessions. Actions only; never put it on the worker
 
-Chart workflow: `letterboxd.yml`. Owner sign-in and export: `letterboxd-account.yml`. **Deploy worker** publishes `t2t-box`.
+Chart workflow: `letterboxd.yml`. RSS checks: `letterboxd-feed.yml`. Owner sign-in and export: `letterboxd-account.yml`. **Deploy worker** publishes `t2t-box`.
 
 ## Owner sign-in and export
 

@@ -14,11 +14,14 @@ import os
 import subprocess
 import sys
 import zipfile
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 import letterboxd_history as h
+from letterboxd_rss import Entry
+from letterboxd_rss_store import record_check
 from test_letterboxd_history import ANN, BOB, D1, D2, D3, ENV, EVE, NOW, TMP, Library, LocalDb, ann, send
+from test_letterboxd_rss_store import LocalDb as FeedDb
 
 SCRIPTS = Path(__file__).resolve().parent
 OWNER_ENV = {**ENV, "CHAT_ID": ANN}
@@ -174,6 +177,39 @@ def test_every_chart_matches_the_export():
             assert comparable(name, want[name]) == comparable(name, got[name]), (env, name)
 
 
+def test_feed_entries_chart_like_a_newer_export():
+    """An old export plus the feed gives the same charts as a full export made later."""
+    db, lib = FeedDb(), big_library()
+    send(db, as_letterboxd_sorts(lib).zip(D1))
+    lib.film("new", "New & <i>Improved</i>", 2026, rating="4.5", liked="2026-12-10")
+    watches = (  # the last two are on one day, so their order decides the rating
+        ("new", "2026-12-10", "4.5", False, "Good.\n\nVery."), ("f1", "2026-12-11", None, True, None),
+        ("f2", "2026-12-12", "1", True, "Worse."), ("f2", "2026-12-12", "5", True, "Better."),
+    )
+    entries = []
+    for n, (slug, day, rating, rewatch, body) in enumerate(watches):
+        lib.entry(base62(7000 + n), slug, day, rating or "", rewatch=rewatch, review=body)
+        film = lib.watched[slug]
+        entries.append(Entry(
+            str(900 + n), "review" if body else "watch", film["Name"], int(film["Year"]), day, float(rating) if rating else None,
+            int(rewatch), int(slug == "new"), body, None, datetime.fromisoformat(f"{day}T{10 + n}:00:00+00:00"), day,
+        ))
+    assert record_check(db, ANN, "ann", entries[::-1], datetime(2026, 12, 13, tzinfo=timezone.utc)).sync.rows
+    want, _ = charts(as_letterboxd_sorts(lib).zip(D2))
+    got, _ = charts(rebuilt(db))
+    old, _ = charts(rebuilt_without_feed(db))
+    pngs = [name for name in want if name.endswith(".png")]
+    assert want.keys() == got.keys() and len(pngs) >= 25
+    for name in pngs:
+        assert want[name] == got[name], name
+    assert any(want[name] != old[name] for name in pngs)
+
+
+def rebuilt_without_feed(db):
+    h.write_chart_zip(h.load_library(db, ANN).state, TMP / "old.zip")
+    return TMP / "old.zip"
+
+
 def test_the_zip_holds_the_whole_library():
     db, lib = LocalDb(), as_letterboxd_sorts(big_library())
     source = lib.zip(D1)
@@ -200,8 +236,10 @@ def test_the_owner_learns_how_fresh_the_charts_are():
     send(db, lib.zip(D2))
     _, [text] = h.run("rebuild", OWNER_ENV, TMP / "fresh.zip", db)
     assert text == (
-        "<b>Saved library</b>\nFull export: <b>20 December 2026</b>.\nAnything you changed on Letterboxd since then is not in "
-        "these charts. To update, send /start, then the full Letterboxd export ZIP."
+        "<b>Saved library</b>\nFull export: <b>20 December 2026</b>. Last successful RSS check: <b>none since this export</b>.\n"
+        "Anything you changed on Letterboxd since then is not in these charts. "
+        "To update, send /start, then the full Letterboxd export ZIP.\n"
+        "<b>Newer entries may be missing</b>: no RSS check has worked since this export."
     ), text
     # Another source adds its facts and its own note without touching the first one.
     assert h.freshness_message("2026-12-20T09:00:00Z", ["Added since the export: 14"], note="Likes may be older.") == (

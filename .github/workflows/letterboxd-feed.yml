@@ -1,0 +1,49 @@
+# Reads the owners' public Letterboxd RSS feeds into D1. The Worker starts it every 6 hours.
+# Run logs and inputs are public, so there are no inputs: the owners come from a secret, and
+# the scripts print fixed words. Never upload an artifact here.
+# Secrets: LETTERBOXD_OWNER_IDS, CLOUDFLARE_API_TOKEN, CLOUDFLARE_ACCOUNT_ID, LEBXDBOT_TOKEN.
+name: Letterboxd feed
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: letterboxd-feed
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      # Three steps, because CLOUDFLARE_API_TOKEN can also deploy the worker: the step that
+      # reads data from outside gets no secret. letterboxd.yml has the same three.
+      - name: Find the feeds to read
+        id: targets
+        timeout-minutes: 3
+        env:
+          LETTERBOXD_OWNER_IDS: ${{ secrets.LETTERBOXD_OWNER_IDS }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          LETTERBOXD_D1_DATABASE_ID: af478048-65b8-4778-99dd-956a21da532c
+        run: python3 scripts/letterboxd_rss_poll.py targets
+      - name: Read the feeds
+        id: feeds
+        if: ${{ !cancelled() && steps.targets.outputs.ready == 'true' }}
+        timeout-minutes: 5
+        run: python3 scripts/letterboxd_rss_poll.py fetch
+      - name: Save the entries
+        if: ${{ !cancelled() && steps.feeds.outcome == 'success' }}
+        timeout-minutes: 5
+        env:
+          LEBXDBOT_TOKEN: ${{ secrets.LEBXDBOT_TOKEN }}
+          LETTERBOXD_OWNER_IDS: ${{ secrets.LETTERBOXD_OWNER_IDS }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          LETTERBOXD_D1_DATABASE_ID: af478048-65b8-4778-99dd-956a21da532c
+        run: node scripts/letterboxd_rss_poll.mjs

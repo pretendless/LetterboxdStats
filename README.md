@@ -132,9 +132,15 @@ For the Telegram ids in `LETTERBOXD_OWNER_IDS`, the bot also remembers the libra
 
 - An older ZIP, or one from another Letterboxd account, is not saved. Sending the same ZIP again repeats its comparison.
 - Stored per owner: diary, watched films, ratings, likes, and reviews with their text. The watchlist, lists, comments, and profile details other than the username are not stored.
-- `/forget` deletes the saved history after a confirmation.
+- `/forget` deletes the saved history and the RSS entries after a confirmation.
 
-`/charts` builds the charts from this saved library, without a new ZIP. It asks the same questions as after a ZIP. Before the charts, the bot says when the last full export was made; later changes on Letterboxd are not included. If nothing is saved yet, it asks for a full export ZIP. These runs are not compared with anything.
+`/charts` builds the charts from this saved library, without a new ZIP. It asks the same questions as after a ZIP. If nothing is saved yet, it asks for a full export ZIP. These runs are not compared with anything.
+
+Between two exports the bot adds new diary entries from the owner's public Letterboxd RSS feed. It reads the feed every 6 hours and before each `/charts`. The username comes from the last export. Before the charts, the bot says when the last full export was made, when the feed was last read successfully, and how many entries it added. If that check is more than a day old, it warns that newer entries may be missing.
+
+- The feed has only the newest entries. If some may have left it before the bot read it, the bot says so once and asks for a new ZIP.
+- Only an export brings films marked watched without a diary entry, ratings and likes without one, removed likes, tags, and changes to older entries. A new export wins over everything the feed showed before it.
+- If Letterboxd refuses the request, answers “too many requests” to three scheduled checks in a row, or has no feed for that username, the checks stop and the owner gets one message. The next new export starts them again. After a change of username, send `/forget yes` first.
 
 For everyone else nothing is stored, and an unset `LETTERBOXD_OWNER_IDS` turns the feature off.
 
@@ -181,12 +187,12 @@ GitHub Actions secrets on this repository:
 
 | Secret | Used by |
 | --- | --- |
-| `LEBXDBOT_TOKEN` | Chart workflow `letterboxd.yml` (download the ZIP and send the PNGs) |
+| `LEBXDBOT_TOKEN` | Chart workflow `letterboxd.yml` (download the ZIP and send the PNGs), messages of **Letterboxd feed** |
 | `WEBHOOK_SECRET` | **Set webhook** |
 | `TMDB_BEARER_TOKEN` | Chart workflow (TMDB Read Access Token, not an API key) |
-| `CLOUDFLARE_API_TOKEN` | **Deploy worker**, **Library history** and the owners' steps of the chart workflow. Needs Account → D1 → Edit besides the deploy permissions |
-| `CLOUDFLARE_ACCOUNT_ID` | **Deploy worker**, **Library history** and the owners' steps of the chart workflow |
-| `LETTERBOXD_OWNER_IDS` | Chart workflow: Telegram ids that get the export comparison, comma-separated. A secret, not a variable |
+| `CLOUDFLARE_API_TOKEN` | **Deploy worker**, **Library history**, **Letterboxd feed** and the owners' steps of the chart workflow. Needs Account → D1 → Edit besides the deploy permissions |
+| `CLOUDFLARE_ACCOUNT_ID` | **Deploy worker**, **Library history**, **Letterboxd feed** and the owners' steps of the chart workflow |
+| `LETTERBOXD_OWNER_IDS` | Chart workflow and **Letterboxd feed**: Telegram ids that get the export comparison and the RSS checks, comma-separated. A secret, not a variable |
 | `LEBXD_ACCOUNT_SECRET` | **Letterboxd account**. Same value as on the worker, at least 32 characters |
 | `LEBXD_SESSION_KEY` | **Letterboxd account**. Encrypts saved sign-ins, at least 32 characters. Actions only |
 
@@ -196,8 +202,8 @@ Cloudflare worker `t2t-box` secrets used by this bot:
 | --- | --- |
 | `LEBXDBOT_TOKEN` | Telegram bot token |
 | `WEBHOOK_SECRET` | Check on `POST /lebxd` |
-| `GHLEBXD_DISPATCH_TOKEN` | Starts and cancels `letterboxd.yml` and `letterboxd-account.yml`, starts `library-history.yml` |
-| `LETTERBOXD_OWNER_IDS` | Same ids as in Actions. Enables `/login`, `/export`, `/logout`, `/charts` and `/forget`. Empty means nobody |
+| `GHLEBXD_DISPATCH_TOKEN` | Starts and cancels `letterboxd.yml` and `letterboxd-account.yml`, starts `library-history.yml` and `letterboxd-feed.yml` |
+| `LETTERBOXD_OWNER_IDS` | Same ids as in Actions. Enables `/login`, `/export`, `/logout`, `/charts`, `/forget` and the RSS checks. Empty means nobody |
 | `LEBXD_ACCOUNT_SECRET` | Check on `POST /lebxd/account/*`. Same value as in GitHub Actions |
 
 Do not put secret values in git.
@@ -221,7 +227,15 @@ pip install -r scripts/requirements-letterboxd.txt
 python3 scripts/test_letterboxd_history.py
 ```
 
-Charts from the saved library against charts from the export, with a fake TMDB (about a minute and a half):
+RSS feed: parsing, storage, and the steps of a check against a local server:
+
+```bash
+python3 scripts/test_letterboxd_rss.py
+python3 scripts/test_letterboxd_rss_store.py
+python3 scripts/test_letterboxd_rss_poll.py
+```
+
+Charts from the saved library against charts from the export, with a fake TMDB (about two and a half minutes):
 
 ```bash
 python3 scripts/test_letterboxd_library.py
@@ -237,10 +251,11 @@ Manual workflows, after merge to `main`:
 4. **Letterboxd** — the chart job. The worker starts it.
 5. **Library history** — `migrate` checks that `CLOUDFLARE_API_TOKEN` can read and write D1, then creates the tables in `db/migrations/`. Run it once before setting `LETTERBOXD_OWNER_IDS`, and again when a new file appears there. It is safe to repeat. `forget` deletes one owner's history; the worker starts it on `/forget yes`.
 6. **Letterboxd account** — the owner sign-in and export job. The worker starts it.
+7. **Letterboxd feed** — reads the owners' RSS feeds. The worker starts it every 6 hours.
 
 Layout:
 
 - `worker/` — webhook and wizard, then `workflow_dispatch` of `letterboxd.yml`.
 - `vm/letterboxd_genres.js` — wizard steps and date parsing.
-- `db/migrations/` — D1 tables for the export comparison.
-- `scripts/` — calendar charts, TMDB charts, and the export comparison. The job sends PNGs with `LEBXDBOT_TOKEN`.
+- `db/migrations/` — D1 tables for the export comparison and the RSS entries.
+- `scripts/` — calendar charts, TMDB charts, the export comparison, and the RSS checks. The job sends PNGs with `LEBXDBOT_TOKEN`.

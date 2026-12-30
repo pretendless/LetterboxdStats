@@ -23,6 +23,10 @@ class_name = "SignInWindow"
 type = "durable-object"
 storage = "sqlite"
 
+# Starts letterboxd-feed.yml, UTC. An account on the Free plan can have 5 cron triggers.
+[triggers]
+crons = ["17 */6 * * *"]
+
 # Same chat ids as the live tg2tmbot worker. Not a credential.
 [vars]
 LOGIN_CHAT_IDS = "8502935020,5513343655"

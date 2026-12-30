@@ -189,6 +189,11 @@ def test_every_statement_names_the_owner():
     check(db, 22, BETA, ALPHA)
     check(db, 23, ALPHA)
     check(db, 24, ALPHA)
+    account = s.feed_account(db, ANN).account
+    s.record_limit(db, ANN, account, s.Limit(1, at(24), at(24)))
+    s.end_limit(db, ANN, account)
+    s.record_stop(db, ANN, account, s.REFUSED)
+    assert s.feed_account(db, ANN)[:2] == (account, s.REFUSED)
     h.forget(db, ANN)
     statements = [sql for sql in db.sent if "owner_feed" in sql]
     assert len(statements) > 8 and any(sql.startswith("DELETE FROM owner_feed_entry") for sql in statements)

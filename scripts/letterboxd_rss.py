@@ -31,12 +31,14 @@ MAX_FEED_BYTES = 5_000_000  # 50 long reviews stay well under 1 MB
 MAX_ELEMENTS = 20_000
 MAX_DEPTH = 32
 MISSES_TO_REMOVE = 2
+MISS_INTERVAL = timedelta(hours=1)
 
 TOO_LARGE = "too large"
 NOT_XML = "not xml"
 DOCTYPE = "doctype"
 NOT_A_FEED = "not a feed"
 BAD_ENTRY = "bad entry"
+OTHER_ACCOUNT = "other account"
 
 # id: the number in the guid. It stays when a watch gains or loses its review, while the
 # guid changes between letterboxd-watch-N and letterboxd-review-N.
@@ -89,8 +91,10 @@ def _local(element) -> str:
     return element.tag.rpartition("}")[2]
 
 
-def parse_feed(data: bytes) -> list[Entry]:
+def parse_feed(data: bytes, account: str | None = None) -> list[Entry]:
     """Diary entries in feed order. Lists are ignored. Raises FeedError.
+
+    With account, the channel must link to that profile on letterboxd.com and to no other.
 
     One unreadable diary entry rejects the whole feed: skipped, it would look deleted.
     """
@@ -105,6 +109,8 @@ def parse_feed(data: bytes) -> list[Entry]:
     channel = next((e for e in root if _local(e) == "channel"), None)
     if _local(root) != "rss" or channel is None:
         raise FeedError(NOT_A_FEED)
+    if account is not None and _accounts(channel) != {account}:
+        raise FeedError(OTHER_ACCOUNT)
 
     entries: dict[str, Entry] = {}
     for item in channel:
@@ -123,6 +129,13 @@ def parse_feed(data: bytes) -> list[Entry]:
         elif "filmTitle" in fields or "watchedDate" in fields:
             raise FeedError(BAD_ENTRY)  # A diary entry with an id we do not know.
     return list(entries.values())
+
+
+def _accounts(channel) -> set[str]:
+    """Usernames in <link>https://letterboxd.com/name/</link> and <atom:link href=".../name/rss/"/>."""
+    links = [(e.get("href") or e.text or "").strip() for e in channel if _local(e) == "link"]
+    found = (re.match(r"https?://letterboxd\.com/([^/?#]+)", link, re.IGNORECASE) for link in links)
+    return {match[1].lower() for match in found if match}
 
 
 def _entry(kind: str, number: str, fields: dict[str, str]) -> Entry:
@@ -269,7 +282,8 @@ def apply_feed(sync: Sync, entries: list[Entry], library: dict, exported_at: str
 
     Known entries are updated, new ones are matched with the export. An entry that only
     the feed had is removed after two checks in a row without it, and only while the feed
-    still reaches further back than that entry. Entries of the export are never removed.
+    still reaches further back than that entry. A check soon after the last one does not
+    count: both may have got the same outdated copy. Entries of the export are never removed.
 
     A gap is possible when even the oldest entry in the feed is newer than the last check
     or export: others may have left the feed in between.
@@ -284,12 +298,13 @@ def apply_feed(sync: Sync, entries: list[Entry], library: dict, exported_at: str
     # The last item, not the oldest date: should an old entry ever move up in the feed, its
     # date would make everything between look deleted.
     edge = entries[-1].published
+    counts = int(not sync.checked_at or now - sync.checked_at >= MISS_INTERVAL)
     rows: dict[str, Row] = {}
     for id_, row in sync.rows.items():
         if id_ in seen:
             rows[id_] = Row(seen[id_], row.zip_key, now, 0)
             continue
-        misses = row.misses + 1 if not row.zip_key and row.entry.published > edge else 0
+        misses = row.misses + counts if not row.zip_key and row.entry.published > edge else 0
         if misses < MISSES_TO_REMOVE:
             rows[id_] = row._replace(misses=misses)
     # Only entries never seen before are matched: an edit must not tie a new watch to an old one.

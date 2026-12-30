@@ -31,6 +31,21 @@ export function githubHeaders(token) {
   };
 }
 
+/** Start a workflow of this repository. Never throws: { started, status }. */
+export async function startWorkflow(env, workflow, inputs, fetchImpl = fetch) {
+  try {
+    const res = await fetchImpl(dispatchUrl(env.GH_REPO || DEFAULT_REPO, workflow), {
+      method: "POST",
+      headers: githubHeaders(env.GHLEBXD_DISPATCH_TOKEN),
+      body: JSON.stringify({ ref: assertRef(env.LETTERBOXD_REF || DEFAULT_REF), inputs }),
+    });
+    return { started: res.status === 204 || res.status === 200, status: res.status };
+  } catch (err) {
+    console.error("workflow dispatch failed", err && err.message);
+    return { started: false, status: "error" };
+  }
+}
+
 export function workflowRunsUrl(repo, workflow) {
   return dispatchUrl(repo, workflow).replace(/\/dispatches$/, "/runs?per_page=20");
 }
