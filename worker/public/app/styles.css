@@ -205,7 +205,8 @@ body {
 }
 
 .charts figure {
-  margin: 0 0 16px;
+  margin: 0 calc(-16px - var(--safe-right)) 16px calc(-16px - var(--safe-left));
+  background: #000000;
   content-visibility: auto;
   contain-intrinsic-size: auto 280px;
 }
@@ -215,11 +216,11 @@ body {
   display: block;
   width: 100%;
   height: auto;
-  background: #111;
+  background: #000000;
 }
 
 .charts .chart-note {
-  margin: 8px 0 0;
+  margin: 8px calc(16px + var(--safe-right)) 0 calc(16px + var(--safe-left));
   color: var(--muted);
   font-size: 0.85rem;
   line-height: 1.35;

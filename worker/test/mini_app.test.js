@@ -211,6 +211,9 @@ test("static shell is English, with the emblem, a stats button, and a settings g
   assert.match(js, /IntersectionObserver/);
   assert.match(js, /video\.play/);
   assert.match(js, /still chart is shown/);
+  assert.match(css, /\.charts figure \{[\s\S]*background: #000000/);
+  assert.match(css, /\.charts img,\s*\.charts video \{[\s\S]*background: #000000/);
+  assert.match(css, /margin: 0 calc\(-16px - var\(--safe-right\)\) 16px calc\(-16px - var\(--safe-left\)\)/);
   assert.match(html, /id="charts-note"/);
   assert.match(js, /\/lebxd\/app\/prefs/);
   assert.match(js, /tg\.initData/);
