@@ -270,7 +270,8 @@ test("love page keeps the /app wordmark, a script Love button, and a playing ful
   assert.equal(word[1], 0x50);
   assert.ok(circles.length > 1000);
   assert.ok(word.length > 1000);
-  assert.match(html, /Арсения, будешь ли ты моей Madame ❤️/);
+  assert.match(html, /Арсениа-Филадельф Гонзалез, будешь ли ты моей Madame ❤️/);
+  assert.doesNotMatch(html, /Арсения, будешь ли ты моей Madame ❤️/);
   assert.match(html, /id="heart"/);
   assert.match(html, /<canvas class="heart"/);
   assert.match(html, /\/love\/love-heart\.gif/);
