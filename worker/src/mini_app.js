@@ -1,6 +1,7 @@
 // Telegram Mini App shell for @lebxdbot. Static files live under /app and /love.
-// API: POST /lebxd/app/session and the STATS chart paths. The bot token never leaves the Worker.
+// API: POST /lebxd/app/session, STATS chart paths, and chart settings. The bot token never leaves the Worker.
 import { handleMiniAppCharts } from "./mini_app_charts.js";
+import { handleMiniAppPrefs } from "./mini_app_prefs.js";
 const MAX_AUTH_AGE_SEC = 86400;
 const SESSION_PATH = "/lebxd/app/session";
 export const MINI_APP_URL = "https://t2t-box.prtndz.workers.dev/app";
@@ -128,6 +129,8 @@ export async function handleMiniApp(request, env, deps = {}) {
     if (request.method !== "POST") return json({ ok: false, error: "Could not verify this Telegram session." }, 405);
     return handleSession(request, env, deps);
   }
+  const prefs = await handleMiniAppPrefs(request, env, deps);
+  if (prefs) return prefs;
   const charts = await handleMiniAppCharts(request, env, deps);
   if (charts) return charts;
   if (

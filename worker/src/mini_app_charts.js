@@ -3,7 +3,6 @@ import {
   DEFAULT_REF,
   DEFAULT_REPO,
   LIBRARY_SOURCE,
-  defaultLetterboxdOptions,
   dispatchLetterboxdWorkflow,
   encodeActiveLetterboxd,
   findLetterboxdRun,
@@ -13,6 +12,7 @@ import {
   newLetterboxdJobId,
 } from "../../vm/letterboxd_genres.js";
 import { isOwner } from "../../vm/letterboxd_owners.mjs";
+import { loadAppPrefs } from "./mini_app_prefs.js";
 async function validateInitData(initData, botToken, nowMs) {
   const auth = await import("./mini_app.js");
   return auth.validateInitData(initData, botToken, nowMs);
@@ -142,7 +142,7 @@ async function startAppRun(env, userId, deps) {
   const jobId = newLetterboxdJobId(typeof deps.now === "function" ? deps.now : () => new Date());
   const createdAt = typeof deps.now === "function" ? deps.now().toISOString() : new Date().toISOString();
   const startedAt = typeof deps.now === "function" ? deps.now().getTime() : Date.now();
-  const options = defaultLetterboxdOptions();
+  const options = await loadAppPrefs(kv, userId);
   const chatId = String(userId);
   const run = {
     userId: chatId,

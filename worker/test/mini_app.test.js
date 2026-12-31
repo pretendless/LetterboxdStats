@@ -206,7 +206,15 @@ test("static shell is English, with the emblem, a stats button, and a settings g
   assert.match(js, /\/lebxd\/app\/start/);
   assert.match(js, /\/lebxd\/app\/zip/);
   assert.match(js, /\/lebxd\/app\/state/);
+  assert.match(js, /\/lebxd\/app\/prefs/);
   assert.match(js, /tg\.initData/);
+  assert.match(html, /id="settings-panel"/);
+  assert.match(html, /id="settings-back"/);
+  assert.match(js, /Rewatches in averages/);
+  assert.match(js, /Top review/);
+  assert.match(js, /No diary date/);
+  assert.match(js, /openSettingsList/);
+  assert.match(css, /\.settings-row/);
   assert.match(html, /Choose your Letterboxd export ZIP\./);
   assert.match(html, /Export Your Data/);
   assert.match(html, /id="zip"/);
@@ -522,6 +530,110 @@ test("opening the app restores a running generation and the last completed chart
     { now: () => NOW_MS },
   );
   assert.deepEqual(await hidden.json(), { ok: true, building: null, last: null, failed: null });
+});
+
+test("settings load defaults, save per user, and the next STATS run uses them", async () => {
+  const env = envWith();
+  const initData = signInitData(inventedFields());
+  const empty = await handle(
+    new Request("https://t2t-box.example/lebxd/app/prefs", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ initData }),
+    }),
+    env,
+    { now: () => NOW_MS },
+  );
+  assert.equal(empty.status, 200);
+  const defaults = await empty.json();
+  assert.equal(defaults.ok, true);
+  assert.equal(defaults.options.topN, 20);
+  assert.equal(defaults.options.ratingScale, 5);
+  assert.equal(defaults.options.minRated, 4);
+  assert.equal(defaults.options.pace, 12);
+
+  const saved = await handle(
+    new Request("https://t2t-box.example/lebxd/app/prefs", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        initData,
+        options: {
+          topN: 10,
+          ratingScale: 10,
+          minRated: 3,
+          includeRewatchInAverages: true,
+          showLikes: false,
+          showReviews: true,
+          showTopReview: false,
+          pace: "all",
+          includeUSA: false,
+          excludeKeywords: ["Nolan"],
+          searchKeywords: ["noir"],
+          dateFrom: "2021-01-01",
+          dateTo: "2022-06-30",
+          includeUndated: true,
+        },
+      }),
+    }),
+    env,
+    { now: () => NOW_MS },
+  );
+  assert.equal(saved.status, 200);
+  const stored = await saved.json();
+  assert.equal(stored.options.topN, 10);
+  assert.equal(stored.options.includeUSA, false);
+  assert.deepEqual(stored.options.excludeKeywords, ["Nolan"]);
+  assert.equal(env.BOT_KV.store.get("lebxd:prefs:424242").includes('"topN":10'), true);
+
+  const other = signInitData(inventedFields({
+    user: JSON.stringify({ id: 434343, first_name: "Bea", username: "bea_invented" }),
+  }));
+  const hidden = await handle(
+    new Request("https://t2t-box.example/lebxd/app/prefs", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ initData: other }),
+    }),
+    env,
+    { now: () => NOW_MS },
+  );
+  const otherPrefs = await hidden.json();
+  assert.equal(otherPrefs.options.topN, 20);
+  assert.equal(otherPrefs.options.includeUSA, true);
+
+  await env.BOT_KV.put("lebxd:haszip:424242", "1");
+  const dispatches = [];
+  const started = await handle(
+    new Request("https://t2t-box.example/lebxd/app/start", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ initData }),
+    }),
+    env,
+    {
+      now: () => new Date(NOW_MS),
+      fetch: async (url, init) => {
+        dispatches.push({ url: String(url), body: init && init.body ? JSON.parse(init.body) : null });
+        if (String(url).includes("/dispatches")) return new Response(null, { status: 204 });
+        return Response.json({ workflow_runs: [] });
+      },
+    },
+  );
+  assert.equal(started.status, 200);
+  assert.equal(dispatches[0].body.inputs.top_n, "10");
+  assert.equal(dispatches[0].body.inputs.rating_scale, "10");
+  assert.equal(dispatches[0].body.inputs.min_rated, "3");
+  assert.equal(dispatches[0].body.inputs.include_rewatch_in_averages, "true");
+  assert.equal(dispatches[0].body.inputs.show_likes, "false");
+  assert.equal(dispatches[0].body.inputs.show_top_review, "false");
+  assert.equal(dispatches[0].body.inputs.pace, "all");
+  assert.equal(dispatches[0].body.inputs.include_usa, "false");
+  assert.equal(dispatches[0].body.inputs.exclude_keywords, "Nolan");
+  assert.equal(dispatches[0].body.inputs.search_keywords, "noir");
+  assert.equal(dispatches[0].body.inputs.date_from, "2021-01-01");
+  assert.equal(dispatches[0].body.inputs.date_to, "2022-06-30");
+  assert.equal(dispatches[0].body.inputs.include_undated, "true");
 });
 
 test("existing webhook and health routes stay in place", async () => {

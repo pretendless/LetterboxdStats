@@ -4,9 +4,54 @@
   const zipPrompt = document.getElementById("zip-prompt");
   const zipInput = document.getElementById("zip");
   const buildButton = document.getElementById("build");
+  const gearButton = document.getElementById("settings");
+  const settingsPanel = document.getElementById("settings-panel");
+  const settingsBack = document.getElementById("settings-back");
+  const settingsTitle = document.getElementById("settings-title");
+  const settingsBody = document.getElementById("settings-body");
   const tg = window.Telegram && window.Telegram.WebApp ? window.Telegram.WebApp : null;
   let sessionOk = false;
   let busy = false;
+  let options = defaultOptions();
+  let settingsView = "";
+  let periodCustom = false;
+
+  const SETTINGS = [
+    { id: "tops", label: "Tops" },
+    { id: "scale", label: "Scale" },
+    { id: "threshold", label: "Threshold" },
+    { id: "rewatches", label: "Rewatches in averages" },
+    { id: "likes", label: "Likes" },
+    { id: "reviews", label: "Reviews" },
+    { id: "top-review", label: "Top review" },
+    { id: "exclude", label: "Exclude" },
+    { id: "search", label: "Search" },
+    { id: "pace", label: "Pace" },
+    { id: "period", label: "Period" },
+    { id: "undated", label: "No diary date" },
+  ];
+
+  function defaultOptions() {
+    return {
+      topN: 20,
+      minRated: 4,
+      includeRewatchInAverages: false,
+      showLikes: true,
+      showReviews: true,
+      showTopReview: true,
+      ratingScale: 5,
+      pace: 12,
+      includeUSA: true,
+      includeEnglish: true,
+      includeDrama: true,
+      includeComedy: true,
+      excludeKeywords: [],
+      searchKeywords: [],
+      dateFrom: "",
+      dateTo: "",
+      includeUndated: false,
+    };
+  }
 
   function applySafeArea() {
     if (!tg) return;
@@ -193,6 +238,446 @@
     }
   }
 
+  function yesNo(value) {
+    return value ? "Yes" : "No";
+  }
+
+  function keywordSummary(words) {
+    return words && words.length ? words.join(", ") : "none";
+  }
+
+  function excludeSummary(opts) {
+    const parts = [];
+    if (!opts.includeUSA) parts.push("USA");
+    if (!opts.includeEnglish) parts.push("English");
+    if (!opts.includeDrama) parts.push("Drama");
+    if (!opts.includeComedy) parts.push("Comedy");
+    for (const word of opts.excludeKeywords || []) parts.push(word);
+    return parts.length ? parts.join(", ") : "none";
+  }
+
+  function periodSummary(opts) {
+    return opts.dateFrom && opts.dateTo ? `${opts.dateFrom} — ${opts.dateTo}` : "Full";
+  }
+
+  function settingValue(id) {
+    if (id === "tops") return String(options.topN);
+    if (id === "scale") return String(options.ratingScale);
+    if (id === "threshold") return String(options.minRated);
+    if (id === "rewatches") return yesNo(options.includeRewatchInAverages);
+    if (id === "likes") return yesNo(options.showLikes);
+    if (id === "reviews") return yesNo(options.showReviews);
+    if (id === "top-review") return yesNo(options.showReviews && options.showTopReview);
+    if (id === "exclude") return excludeSummary(options);
+    if (id === "search") return keywordSummary(options.searchKeywords);
+    if (id === "pace") return String(options.pace);
+    if (id === "period") return periodSummary(options);
+    if (id === "undated") return options.dateFrom ? yesNo(options.includeUndated) : "Full period";
+    return "";
+  }
+
+  function visibleSettings() {
+    return SETTINGS.filter((item) => {
+      if (item.id === "top-review") return options.showReviews;
+      if (item.id === "undated") return Boolean(options.dateFrom && options.dateTo);
+      return true;
+    });
+  }
+
+  function setTelegramBack(visible) {
+    if (!tg || !tg.BackButton) return;
+    if (visible) tg.BackButton.show();
+    else tg.BackButton.hide();
+  }
+
+  function closeSettings() {
+    settingsView = "";
+    settingsPanel.hidden = true;
+    document.body.classList.remove("settings-open");
+    setTelegramBack(false);
+  }
+
+  function openSettingsList() {
+    settingsView = "list";
+    periodCustom = Boolean(options.dateFrom && options.dateTo);
+    settingsPanel.hidden = false;
+    document.body.classList.add("settings-open");
+    settingsTitle.textContent = "Settings";
+    setTelegramBack(true);
+    renderSettingsList();
+  }
+
+  function openSetting(id) {
+    settingsView = id;
+    settingsPanel.hidden = false;
+    document.body.classList.add("settings-open");
+    const item = SETTINGS.find((entry) => entry.id === id);
+    settingsTitle.textContent = item ? item.label : "Settings";
+    setTelegramBack(true);
+    renderSettingPage(id);
+  }
+
+  function goBack() {
+    if (settingsView && settingsView !== "list") {
+      openSettingsList();
+      return;
+    }
+    closeSettings();
+  }
+
+  async function loadPrefs() {
+    const { response, payload } = await postJson("/lebxd/app/prefs", { initData });
+    if (response.ok && payload && payload.ok && payload.options) {
+      options = { ...defaultOptions(), ...payload.options };
+    }
+  }
+
+  async function savePrefs(next) {
+    options = { ...options, ...next };
+    if (!options.showReviews) options.showTopReview = false;
+    if (!(options.dateFrom && options.dateTo)) {
+      options.dateFrom = "";
+      options.dateTo = "";
+      options.includeUndated = false;
+    }
+    const { response, payload } = await postJson("/lebxd/app/prefs", { initData, options });
+    if (response.ok && payload && payload.ok && payload.options) {
+      options = { ...defaultOptions(), ...payload.options };
+      return true;
+    }
+    return false;
+  }
+
+  function renderSettingsList() {
+    const list = document.createElement("ul");
+    list.className = "settings-list";
+    for (const item of visibleSettings()) {
+      const li = document.createElement("li");
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "settings-row";
+      button.dataset.setting = item.id;
+      const label = document.createElement("span");
+      label.className = "settings-row-label";
+      label.textContent = item.label;
+      const value = document.createElement("span");
+      value.className = "settings-row-value";
+      value.textContent = settingValue(item.id);
+      button.append(label, value);
+      button.addEventListener("click", () => openSetting(item.id));
+      li.appendChild(button);
+      list.appendChild(li);
+    }
+    settingsBody.replaceChildren(list);
+  }
+
+  function help(text) {
+    const p = document.createElement("p");
+    p.className = "settings-help";
+    p.textContent = text;
+    return p;
+  }
+
+  function statusLine() {
+    const p = document.createElement("p");
+    p.className = "settings-status";
+    p.id = "settings-save-status";
+    return p;
+  }
+
+  function choiceRow(choices, current, onPick) {
+    const row = document.createElement("div");
+    row.className = "settings-choices";
+    for (const choice of choices) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "settings-choice";
+      button.textContent = choice.label;
+      button.setAttribute("aria-pressed", String(choice.value) === String(current) ? "true" : "false");
+      button.addEventListener("click", () => onPick(choice.value));
+      row.appendChild(button);
+    }
+    return row;
+  }
+
+  function numberField(label, value, min, max) {
+    const wrap = document.createElement("div");
+    wrap.className = "settings-field";
+    const lab = document.createElement("label");
+    lab.textContent = label;
+    const input = document.createElement("input");
+    input.type = "number";
+    input.min = String(min);
+    input.max = String(max);
+    input.step = "1";
+    input.value = String(value);
+    wrap.append(lab, input);
+    return { wrap, input };
+  }
+
+  async function applyAndStay(patch, id) {
+    const ok = await savePrefs(patch);
+    renderSettingPage(id);
+    const line = document.getElementById("settings-save-status");
+    if (line) line.textContent = ok ? "Saved." : "Could not save the settings.";
+  }
+
+  function renderKeywordEditor(kind) {
+    const key = kind === "exclude" ? "excludeKeywords" : "searchKeywords";
+    const words = Array.isArray(options[key]) ? options[key].slice() : [];
+    const list = document.createElement("ul");
+    list.className = "settings-keywords";
+    for (const word of words) {
+      const li = document.createElement("li");
+      const name = document.createElement("span");
+      name.textContent = word;
+      const remove = document.createElement("button");
+      remove.type = "button";
+      remove.className = "settings-remove";
+      remove.textContent = "Remove";
+      remove.addEventListener("click", async () => {
+        await applyAndStay({ [key]: words.filter((item) => item !== word) }, kind);
+      });
+      li.append(name, remove);
+      list.appendChild(li);
+    }
+    const field = document.createElement("div");
+    field.className = "settings-field";
+    const lab = document.createElement("label");
+    lab.textContent = "Add a keyword";
+    const input = document.createElement("input");
+    input.type = "text";
+    input.maxLength = 40;
+    input.autocomplete = "off";
+    field.append(lab, input);
+    const add = document.createElement("button");
+    add.type = "button";
+    add.className = "settings-add";
+    add.textContent = "Add";
+    add.addEventListener("click", async () => {
+      const word = String(input.value || "").replace(/\s+/g, " ").trim();
+      if (!word) return;
+      await applyAndStay({ [key]: words.concat(word) }, kind);
+    });
+    return [list, field, add];
+  }
+
+  function renderSettingPage(id) {
+    const nodes = [];
+    if (id === "tops") {
+      nodes.push(help("Rows per ranking chart. A number from 1 to 100."));
+      nodes.push(
+        choiceRow(
+          [
+            { label: "10", value: 10 },
+            { label: "20", value: 20 },
+            { label: "30", value: 30 },
+            { label: "50", value: 50 },
+          ],
+          options.topN,
+          (value) => applyAndStay({ topN: value }, id),
+        ),
+      );
+      const field = numberField("Custom", options.topN, 1, 100);
+      const save = document.createElement("button");
+      save.type = "button";
+      save.className = "settings-save";
+      save.textContent = "Save";
+      save.addEventListener("click", () => applyAndStay({ topN: Number(field.input.value) }, id));
+      nodes.push(field.wrap, save);
+    } else if (id === "scale") {
+      nodes.push(help("Displayed rating and average numbers use this scale. Colors and ranking stay the same."));
+      nodes.push(
+        choiceRow(
+          [
+            { label: "5", value: 5 },
+            { label: "10", value: 10 },
+            { label: "100", value: 100 },
+          ],
+          options.ratingScale,
+          (value) => applyAndStay({ ratingScale: value }, id),
+        ),
+      );
+    } else if (id === "threshold") {
+      nodes.push(help("Minimum rated films before a row appears on average-rating charts. A number from 1 to 50."));
+      nodes.push(
+        choiceRow(
+          [
+            { label: "1", value: 1 },
+            { label: "3", value: 3 },
+            { label: "4", value: 4 },
+            { label: "5", value: 5 },
+          ],
+          options.minRated,
+          (value) => applyAndStay({ minRated: value }, id),
+        ),
+      );
+      const field = numberField("Custom", options.minRated, 1, 50);
+      const save = document.createElement("button");
+      save.type = "button";
+      save.className = "settings-save";
+      save.textContent = "Save";
+      save.addEventListener("click", () => applyAndStay({ minRated: Number(field.input.value) }, id));
+      nodes.push(field.wrap, save);
+    } else if (id === "rewatches") {
+      nodes.push(help("Off: each film’s last rating only. On: every rated diary entry counts."));
+      nodes.push(
+        choiceRow(
+          [
+            { label: "No", value: false },
+            { label: "Yes", value: true },
+          ],
+          options.includeRewatchInAverages,
+          (value) => applyAndStay({ includeRewatchInAverages: value }, id),
+        ),
+      );
+    } else if (id === "likes") {
+      nodes.push(help("Orange ♥ on tips, titles, Most liked lists, and search lines."));
+      nodes.push(
+        choiceRow(
+          [
+            { label: "Yes", value: true },
+            { label: "No", value: false },
+          ],
+          options.showLikes,
+          (value) => applyAndStay({ showLikes: value }, id),
+        ),
+      );
+    } else if (id === "reviews") {
+      nodes.push(help("Blue ≡ on tips, titles, Most reviewed lists, and search lines. Off also skips Top review."));
+      nodes.push(
+        choiceRow(
+          [
+            { label: "Yes", value: true },
+            { label: "No", value: false },
+          ],
+          options.showReviews,
+          (value) => applyAndStay({ showReviews: value, showTopReview: value ? options.showTopReview : false }, id),
+        ),
+      );
+    } else if (id === "top-review") {
+      nodes.push(help("Ranking charts show a small review panel for the first listed film that has a review."));
+      nodes.push(
+        choiceRow(
+          [
+            { label: "Yes", value: true },
+            { label: "No", value: false },
+          ],
+          options.showTopReview,
+          (value) => applyAndStay({ showTopReview: value }, id),
+        ),
+      );
+    } else if (id === "exclude") {
+      nodes.push(help("These filters apply to watch-count tops only. Average-rating tops keep every row."));
+      const flags = [
+        ["includeUSA", "Show USA in the country top"],
+        ["includeEnglish", "Show English in the language top"],
+        ["includeDrama", "Show Drama in the genre tops"],
+        ["includeComedy", "Show Comedy in the genre tops"],
+      ];
+      for (const [key, label] of flags) {
+        nodes.push(help(label));
+        nodes.push(
+          choiceRow(
+            [
+              { label: "Yes", value: true },
+              { label: "No", value: false },
+            ],
+            options[key],
+            (value) => applyAndStay({ [key]: value }, id),
+          ),
+        );
+      }
+      nodes.push(help("Exclude keywords match chart row names. Up to 20 words."));
+      nodes.push(...renderKeywordEditor("exclude"));
+    } else if (id === "search") {
+      nodes.push(help("Optional lists after the charts: films whose metadata match each keyword."));
+      nodes.push(...renderKeywordEditor("search"));
+    } else if (id === "pace") {
+      nodes.push(help("How many months the Viewing pace chart shows. All shows the whole period. A number from 1 to 120."));
+      nodes.push(
+        choiceRow(
+          [
+            { label: "1", value: 1 },
+            { label: "6", value: 6 },
+            { label: "12", value: 12 },
+            { label: "24", value: 24 },
+            { label: "All", value: "all" },
+          ],
+          options.pace,
+          (value) => applyAndStay({ pace: value }, id),
+        ),
+      );
+      const field = numberField("Custom months", options.pace === "all" ? 12 : options.pace, 1, 120);
+      const save = document.createElement("button");
+      save.type = "button";
+      save.className = "settings-save";
+      save.textContent = "Save";
+      save.addEventListener("click", () => applyAndStay({ pace: Number(field.input.value) }, id));
+      nodes.push(field.wrap, save);
+    } else if (id === "period") {
+      nodes.push(help("Full: first watch through last. Custom: only the dates you pick, inclusive."));
+      nodes.push(
+        choiceRow(
+          [
+            { label: "Full period", value: "full" },
+            { label: "Custom range", value: "custom" },
+          ],
+          periodCustom || options.dateFrom ? "custom" : "full",
+          async (value) => {
+            if (value === "full") {
+              periodCustom = false;
+              await applyAndStay({ dateFrom: "", dateTo: "", includeUndated: false }, id);
+              return;
+            }
+            periodCustom = true;
+            renderSettingPage(id);
+          },
+        ),
+      );
+      if (periodCustom || options.dateFrom) {
+        const fromWrap = document.createElement("div");
+        fromWrap.className = "settings-field";
+        const fromLab = document.createElement("label");
+        fromLab.textContent = "Start";
+        const fromInput = document.createElement("input");
+        fromInput.type = "date";
+        fromInput.value = options.dateFrom || "";
+        fromWrap.append(fromLab, fromInput);
+        const toWrap = document.createElement("div");
+        toWrap.className = "settings-field";
+        const toLab = document.createElement("label");
+        toLab.textContent = "End";
+        const toInput = document.createElement("input");
+        toInput.type = "date";
+        toInput.value = options.dateTo || "";
+        toWrap.append(toLab, toInput);
+        const save = document.createElement("button");
+        save.type = "button";
+        save.className = "settings-save";
+        save.textContent = "Save range";
+        save.addEventListener("click", () =>
+          applyAndStay({ dateFrom: fromInput.value, dateTo: toInput.value }, id),
+        );
+        nodes.push(fromWrap, toWrap, save);
+      }
+    } else if (id === "undated") {
+      nodes.push(help("Yes also counts undated watched and rated films in the selected period. Calendar charts stay dated."));
+      nodes.push(
+        choiceRow(
+          [
+            { label: "No", value: false },
+            { label: "Yes", value: true },
+          ],
+          options.includeUndated,
+          (value) => applyAndStay({ includeUndated: value }, id),
+        ),
+      );
+    }
+    nodes.push(statusLine());
+    settingsBody.replaceChildren(...nodes);
+  }
+
   if (tg) {
     tg.ready();
     tg.expand();
@@ -200,6 +685,9 @@
     if (typeof tg.onEvent === "function") {
       tg.onEvent("safeAreaChanged", applySafeArea);
       tg.onEvent("contentSafeAreaChanged", applySafeArea);
+    }
+    if (tg.BackButton && typeof tg.BackButton.onClick === "function") {
+      tg.BackButton.onClick(goBack);
     }
   }
 
@@ -220,6 +708,7 @@
       if (response.ok && payload && payload.ok) {
         sessionOk = true;
         showStatus("");
+        await loadPrefs();
         await restoreCharts();
         return;
       }
@@ -235,4 +724,9 @@
   zipInput.addEventListener("change", () => {
     uploadZip(zipInput.files && zipInput.files[0]);
   });
+  gearButton.addEventListener("click", () => {
+    if (!sessionOk) return;
+    openSettingsList();
+  });
+  settingsBack.addEventListener("click", goBack);
 })();
