@@ -16,7 +16,6 @@
   --safe-right: env(safe-area-inset-right, 0px);
   --safe-bottom: env(safe-area-inset-bottom, 0px);
   --safe-left: env(safe-area-inset-left, 0px);
-  --lockup: 64.26vw;
 }
 
 * {
@@ -65,13 +64,20 @@ body {
   width: 100%;
   background: #111;
   container-type: inline-size;
-  --lockup: 64.26cqw;
 }
 
 .hero-photo {
   display: block;
   width: 100%;
   height: auto;
+}
+
+.hero-pink {
+  position: absolute;
+  inset: 0;
+  background: rgba(255, 92, 148, 0.38);
+  mix-blend-mode: multiply;
+  pointer-events: none;
 }
 
 .hero::after {
@@ -81,50 +87,63 @@ body {
   right: 0;
   bottom: 0;
   height: 46%;
-  background: linear-gradient(180deg, rgba(20, 24, 28, 0), rgba(20, 24, 28, 0.55));
+  background: linear-gradient(180deg, rgba(72, 16, 40, 0), rgba(42, 10, 24, 0.55));
   pointer-events: none;
 }
 
 .lockup {
   position: absolute;
-  left: 48.37%;
-  top: 45.37%;
+  inset: 0;
   z-index: 1;
-  width: var(--lockup);
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  transform: translateX(-50%);
+  pointer-events: none;
 }
 
 .mark {
+  position: absolute;
+  left: 50%;
   display: block;
-  width: 100%;
   height: auto;
+  transform: translateX(-50%);
+  filter:
+    drop-shadow(0 0.35cqw 0.45cqw rgba(0, 0, 0, 0.88))
+    drop-shadow(0 0.7cqw 1.5cqw rgba(0, 0, 0, 0.72));
+}
+
+.mark-circles {
+  top: 43.11%;
+  width: 44.67cqw;
+}
+
+.mark-word {
+  top: 55.7%;
+  width: 73.62cqw;
 }
 
 .stats-button {
-  width: calc(var(--lockup) * 245 / 449);
-  height: calc(var(--lockup) * 96 / 449);
-  margin-top: calc(var(--lockup) * 20 / 449);
+  position: absolute;
+  left: 50%;
+  top: 65.15%;
+  width: 43.1cqw;
+  height: 13.4cqw;
   border: 0;
-  border-radius: calc(var(--lockup) * 14 / 449);
+  border-radius: 2.4cqw;
   background: #ffffff;
-  padding: 0;
+  padding: 0 2.4cqw;
   color: #000000;
   display: grid;
   place-items: center;
   overflow: hidden;
+  transform: translateX(-50%);
+  pointer-events: auto;
 }
 
 .stats-word {
   display: block;
   font-family: "Great Vibes", "Segoe Script", "Snell Roundhand", "Apple Chancery", cursive;
-  font-size: calc(var(--lockup) * 108 / 449);
+  font-size: 10.6cqw;
   font-weight: 400;
-  line-height: 0.78;
+  line-height: 1;
   color: #000000;
-  transform: translateY(0.05em);
 }
 
 .charts-panel {
