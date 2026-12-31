@@ -24,6 +24,7 @@ const MEDIA_NAME = /^[a-z0-9_]+\.(png|mp4)$/;
 const START_PATH = "/lebxd/app/start";
 const ZIP_PATH = "/lebxd/app/zip";
 const RUN_PATH = "/lebxd/app/run";
+const STATE_PATH = "/lebxd/app/state";
 const MEDIA_PREFIX = "/lebxd/app/media/";
 
 export function appZipKey(userId) {
@@ -48,6 +49,10 @@ export function appMediaKey(jobId, name) {
 
 export function appLatestKey(userId) {
   return `lebxd:app:${userId}`;
+}
+
+export function appLastDoneKey(userId) {
+  return `lebxd:applast:${userId}`;
 }
 
 function json(data, status = 200) {
@@ -108,6 +113,11 @@ function sourceFor({ owner, library, zip }) {
   return "";
 }
 
+async function rememberDoneRun(kv, userId, jobId, run) {
+  if (!run || run.status !== "done" || String(run.userId) !== String(userId)) return;
+  await kv.put(appLastDoneKey(userId), jobId);
+}
+
 async function startAppRun(env, userId, deps) {
   const kv = env.BOT_KV;
   const latestId = await kvText(kv, appLatestKey(userId));
@@ -116,6 +126,7 @@ async function startAppRun(env, userId, deps) {
     if (current && String(current.userId) === String(userId) && current.status === "building") {
       return { ok: true, status: "building", jobId: latestId };
     }
+    await rememberDoneRun(kv, userId, latestId, current);
   }
 
   const owner = isOwner(userId, env.LETTERBOXD_OWNER_IDS);
@@ -250,6 +261,44 @@ async function handleZip(request, env, deps) {
   return json(started, started.ok ? 200 : 503);
 }
 
+function runView(jobId, run) {
+  return {
+    jobId,
+    status: run.status || "building",
+    needZip: Boolean(run.needZip),
+    error: run.error || "",
+    files: Array.isArray(run.files) ? run.files : [],
+  };
+}
+
+async function ownedRun(kv, userId, jobId) {
+  if (!jobId || !JOB_ID.test(jobId)) return null;
+  const run = await readRun(kv, jobId);
+  if (!run || String(run.userId) !== String(userId)) return null;
+  return run;
+}
+
+async function handleState(request, env, deps) {
+  const body = await readJson(request);
+  const initData = body && typeof body.initData === "string" ? body.initData : "";
+  const verified = await verifiedUser(initData, env, deps);
+  if (!verified) return json({ ok: false, error: "Could not verify this Telegram session." }, 401);
+  const kv = env.BOT_KV;
+  const userId = verified.userId;
+  const latestId = await kvText(kv, appLatestKey(userId));
+  const latest = await ownedRun(kv, userId, latestId);
+  if (latest && latest.status === "done") await rememberDoneRun(kv, userId, latestId, latest);
+  let lastId = await kvText(kv, appLastDoneKey(userId));
+  if (latest && latest.status === "done") lastId = latestId;
+  const last = await ownedRun(kv, userId, lastId);
+  return json({
+    ok: true,
+    building: latest && latest.status === "building" ? runView(latestId, latest) : null,
+    last: last && last.status === "done" ? runView(lastId, last) : null,
+    failed: latest && latest.status === "failed" ? runView(latestId, latest) : null,
+  });
+}
+
 async function handleRun(request, env, deps) {
   const body = await readJson(request);
   const initData = body && typeof body.initData === "string" ? body.initData : "";
@@ -311,6 +360,10 @@ export async function handleMiniAppCharts(request, env, deps = {}) {
   if (url.pathname === RUN_PATH) {
     if (request.method !== "POST") return json({ ok: false, error: "That chart run was not found." }, 405);
     return handleRun(request, env, deps);
+  }
+  if (url.pathname === STATE_PATH) {
+    if (request.method !== "POST") return json({ ok: false, error: "That chart run was not found." }, 405);
+    return handleState(request, env, deps);
   }
   if (url.pathname.startsWith(MEDIA_PREFIX)) {
     if (request.method !== "GET" && request.method !== "HEAD") {

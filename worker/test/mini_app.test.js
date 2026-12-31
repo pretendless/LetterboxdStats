@@ -205,6 +205,7 @@ test("static shell is English, with the emblem, a stats button, and a settings g
   assert.match(js, /\/lebxd\/app\/session/);
   assert.match(js, /\/lebxd\/app\/start/);
   assert.match(js, /\/lebxd\/app\/zip/);
+  assert.match(js, /\/lebxd\/app\/state/);
   assert.match(js, /tg\.initData/);
   assert.match(html, /Choose your Letterboxd export ZIP\./);
   assert.match(html, /Export Your Data/);
@@ -472,6 +473,55 @@ test("a stored ZIP starts an app run without a Telegram file id, and another use
     { now: () => NOW_MS },
   );
   assert.equal(denied.status, 404);
+});
+
+test("opening the app restores a running generation and the last completed charts", async () => {
+  const env = envWith();
+  const initData = signInitData(inventedFields());
+  await env.BOT_KV.put("lebxd:app:424242", "lb-building");
+  await env.BOT_KV.put(
+    "lebxd:run:lb-building",
+    JSON.stringify({ userId: "424242", delivery: "app", status: "building", files: [] }),
+  );
+  await env.BOT_KV.put("lebxd:applast:424242", "lb-done");
+  await env.BOT_KV.put(
+    "lebxd:run:lb-done",
+    JSON.stringify({
+      userId: "424242",
+      delivery: "app",
+      status: "done",
+      files: [{ name: "views_by_year.png", kind: "image" }],
+    }),
+  );
+
+  const state = await handle(
+    new Request("https://t2t-box.example/lebxd/app/state", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ initData }),
+    }),
+    env,
+    { now: () => NOW_MS },
+  );
+  assert.equal(state.status, 200);
+  const payload = await state.json();
+  assert.equal(payload.building.jobId, "lb-building");
+  assert.equal(payload.last.jobId, "lb-done");
+  assert.equal(payload.last.files[0].name, "views_by_year.png");
+
+  const other = signInitData(inventedFields({
+    user: JSON.stringify({ id: 434343, first_name: "Bea", username: "bea_invented" }),
+  }));
+  const hidden = await handle(
+    new Request("https://t2t-box.example/lebxd/app/state", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ initData: other }),
+    }),
+    env,
+    { now: () => NOW_MS },
+  );
+  assert.deepEqual(await hidden.json(), { ok: true, building: null, last: null, failed: null });
 });
 
 test("existing webhook and health routes stay in place", async () => {
