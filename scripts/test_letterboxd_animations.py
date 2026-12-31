@@ -297,6 +297,34 @@ def test_the_charts_are_drawn_whatever_happens_to_the_record():
             assert a.pickle.loads(out.read_bytes()) == kept and errors.getvalue() == said
 
 
+def test_one_chart_that_cannot_be_written_as_json_stays_a_picture():
+    """One clip that json.dumps refuses must not drop the other charts of that half."""
+    import letterboxd_animation
+
+    real = letterboxd_animation.animate
+
+    def mixed(before, after, shown, path):
+        subprocess.run(["ffmpeg", "-loglevel", "error", "-f", "lavfi", "-i", "color=s=64x32:d=2", str(path)], check=True)
+        if before == "bad":
+            return letterboxd_animation.Change(object(), 0, 0)
+        return letterboxd_animation.Change(1, 2, 3)
+
+    before, after = TMP / "mixed.before", TMP / "mixed.after"
+    before.write_bytes(a.pickle.dumps({"good.png": "good", "bad.png": "bad"}))
+    after.write_bytes(a.pickle.dumps({"good.png": "", "bad.png": ""}))
+    out = TMP / "mixed"
+    letterboxd_animation.animate = mixed
+    try:
+        with contextlib.redirect_stderr(io.StringIO()) as errors:
+            made = a.make(str(before), str(after), str(out), 10, ("a", "b"))
+    finally:
+        letterboxd_animation.animate = real
+    json.dumps(made)
+    assert list(made["clips"]) == ["good.png"] and made["late"] is False
+    assert made["clips"]["good.png"]["changed"] == 1
+    assert errors.getvalue() == "TypeError\n"
+
+
 def test_out_of_time():
     """What is ready goes out. The rest of the videos are not left half written among them."""
     import letterboxd_animation
