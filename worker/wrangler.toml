@@ -24,7 +24,7 @@ state = "deleted"
 [triggers]
 crons = []
 
-# Mini App shell. /app is static. Webhooks, uploader paths, and the Mini App API
+# Mini App shell. /app and /love are static. Webhooks, uploader paths, and the Mini App API
 # stay on the Worker script.
 [assets]
 directory = "./public"

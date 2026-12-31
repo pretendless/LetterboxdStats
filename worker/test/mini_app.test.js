@@ -72,6 +72,10 @@ function publicFile(name) {
   return readFileSync(join(ROOT, "public", "app", name), "utf8");
 }
 
+function loveFile(name) {
+  return readFileSync(join(ROOT, "public", "love", name), "utf8");
+}
+
 test("valid invented initData is accepted and a tampered hash is rejected", async () => {
   const initData = signInitData(inventedFields());
   const verified = await validateInitData(initData, TOKEN, NOW_MS);
@@ -196,6 +200,84 @@ test("static shell is English, with the emblem, a stats button, and a settings g
   assert.match(wrangler, /binding = "ASSETS"/);
   assert.match(wrangler, /run_worker_first/);
   assert.match(wrangler, /name = "t2t-box"/);
+  assert.doesNotMatch(html, /Telegram2Telemost/);
+  assert.doesNotMatch(js, /LEBXDBOT_TOKEN/);
+});
+
+test("GET /love is served from the assets binding", async () => {
+  const html = loveFile("index.html");
+  const env = envWith({
+    ASSETS: {
+      async fetch(request) {
+        const url = new URL(request.url);
+        if (url.pathname === "/love" || url.pathname === "/love/" || url.pathname === "/love/index.html") {
+          return new Response(html, { headers: { "content-type": "text/html; charset=utf-8" } });
+        }
+        return new Response("missing", { status: 404 });
+      },
+    },
+  });
+  const page = await handle(new Request("https://t2t-box.example/love"), env, {});
+  assert.equal(page.status, 200);
+  assert.match(await page.text(), /Love/);
+});
+
+test("love page keeps the emblem, a script Love button, and the user heart animation", () => {
+  const html = loveFile("index.html");
+  const css = loveFile("styles.css");
+  const js = loveFile("love.js");
+  const heart = readFileSync(join(ROOT, "public", "love", "love-heart.gif"));
+  const still = readFileSync(join(ROOT, "public", "love", "love-heart.jpg"));
+  const scriptFont = readFileSync(join(ROOT, "public", "love", "fonts", "great-vibes-love.woff"));
+  const word = readFileSync(join(ROOT, "public", "love", "letterboxd-lockup.svg"), "utf8");
+
+  assert.match(html, /lang="en"/);
+  assert.match(html, /alt="Letterboxd"/);
+  assert.match(html, /\/love\/letterboxd-lockup\.svg/);
+  assert.match(html, /id="love"/);
+  assert.match(html, /class="love-word">Love</);
+  assert.match(html, /aria-label="Love"/);
+  assert.match(word, /#FE7902/);
+  assert.match(word, /#01F44A/);
+  assert.match(word, /#3BBCFD/);
+  assert.match(word, /stroke="#ffffff"/);
+  assert.match(word, /clip-path="url\(#clip-orange\)"/);
+  assert.match(word, /clip-path="url\(#clip-green\)"/);
+  assert.match(word, /clip-path="url\(#clip-blue\)"/);
+  assert.match(word, /viewBox="98 248 449 198"/);
+  assert.match(html, /Арсения, будешь ли ты моей Madame ❤️/);
+  assert.match(html, /\/love\/love-heart\.gif/);
+  assert.match(html, /telegram-web-app\.js/);
+  assert.match(html, /\/love\/love\.js/);
+  assert.doesNotMatch(html, /initDataUnsafe/);
+  assert.doesNotMatch(html, /Stats<\/span>/);
+  assert.doesNotMatch(html, /id="settings"/);
+  assert.doesNotMatch(html, /tenor\.com|notoemoji|heart-on-fire/i);
+  assert.match(js, /window\.Telegram/);
+  assert.match(js, /tg\.initData/);
+  assert.doesNotMatch(js, /initDataUnsafe/);
+  assert.match(js, /\/lebxd\/app\/session/);
+  assert.match(js, /Open this page from Telegram/);
+  assert.match(js, /\/love\/love-heart\.jpg/);
+  assert.doesNotMatch(js, /lottie|heart-on-fire|tenor/i);
+  assert.match(css, /safe-area-inset/);
+  assert.match(css, /\.lockup\[hidden\]/);
+  assert.match(css, /\.reveal\[hidden\]/);
+  assert.match(css, /object-fit:\s*cover/);
+  assert.match(css, /#3c0514/);
+  assert.match(css, /Great Vibes/);
+  assert.match(css, /\/love\/fonts\/great-vibes-love\.woff/);
+  assert.match(css, /245 \/ 449/);
+  assert.match(css, /58 \/ 449/);
+  assert.match(css, /18 \/ 449/);
+  assert.equal(heart.subarray(0, 6).toString("ascii"), "GIF89a");
+  assert.ok(heart.length > 1000);
+  assert.equal(still[0], 0xff);
+  assert.equal(still[1], 0xd8);
+  assert.ok(still.length > 1000);
+  assert.ok(scriptFont.length > 1000);
+  assert.match(word, /<path /);
+  assert.match(word, /fill="#ffffff"/);
   assert.doesNotMatch(html, /Telegram2Telemost/);
   assert.doesNotMatch(js, /LEBXDBOT_TOKEN/);
 });

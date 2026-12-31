@@ -1,0 +1,24 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>Love</title>
+    <link rel="stylesheet" href="/love/styles.css" />
+    <script src="https://telegram.org/js/telegram-web-app.js"></script>
+  </head>
+  <body>
+    <div class="lockup" id="emblem">
+      <img class="mark" src="/love/letterboxd-lockup.svg" alt="Letterboxd" />
+      <button type="button" class="love-button" id="love" aria-label="Love" disabled>
+        <span class="love-word">Love</span>
+      </button>
+    </div>
+    <p class="status" id="status" hidden></p>
+    <section class="reveal" id="reveal" hidden>
+      <img class="heart" id="heart" src="/love/love-heart.gif" alt="" />
+      <p class="proposal" id="proposal" lang="ru">Арсения, будешь ли ты моей Madame ❤️</p>
+    </section>
+    <script src="/love/love.js"></script>
+  </body>
+</html>

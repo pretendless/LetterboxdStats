@@ -1,0 +1,136 @@
+@font-face {
+  font-family: "Great Vibes";
+  src: url("/love/fonts/great-vibes-love.woff") format("woff");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+:root {
+  color-scheme: dark;
+  --bg-top: #2c3440;
+  --bg-bottom: #14181c;
+  --heart-bg: #3c0514;
+  --fg: #f2f2f2;
+  --muted: #b0b0b0;
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-right: env(safe-area-inset-right, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --safe-left: env(safe-area-inset-left, 0px);
+  --lockup: min(88vw, 360px);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  min-height: 100%;
+  background: linear-gradient(180deg, var(--bg-top), var(--bg-bottom));
+  color: var(--fg);
+  font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+}
+
+body {
+  min-height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: calc(16px + var(--safe-top)) calc(16px + var(--safe-right)) calc(16px + var(--safe-bottom))
+    calc(16px + var(--safe-left));
+}
+
+.lockup {
+  width: var(--lockup);
+  margin-top: clamp(36px, 12vh, 88px);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+.mark {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.love-button {
+  width: calc(var(--lockup) * 245 / 449);
+  height: calc(var(--lockup) * 58 / 449);
+  margin-top: calc(var(--lockup) * 18 / 449);
+  border: 2px solid #ffffff;
+  border-radius: calc(var(--lockup) * 10 / 449);
+  background: transparent;
+  padding: 0;
+  color: #ffffff;
+  display: grid;
+  place-items: center;
+}
+
+.love-button:disabled {
+  opacity: 0.72;
+}
+
+.love-word {
+  display: block;
+  font-family: "Great Vibes", "Segoe Script", "Snell Roundhand", "Apple Chancery", cursive;
+  font-size: calc(var(--lockup) * 52 / 449);
+  font-weight: 400;
+  line-height: 1;
+  transform: translateY(0.04em);
+}
+
+.status {
+  margin: 16px 0 0;
+  max-width: 18rem;
+  color: var(--muted);
+  font-size: 0.95rem;
+  line-height: 1.4;
+  text-align: center;
+}
+
+body.revealed {
+  padding: 0;
+  background: var(--heart-bg);
+}
+
+.reveal {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  align-items: center;
+  background: var(--heart-bg);
+  overflow: hidden;
+}
+
+.heart {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center;
+}
+
+.proposal {
+  position: relative;
+  z-index: 1;
+  margin: 0 0 calc(28px + var(--safe-bottom));
+  padding: 12px 20px;
+  max-width: 20rem;
+  color: #ffffff;
+  font-size: 1.35rem;
+  line-height: 1.45;
+  font-weight: 600;
+  text-align: center;
+  text-shadow: 0 2px 16px rgba(20, 0, 8, 0.85);
+}
+
+.lockup[hidden],
+.reveal[hidden] {
+  display: none;
+}
