@@ -16,7 +16,7 @@
   --safe-right: env(safe-area-inset-right, 0px);
   --safe-bottom: env(safe-area-inset-bottom, 0px);
   --safe-left: env(safe-area-inset-left, 0px);
-  --lockup: min(62vw, 236px);
+  --lockup: 64.26vw;
 }
 
 * {
@@ -64,6 +64,8 @@ body {
   position: relative;
   width: 100%;
   background: #111;
+  container-type: inline-size;
+  --lockup: 64.26cqw;
 }
 
 .hero-photo {
@@ -85,8 +87,8 @@ body {
 
 .lockup {
   position: absolute;
-  left: 50%;
-  top: 68%;
+  left: 48.37%;
+  top: 45.37%;
   z-index: 1;
   width: var(--lockup);
   display: flex;

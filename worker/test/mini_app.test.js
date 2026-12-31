@@ -183,7 +183,7 @@ test("static shell is English, with the emblem, a stats button, and a settings g
   assert.match(word, /clipPath id="clip-orange"/);
   assert.match(word, /clipPath id="clip-green"/);
   assert.match(word, /clipPath id="clip-blue"/);
-  assert.match(word, /viewBox="134 118 1012 486"/);
+  assert.match(word, /viewBox="134 118 1012 448"/);
   assert.doesNotMatch(html, /Letterboxd Stats<\/h1>/);
   assert.doesNotMatch(html, /emblem-button/);
   assert.doesNotMatch(html, />STATS</);
@@ -203,6 +203,10 @@ test("static shell is English, with the emblem, a stats button, and a settings g
   assert.match(css, /background: #ffffff/);
   assert.match(css, /color: #000000/);
   assert.match(css, /108 \/ 449/);
+  assert.match(css, /64\.26cqw/);
+  assert.match(css, /left: 48\.37%/);
+  assert.match(css, /top: 45\.37%/);
+  assert.doesNotMatch(css, /top: 68%/);
   assert.ok(font.length > 1000);
   assert.equal(photo[0], 0xff);
   assert.equal(photo[1], 0xd8);
