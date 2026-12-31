@@ -1023,7 +1023,7 @@ test("pace in the settings summary and in a pasted one", () => {
   assert.equal(parseLetterboxdSettingsSummary(paceSummary("")).pace, 12);
   assert.equal(parseLetterboxdSettingsSummary(paceSummary("Pace: ALL. ")).pace, "all");
   // The report has its own Pace line, and a keyword can look like the field.
-  const report = "Pace: <b>4.2</b> films per month on average\n";
+  const report = "Pace: <b>4.2</b> films per month\n";
   assert.equal(letterboxdSettingsSummaryHasInvalidPace(report + paceSummary("")), false);
   assert.equal(parseLetterboxdSettingsSummary(report + paceSummary("")).pace, 12);
   assert.equal(parseLetterboxdSettingsSummary(report + paceSummary("Pace: 6. ")).pace, 6);
@@ -1324,14 +1324,24 @@ test("buildCalendarReportHtml keeps blurb, drops charted tops", () => {
     top_rated_release_years: [{ year: 1999, avg: 4.5, films: 8, rated: 8 }],
     top_release_years_by_count: [{ year: 2019, count: 22 }],
   });
-  assert.match(html, /<b>Letterboxd<\/b>/);
-  assert.match(html, /<b>100<\/b>/);
-  assert.match(html, /Most watches in one day: <b>15 March 2021<\/b> \(<b>7<\/b>\)/);
-  assert.match(html, /Pace: <b>4\.2<\/b> films per month on average/);
-  assert.match(html, /average <b>3\.75<\/b>/);
+  assert.equal(
+    html,
+    [
+      "<b>Letterboxd</b>",
+      "2020–2024: <b>100</b> entries · <b>80</b> films",
+      "Peak day: <b>15 March 2021</b> (<b>7</b>)",
+      "Peak year: <b>2023</b> — <b>40</b> watches",
+      "Weekday: <b>Sat</b> (20)",
+      "Month: <b>Oct</b> (15)",
+      "Pace: <b>4.2</b> films per month",
+      "Ratings: <b>70</b> · average <b>3.75</b>",
+    ].join("\n"),
+  );
   const tenHtml = buildCalendarReportHtml({
     entries: 10,
     unique_films: 8,
+    year_min: 2022,
+    year_max: 2022,
     rated_count: 5,
     rated_share: 0.5,
     rating_avg: 3.5,
@@ -1339,14 +1349,56 @@ test("buildCalendarReportHtml keeps blurb, drops charted tops", () => {
     films_per_month: 2.5,
     rating_scale: "10",
   });
-  assert.match(tenHtml, /average <b>7<\/b>/);
-  assert.match(tenHtml, /most often <b>8<\/b>/);
+  assert.equal(
+    tenHtml,
+    [
+      "<b>Letterboxd</b>",
+      "2022: <b>10</b> entries · <b>8</b> films",
+      "Pace: <b>2.5</b> films per month",
+      "Ratings: <b>5</b> · average <b>7</b>",
+    ].join("\n"),
+  );
   // Pace is not a star rating — stay unmultiplied.
   assert.match(tenHtml, /Pace: <b>2\.5<\/b> films per month/);
   assert.doesNotMatch(html, /Heat/);
   assert.doesNotMatch(html, /Release years/);
   assert.doesNotMatch(html, /Most often in the diary/);
   assert.doesNotMatch(html, /parse_mode/);
+  assert.doesNotMatch(html, /Diary:/);
+  assert.doesNotMatch(html, /on average/);
+  assert.doesNotMatch(html, /most often/);
+  assert.doesNotMatch(html, /%/);
+});
+
+test("buildCalendarReportHtml omits lines that have no data", () => {
+  const html = buildCalendarReportHtml({
+    entries: 12,
+    unique_films: 9,
+  });
+  assert.equal(
+    html,
+    ["<b>Letterboxd</b>", "—: <b>12</b> entries · <b>9</b> films"].join("\n"),
+  );
+  const withPeriod = buildCalendarReportHtml({
+    entries: 12,
+    unique_films: 9,
+    year_min: 2021,
+    year_max: 2021,
+    date_from: "2021-01-01",
+    date_to: "2021-06-30",
+    include_undated: false,
+    rated_count: 4,
+  });
+  assert.equal(
+    withPeriod,
+    [
+      "<b>Letterboxd</b>",
+      "2021: <b>12</b> entries · <b>9</b> films",
+      "Period: <b>2021-01-01</b> — <b>2021-06-30</b>",
+      "Diary dates inside the period only.",
+      "Ratings: <b>4</b>",
+    ].join("\n"),
+  );
 });
 
 test("buildGenreReportHtml is short blurb without ranked lists", () => {

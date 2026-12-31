@@ -182,12 +182,6 @@ export function readJsonFile(path) {
   }
 }
 
-function fmtPct(share) {
-  const n = Number(share);
-  if (!Number.isFinite(n)) return "—";
-  return `${Math.round(n * 100)}%`;
-}
-
 function fmtNum(n) {
   if (n == null || !Number.isFinite(Number(n))) return "—";
   return String(Number(n));
@@ -230,7 +224,7 @@ export function buildCalendarReportHtml(summary) {
   }
   const lines = [
     "<b>Letterboxd</b>",
-    `Diary: <b>${escapeHtml(entries)}</b> entries · <b>${escapeHtml(films)}</b> films · ${escapeHtml(years)}`,
+    `${escapeHtml(years)}: <b>${escapeHtml(entries)}</b> entries · <b>${escapeHtml(films)}</b> films`,
   ];
   if (s.date_from && s.date_to) {
     lines.push(
@@ -246,7 +240,7 @@ export function buildCalendarReportHtml(summary) {
   // Peak calendar day first (diary Watched Date row count).
   if (s.peak_day_label && s.peak_day_count != null) {
     lines.push(
-      `Most watches in one day: <b>${escapeHtml(s.peak_day_label)}</b> (<b>${escapeHtml(fmtNum(s.peak_day_count))}</b>)`,
+      `Peak day: <b>${escapeHtml(s.peak_day_label)}</b> (<b>${escapeHtml(fmtNum(s.peak_day_count))}</b>)`,
     );
   }
 
@@ -257,7 +251,7 @@ export function buildCalendarReportHtml(summary) {
   }
   if (s.favorite_weekday) {
     lines.push(
-      `Day: <b>${escapeHtml(s.favorite_weekday)}</b> (${escapeHtml(fmtNum(s.favorite_weekday_count))})`,
+      `Weekday: <b>${escapeHtml(s.favorite_weekday)}</b> (${escapeHtml(fmtNum(s.favorite_weekday_count))})`,
     );
   }
   if (s.favorite_month) {
@@ -268,19 +262,15 @@ export function buildCalendarReportHtml(summary) {
   if (s.films_per_month != null && Number.isFinite(Number(s.films_per_month))) {
     // Pace is films/month — not a star rating; never apply rating scale.
     lines.push(
-      `Pace: <b>${escapeHtml(fmtRating(s.films_per_month))}</b> films per month on average`,
+      `Pace: <b>${escapeHtml(fmtRating(s.films_per_month))}</b> films per month`,
     );
   }
 
   const scale = Number(s.rating_scale) || 5;
-  const ratedShare = fmtPct(s.rated_share);
   if (s.rated_count != null) {
-    let ratingLine = `Ratings: <b>${escapeHtml(fmtNum(s.rated_count))}</b> (${escapeHtml(ratedShare)})`;
+    let ratingLine = `Ratings: <b>${escapeHtml(fmtNum(s.rated_count))}</b>`;
     if (s.rating_avg != null) {
       ratingLine += ` · average <b>${escapeHtml(fmtRating(s.rating_avg, { scale }))}</b>`;
-    }
-    if (s.rating_mode != null) {
-      ratingLine += ` · most often <b>${escapeHtml(fmtRating(s.rating_mode, { scale }))}</b>`;
     }
     lines.push(ratingLine);
   }
