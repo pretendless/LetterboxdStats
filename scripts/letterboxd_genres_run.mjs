@@ -661,6 +661,7 @@ function chartCaption(captions, name) {
  * Send charts one-by-one. On failure: log + notify that file, then continue
  * the rest of the batch (no retries — one ECONNRESET must not drop everything after).
  * clips: animations that take the place of their picture, unless Telegram refuses them.
+ * A successful animation is the only message for that chart.
  */
 export async function sendCaptionedPhotos(token, chatId, workdir, names, captions, clips = {}, since = "") {
   let sent = 0;
@@ -850,7 +851,7 @@ async function sendCharts(token, chatId, zipPath, workdir, animations) {
   const captions = { ...calendarCaptions(diarySummary || {}), ...GENRE_CAPTIONS };
   await sendTelegramHtml(token, chatId, buildCalendarReportHtml(diarySummary || {}));
   const calendarClips = makeAnimations(animations, CALENDAR_SCRIPT, workdir);
-  const { animated } = await sendCaptionedPhotos(token, chatId, workdir, calendarPngs, captions, calendarClips, since);
+  await sendCaptionedPhotos(token, chatId, workdir, calendarPngs, captions, calendarClips, since);
   await sendTelegramText(token, chatId, calendarReadyText());
 
   // 2) Slow TMDB genre enrichment — script edits one progress message, then genre report + PNGs.
@@ -863,7 +864,6 @@ async function sendCharts(token, chatId, zipPath, workdir, animations) {
       mapScriptError(genres.stderr, genres.stdout, genres.status) ||
       "Genre charts were not created. Check TMDB_BEARER_TOKEN and diary.csv.";
     await sendTelegramText(token, chatId, mapped);
-    await sendAlbums(token, chatId, workdir, animated, captions);
     throw new Error("genre charts were not created");
   }
 
@@ -896,8 +896,6 @@ async function sendCharts(token, chatId, zipPath, workdir, animations) {
       `[letterboxd] genre PNGs sent ${photoResult.sent}/${photoResult.total}; failed: ${photoResult.failed.join("; ")}`,
     );
   }
-
-  batchFailures.push(...(await sendAlbums(token, chatId, workdir, [...animated, ...photoResult.animated], captions)));
 
   // Search-keyword film lists after every chart PNG (skip when none were requested).
   const searchPayload = readJsonFile(join(workdir, "search_keyword_lists.json"));
