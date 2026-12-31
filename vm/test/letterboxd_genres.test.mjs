@@ -622,6 +622,7 @@ test("settings summary parser finds paragraph in noisy text and round-trips", ()
     dateFrom: "2021-01-01",
     dateTo: "2022-06-30",
     includeUndated: true,
+    noRss: false,
   });
   assert.equal(formatLetterboxdSettingsSummary(parsed), summary);
 
@@ -705,6 +706,7 @@ test("settings summary parser finds paragraph in noisy text and round-trips", ()
     dateFrom: "",
     dateTo: "",
     includeUndated: false,
+    noRss: false,
   });
 
   // Reviews: no ⇒ both reviews and top review off.
@@ -731,6 +733,7 @@ test("settings summary parser finds paragraph in noisy text and round-trips", ()
       dateFrom: "",
       dateTo: "",
       includeUndated: false,
+      noRss: false,
     },
   );
 
@@ -758,6 +761,7 @@ test("settings summary parser finds paragraph in noisy text and round-trips", ()
       dateFrom: "",
       dateTo: "",
       includeUndated: false,
+      noRss: false,
     },
   );
 
@@ -785,6 +789,7 @@ test("settings summary parser finds paragraph in noisy text and round-trips", ()
       dateFrom: "",
       dateTo: "",
       includeUndated: false,
+      noRss: false,
     },
   );
 
@@ -812,6 +817,7 @@ test("settings summary parser finds paragraph in noisy text and round-trips", ()
       dateFrom: "",
       dateTo: "",
       includeUndated: false,
+      noRss: false,
     },
   );
 
@@ -837,6 +843,7 @@ test("settings summary parser finds paragraph in noisy text and round-trips", ()
     dateFrom: "",
     dateTo: "",
     includeUndated: false,
+    noRss: false,
   });
 
   const legacyFiltered =
@@ -860,6 +867,7 @@ test("settings summary parser finds paragraph in noisy text and round-trips", ()
     dateFrom: "",
     dateTo: "",
     includeUndated: false,
+    noRss: false,
   });
 });
 
@@ -954,6 +962,7 @@ test("paste settings mode asks for summary then finishes with parsed options", (
       dateFrom: "",
       dateTo: "",
       includeUndated: false,
+      noRss: false,
     },
   });
 });
@@ -1461,4 +1470,57 @@ test("buildGenreReportMessages drops people/country bullet tops", () => {
   assert.doesNotMatch(msgs[0], /Countries — higher rating/);
   assert.doesNotMatch(msgs[0], /Actors/);
   assert.doesNotMatch(msgs[0], /Studios/);
+});
+
+test("NoRSS is off by default, optional in the summary, and admin-only in the wizard", () => {
+  assert.equal(normalizeLetterboxdOptions({}).noRss, false);
+  assert.equal(normalizeLetterboxdOptions({ noRss: true }).noRss, true);
+  const omitted = formatLetterboxdSettingsSummary({});
+  assert.doesNotMatch(omitted, /NoRSS:/);
+  assert.equal(parseLetterboxdSettingsSummary(omitted).noRss, false);
+  const on = formatLetterboxdSettingsSummary({ noRss: true });
+  assert.match(on, /Period: full\.\nNoRSS: yes\./);
+  assert.equal(parseLetterboxdSettingsSummary(on).noRss, true);
+  assert.equal(parseLetterboxdSettingsSummary(`${omitted}\nNoRSS: no.`).noRss, false);
+  assert.equal(parseLetterboxdSettingsSummary(omitted.replace("Period: full.", "Period: full. NoRSS: yes.")).noRss, true);
+
+  const fileId = "BQACAgIAAxkBAAI1234567890";
+  const guest = advanceLetterboxdWizard(
+    { step: "period", fileId },
+    { kind: "callback", step: "period", choice: "full" },
+  );
+  assert.equal(guest.dispatch.options.noRss, false);
+  assert.equal(guest.state, undefined);
+
+  const owner = advanceLetterboxdWizard(
+    { step: "period", fileId },
+    { kind: "callback", step: "period", choice: "full" },
+    new Date(),
+    { admin: true },
+  );
+  assert.equal(owner.dispatch, undefined);
+  assert.equal(owner.state.step, "norss");
+  assert.match(owner.messages[0].text, /<b>NoRSS\?<\/b>/);
+  assert.equal(parseLetterboxdCallback("lb:norss:1").step, "norss");
+  assert.equal(parseLetterboxdCallback("lb:norss:1").value, true);
+  const picked = advanceLetterboxdWizard(
+    owner.state,
+    { kind: "callback", step: "norss", value: true },
+    new Date(),
+    { admin: true },
+  );
+  assert.equal(picked.dispatch.options.noRss, true);
+
+  const paste = { step: "paste_settings", fileId };
+  const pasted = advanceLetterboxdWizard(paste, { kind: "text", text: on });
+  assert.equal(pasted.dispatch.options.noRss, false);
+  const ownerPaste = advanceLetterboxdWizard(paste, { kind: "text", text: on }, new Date(), { admin: true });
+  assert.equal(ownerPaste.dispatch.options.noRss, true);
+  const defaults = advanceLetterboxdWizard(
+    { step: "mode", fileId },
+    { kind: "callback", step: "mode", choice: "defaults" },
+    new Date(),
+    { admin: true },
+  );
+  assert.equal(defaults.dispatch.options.noRss, false);
 });

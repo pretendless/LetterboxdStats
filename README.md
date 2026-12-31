@@ -142,6 +142,7 @@ The shorter the time shown, the finer the step:
 - The rating is the one given with that diary entry, shown on the chosen scale.
 - The charts by rating and by release decade come right after **Viewing pace**. Those by genre and by country need TMDB and open the TMDB part.
 - Settings summary: `Pace: 12.` or `Pace: all.` right before `Period:`. A pasted summary without it means 12. An invalid value stays on the paste step with an error.
+- Owners may also see `NoRSS: yes.` after the period. A summary without that line means NoRSS is off.
 
 ## Charts
 
@@ -162,6 +163,8 @@ For the Telegram ids in `LETTERBOXD_OWNER_IDS`, the bot also remembers the libra
 `/charts` builds the charts from this saved library, without a new ZIP. It asks the same questions as after a ZIP. If nothing is saved yet, it asks for a full export ZIP. The text comparison comes only with a ZIP.
 
 `/test` is the same charts and the same animations, for owners only. It compares the current saved library (the last ZIP plus RSS entries since then) with that ZIP, so the change is everything since the export, not only since the last `/charts`. It does not replace the library that the next `/charts` animates from. If nothing changed since the ZIP, the charts come as pictures.
+
+Owners also have **NoRSS** in Settings and in Customize. It is off by default. When it is on, the Mini App STATS button and `/charts` use the same path as `/test`. The copyable summary may include `NoRSS: yes.` or leave that line out. Paste accepts both; a missing line means off.
 
 When something changed since the owner's last `/charts` or full ZIP, the charts it changed come as short animations without sound, from the earlier chart to the new one. The caption says what happened, for example `Since 20 December 2026: 3 changed, 1 new, 1 left`. Charts that did not change come as pictures. Each changed chart is sent only as its animation. Both charts are drawn with the settings of this run. An animation that could not be made in time, or that Telegram refused, is a picture as well. There are no animations for the first export, for a ZIP exported before the last feed check, or when nothing changed. To turn them off, set `LETTERBOXD_ANIMATIONS` to `"off"` in `.github/workflows/letterboxd.yml`.
 

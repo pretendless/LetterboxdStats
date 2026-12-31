@@ -219,6 +219,7 @@ test("static shell is English, with the emblem, a stats button, and a settings g
   assert.match(js, /Rewatches in averages/);
   assert.match(js, /Top review/);
   assert.match(js, /No diary date/);
+  assert.match(js, /NoRSS/);
   assert.match(js, /openSettingsList/);
   assert.match(css, /\.settings-row/);
   assert.match(html, /Choose your Letterboxd export ZIP\./);
@@ -558,6 +559,8 @@ test("settings load defaults, save per user, and the next STATS run uses them", 
   assert.equal(defaults.options.ratingScale, 5);
   assert.equal(defaults.options.minRated, 4);
   assert.equal(defaults.options.pace, 12);
+  assert.equal(defaults.admin, false);
+  assert.equal(defaults.options.noRss, false);
 
   const saved = await handle(
     new Request("https://t2t-box.example/lebxd/app/prefs", {
@@ -641,6 +644,73 @@ test("settings load defaults, save per user, and the next STATS run uses them", 
   assert.equal(dispatches[0].body.inputs.date_from, "2021-01-01");
   assert.equal(dispatches[0].body.inputs.date_to, "2022-06-30");
   assert.equal(dispatches[0].body.inputs.include_undated, "true");
+});
+
+test("NoRSS is stored only for an owner, and STATS then uses the /test path", async () => {
+  const env = envWith({ LETTERBOXD_OWNER_IDS: "424242", LOGIN_CHAT_IDS: "434343" });
+  const owner = signInitData(inventedFields());
+  const guest = signInitData(inventedFields({
+    user: JSON.stringify({ id: 434343, first_name: "Bea", username: "bea_invented" }),
+  }));
+
+  const ownerPrefs = await handle(
+    new Request("https://t2t-box.example/lebxd/app/prefs", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ initData: owner }),
+    }),
+    env,
+    { now: () => NOW_MS },
+  );
+  const ownerLoaded = await ownerPrefs.json();
+  assert.equal(ownerLoaded.admin, true);
+  assert.equal(ownerLoaded.options.noRss, false);
+
+  const saved = await handle(
+    new Request("https://t2t-box.example/lebxd/app/prefs", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ initData: owner, options: { noRss: true } }),
+    }),
+    env,
+    { now: () => NOW_MS },
+  );
+  assert.equal((await saved.json()).options.noRss, true);
+
+  const guestSave = await handle(
+    new Request("https://t2t-box.example/lebxd/app/prefs", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ initData: guest, options: { noRss: true } }),
+    }),
+    env,
+    { now: () => NOW_MS },
+  );
+  const guestStored = await guestSave.json();
+  assert.equal(guestStored.admin, false);
+  assert.equal(guestStored.options.noRss, false);
+
+  await env.BOT_KV.put("lebxd:library:424242", "1");
+  const dispatches = [];
+  const started = await handle(
+    new Request("https://t2t-box.example/lebxd/app/start", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ initData: owner }),
+    }),
+    env,
+    {
+      now: () => new Date(NOW_MS),
+      fetch: async (url, init) => {
+        dispatches.push({ url: String(url), body: init && init.body ? JSON.parse(init.body) : null });
+        if (String(url).includes("/dispatches")) return new Response(null, { status: 204 });
+        return Response.json({ workflow_runs: [] });
+      },
+    },
+  );
+  assert.equal(started.status, 200);
+  assert.equal(dispatches[0].body.inputs.source, "test");
+  assert.equal(dispatches[0].body.inputs.file_id, undefined);
 });
 
 test("an owner with a saved library starts the library chart path", async () => {

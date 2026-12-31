@@ -31,7 +31,7 @@ import {
   parseLetterboxdCallback,
   parseStartCommand,
 } from "../../vm/letterboxd_genres.js";
-import { ownerOfMessage } from "../../vm/letterboxd_owners.mjs";
+import { isOwner, ownerOfMessage } from "../../vm/letterboxd_owners.mjs";
 import { miniAppStartExtra } from "./mini_app.js";
 
 const NO_DISPATCH_TOKEN = "Run is not configured: missing secret GHLEBXD_DISPATCH_TOKEN.";
@@ -309,6 +309,14 @@ export async function handleLetterboxdDocument(env, message, deps = {}) {
   return true;
 }
 
+/** Same private-chat owner gate as /test. LOGIN_CHAT_IDS does not grant this. */
+function wizardAdmin(env, chat, from) {
+  if (!chat) return false;
+  const sender = from && typeof from === "object" ? from : { id: chat.id };
+  const typed = chat.type ? chat : { ...chat, type: "private" };
+  return Boolean(ownerOfMessage({ chat: typed, from: sender }, env.LETTERBOXD_OWNER_IDS));
+}
+
 async function beginLetterboxdJob(env, chatId, { fileId, source, options }, deps, promptMessageId = null) {
   const send = deps.send;
   const edit = deps.edit;
@@ -316,16 +324,21 @@ async function beginLetterboxdJob(env, chatId, { fileId, source, options }, deps
   const jobId = newLetterboxdJobId(deps.now);
   const createdAt = typeof deps.now === "function" ? deps.now().toISOString() : new Date().toISOString();
   const startedAt = typeof deps.now === "function" ? deps.now().getTime() : Date.now();
+  const owner = isOwner(chatId, env.LETTERBOXD_OWNER_IDS);
+  const opts = options && typeof options === "object" ? { ...options } : {};
+  if (!owner) opts.noRss = false;
+  const runSource =
+    owner && opts.noRss && source === LIBRARY_SOURCE ? TEST_SOURCE : source;
   await kv.put(
     letterboxdJobKey(jobId),
     JSON.stringify({
       id: jobId,
       chatId: String(chatId),
       fileId,
-      source,
+      source: runSource,
       status: "pending",
       createdAt,
-      options,
+      options: opts,
     }),
   );
   await kv.put(
@@ -340,7 +353,7 @@ async function beginLetterboxdJob(env, chatId, { fileId, source, options }, deps
   );
   await kv.delete(awaitLetterboxdKey(chatId));
   if (await jobCancelled(env, jobId)) return;
-  const ack = letterboxdAckText(jobId, options, source);
+  const ack = letterboxdAckText(jobId, opts, runSource);
   // Prefer editing the wizard bubble into the ack so step prompts leave no trail.
   let ackEdited = false;
   if (edit && promptMessageId) {
@@ -359,8 +372,8 @@ async function beginLetterboxdJob(env, chatId, { fileId, source, options }, deps
       jobId,
       chatId,
       fileId,
-      source,
-      options,
+      source: runSource,
+      options: opts,
       startedAt,
       deps: { ...deps, send },
     });
@@ -423,7 +436,12 @@ export async function handleLetterboxdText(env, message, deps = {}) {
   const state = decodeAwaitLetterboxd(await kv.get(awaitLetterboxdKey(chatId)));
   if (!state || state.step === "zip") return false;
   const now = typeof deps.now === "function" ? deps.now() : new Date();
-  const outcome = advanceLetterboxdWizard(state, { kind: "text", text: message.text }, now);
+  const outcome = advanceLetterboxdWizard(
+    state,
+    { kind: "text", text: message.text },
+    now,
+    { admin: Boolean(ownerOfMessage(message, env.LETTERBOXD_OWNER_IDS)) },
+  );
   await applyLetterboxdWizard(env, chatId, outcome, {
     ...deps,
     promptMessageId: state.promptMessageId,
@@ -464,7 +482,12 @@ export async function handleLetterboxdCallback(env, callback, deps = {}) {
   // Edit the same wizard message in place — do not clear markup then send a new bubble.
   const callbackMessageId = message && message.message_id != null ? Number(message.message_id) : null;
   const now = typeof deps.now === "function" ? deps.now() : new Date();
-  const outcome = advanceLetterboxdWizard(state, { kind: "callback", ...parsed }, now);
+  const outcome = advanceLetterboxdWizard(
+    state,
+    { kind: "callback", ...parsed },
+    now,
+    { admin: wizardAdmin(env, message && message.chat, callback && callback.from) },
+  );
   if (
     outcome.state &&
     !outcome.clear &&
