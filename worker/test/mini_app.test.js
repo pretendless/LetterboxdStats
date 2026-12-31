@@ -279,7 +279,8 @@ test("love page keeps the emblem, a script Love button, and the user heart anima
   assert.match(css, /\.reveal\[hidden\]/);
   assert.match(css, /canvas\.heart|heart-src/);
   assert.match(css, /#3c0514/);
-  assert.doesNotMatch(css, /object-fit:\s*cover/);
+  assert.doesNotMatch(css, /\.heart[^{]*\{[^}]*object-fit:\s*cover/);
+  assert.match(css, /object-position:\s*center 32%/);
   assert.match(css, /Great Vibes/);
   assert.match(css, /\/love\/fonts\/great-vibes-love\.woff/);
   assert.match(css, /hero-photo/);
