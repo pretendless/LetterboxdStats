@@ -1046,6 +1046,9 @@ test("pace in the settings summary and in a pasted one", () => {
 test("pace input is left out for the default, and the workflow has it with the same default", () => {
   const inputs = (options, extra = { fileId: PACE_STATE.fileId }) =>
     buildLetterboxdDispatch({ repo: "o/r", jobId: "lb-1", chatId: "7", options, ...extra }).body.inputs;
+  assert.equal("file_id" in buildLetterboxdDispatch({
+    repo: "o/r", jobId: "lb-1", chatId: "7", appZip: true, options: {},
+  }).body.inputs, false);
   assert.equal("pace" in inputs({}), false);
   assert.equal("pace" in inputs({ pace: 12 }), false);
   assert.equal(inputs({ pace: 1 }).pace, "1");

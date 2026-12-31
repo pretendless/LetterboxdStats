@@ -29,6 +29,14 @@
     <section class="charts-panel">
       <p class="charts-caption">Scroll down for the charts.</p>
       <p class="status" id="status" hidden></p>
+      <div class="zip-prompt" id="zip-prompt" hidden>
+        <p>Choose your Letterboxd export ZIP.</p>
+        <p class="zip-hint">Letterboxd → Settings → Import &amp; Export → Export Your Data.</p>
+        <label class="zip-pick">
+          Choose ZIP
+          <input type="file" id="zip" accept=".zip,application/zip,application/x-zip-compressed" />
+        </label>
+      </div>
     </section>
     <section class="charts" id="charts" aria-label="Charts"></section>
     <script src="/app/app.js"></script>

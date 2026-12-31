@@ -161,7 +161,49 @@ body {
   text-align: center;
 }
 
+.zip-prompt {
+  margin: 16px auto 0;
+  max-width: 20rem;
+  color: var(--fg);
+  font-size: 0.95rem;
+  line-height: 1.4;
+}
+
+.zip-prompt p {
+  margin: 0 0 8px;
+}
+
+.zip-hint {
+  color: var(--muted);
+}
+
+.zip-pick {
+  display: inline-block;
+  margin-top: 8px;
+  padding: 10px 16px;
+  border-radius: 8px;
+  background: linear-gradient(180deg, #2c3440, #14181c);
+  color: #ffffff;
+  font-weight: 600;
+}
+
+.zip-pick input {
+  display: none;
+}
+
 .charts {
   min-height: 70vh;
   padding: 0 calc(16px + var(--safe-right)) 24px calc(16px + var(--safe-left));
+}
+
+.charts figure {
+  margin: 0 0 16px;
+}
+
+.charts img,
+.charts video {
+  display: block;
+  width: 100%;
+  height: auto;
+  background: #111;
 }
