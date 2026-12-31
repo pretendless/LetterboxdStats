@@ -176,8 +176,8 @@ Watch-year stacks: dated years alone feed `categorical_positions` via `watch_yea
 ## Animations for owners
 
 - `scripts/letterboxd_animations.mjs` decides and measures the time, `scripts/letterboxd_animate.py` does the work, `letterboxd_genres_run.mjs` sends. A run has them only when `PREVIOUS_LIBRARY_ZIP` is set, so nobody but an owner does. For everyone else the requests to Telegram must stay exactly as they are, retries included: `test_letterboxd_animations.py` compares them.
-- An animation takes the place of its picture. The pictures of those charts follow in albums of up to 10, after the last chart and before the search lists. Every failure ends in the plain picture at its place, with one fixed line in the log.
-- Nothing here knows how many charts there are. A new chart is animated, falls back to its picture and goes into the albums once its parts are named and its file is in `CALENDAR_PNGS` or `GENRE_PNGS`.
+- An animation takes the place of its picture. A chart that changed is sent only as that animation. A chart with no changes is sent as the still picture. Albums of up to 10 stay for groups of pictures, and a refused album falls back to one picture at a time. Every animation failure ends in the plain picture at its place, with one fixed line in the log.
+- Nothing here knows how many charts there are. A new chart is animated and falls back to its picture once its parts are named and its file is in `CALENDAR_PNGS` or `GENRE_PNGS`.
 - Pictures only: `LETTERBOXD_ANIMATIONS: "off"` in `letterboxd.yml`, no ffmpeg, no `info.json`, the same library twice, or a sent ZIP that was exported before `as_of`. In that ZIP the films that the feed added are missing, and they would seem to leave.
 - All animations of a run share 240 seconds. What is not ready by then is a picture. Drawing the earlier charts has its own limit, 180 seconds for each script.
 - The earlier charts are drawn with the settings of this run, after the later ones, from the same TMDB answers and without a request. They get no bot token, or the genre script would write its progress twice.

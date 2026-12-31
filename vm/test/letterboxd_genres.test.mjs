@@ -1278,6 +1278,17 @@ test("animations and albums work for any charts, however many there are", async 
     const result = await sendCaptionedPhotos("t", 1, dir, names.slice(0, 3), captions, clips, "1 May 2026");
     assert.deepEqual(result, { sent: 3, failed: [], animated: [names[0]], total: 3 });
     assert.deepEqual(sent, [["sendAnimation", undefined], ["sendPhoto", names[1]], ["sendPhoto", names[2]]]);
+
+    // A refused album falls back to one picture at a time.
+    sent = [];
+    globalThis.fetch = async (url, { body }) => {
+      const media = body.get("media");
+      const shown = media ? JSON.parse(media).map((m) => body.get(m.media.replace("attach://", "")).name) : [body.get("photo")?.name];
+      sent.push([url.split("/").pop(), ...shown]);
+      return Response.json({ ok: !media }, { status: media ? 400 : 200 });
+    };
+    assert.deepEqual(await sendAlbums("t", 1, dir, names.slice(0, 3), captions), []);
+    assert.deepEqual(sent, [["sendMediaGroup", ...names.slice(0, 3)], ["sendPhoto", names[0]], ["sendPhoto", names[1]], ["sendPhoto", names[2]]]);
   } finally {
     globalThis.fetch = real;
   }

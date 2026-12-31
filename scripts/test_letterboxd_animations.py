@@ -129,13 +129,13 @@ def pictures(requests):
     return [(r["photo"][0], r["photo"][2]) for r in requests]
 
 
-def test_owner_gets_animations_then_albums():
+def test_owner_gets_animations_without_still_copies():
     job, usual = Job(saved_before(exports()[0])), plain()
     assert job.said() == [], job.log
     charts = {r["photo"][0]: r for r in usual.sent("sendPhoto")}
     assert len(charts) >= 32 and not usual.sent("sendAnimation", "sendMediaGroup")
 
-    # Each chart keeps its place in the chat, and a chart that changed is an animation there.
+    # Each chart keeps its place in the chat. A chart that changed is only the animation.
     places = [r for r in job.sent() if r["method"] in ("sendPhoto", "sendAnimation")]
     clips = [r for r in places if r["method"] == "sendAnimation"]
     assert len(places) == len(charts) and len(clips) > 20
@@ -153,19 +153,9 @@ def test_owner_gets_animations_then_albums():
     years = clips[changed.index("views_by_year.png")]["caption"]
     assert years == f"<i>Film watches by year</i>\n{SINCE}1 changed", years
 
-    # Then the same pictures, with the same captions, up to 10 in an album, and nothing else.
-    albums, sizes = job.sent("sendMediaGroup"), []
-    shown = []
-    for album in albums:
-        media = json.loads(album["media"])
-        sizes.append(len(media))
-        for item in media:
-            name, kind, content = album[item["media"].removeprefix("attach://")]
-            assert (item["type"], item["parse_mode"], kind) == ("photo", "HTML", "image/png")
-            assert [name, kind, content] == charts[name]["photo"] and item["caption"] == charts[name]["caption"]
-            shown.append(name)
-    assert shown == changed and all(size == 10 for size in sizes[:-1]) and 2 <= sizes[-1] <= 10
-    assert job.sent()[-len(albums):] == albums
+    stills = [name for name, _ in pictures(job.sent("sendPhoto"))]
+    assert stills == [name for name in charts if name not in changed]
+    assert not job.sent("sendMediaGroup")
     texts = lambda j: [r for r in j.sent("sendMessage")]
     assert texts(job) == texts(usual)
 
@@ -205,18 +195,14 @@ def test_everything_else_is_pictures_as_for_everyone():
     assert [r["method"] for r in job.requests].count("sendAnimation") > 20
 
 
-def test_refused_albums_come_one_by_one():
-    job = Job(saved_before(exports()[0]), TEST_REFUSE="sendMediaGroup")
-    clips = len(job.sent("sendAnimation"))
-    photos = pictures(job.sent("sendPhoto"))
-    assert clips > 20 and sorted(photos) == sorted(pictures(plain().sent("sendPhoto")))
-
-
 def test_telegram_asks_to_wait():
-    methods = "sendAnimation,sendMediaGroup,sendPhoto,sendMessage"
+    methods = "sendAnimation,sendPhoto,sendMessage"
     job = Job(saved_before(exports()[0]), TEST_FLOOD=methods)
     asked = [n for n, r in enumerate(job.requests) if r["status"] == 429]
-    assert {job.requests[n]["method"] for n in asked} >= {"sendAnimation", "sendMediaGroup", "sendMessage"}
+    needed = {"sendAnimation", "sendMessage"}
+    if any(r["method"] == "sendPhoto" for r in job.requests):
+        needed.add("sendPhoto")
+    assert {job.requests[n]["method"] for n in asked} >= needed
     for n in asked:  # the same message again, after the time that was named
         first, second = job.requests[n], job.requests[n + 1]
         assert second["time"] - first["time"] >= 1000 and second["status"] == 200
@@ -230,13 +216,12 @@ def test_telegram_asks_to_wait():
     assert job.requests[n]["status"] == 429 and methods[n + 1] == "sendDocument" and job.said() == []
 
 
-def test_no_genre_charts_still_gives_the_albums():
+def test_no_genre_charts_keeps_the_calendar_animations():
     job = Job(saved_before(exports()[0]), FAKE_TMDB="stop", code=1)
     usual = Job(FAKE_TMDB="stop", code=1)
     assert usual.sent()[-1]["method"] == "sendMessage"
-    albums = job.sent("sendMediaGroup")
-    assert job.sent()[-len(albums):] == albums
-    assert sum(len(json.loads(album["media"])) for album in albums) == len(job.sent("sendAnimation")) > 5
+    assert job.sent("sendAnimation") and not job.sent("sendMediaGroup")
+    assert job.sent()[-1]["method"] == "sendMessage"
 
 
 def test_the_dates_and_what_may_be_compared():
