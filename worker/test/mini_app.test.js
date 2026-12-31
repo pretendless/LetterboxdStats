@@ -250,6 +250,8 @@ test("love page keeps the emblem, a script Love button, and the user heart anima
   assert.match(word, /clip-path="url\(#clip-blue\)"/);
   assert.match(word, /viewBox="98 248 449 198"/);
   assert.match(html, /Арсения, будешь ли ты моей Madame ❤️/);
+  assert.match(html, /id="heart"/);
+  assert.match(html, /<canvas class="heart"/);
   assert.match(html, /\/love\/love-heart\.gif/);
   assert.match(html, /telegram-web-app\.js/);
   assert.match(html, /\/love\/love\.js/);
@@ -263,12 +265,15 @@ test("love page keeps the emblem, a script Love button, and the user heart anima
   assert.match(js, /\/lebxd\/app\/session/);
   assert.match(js, /Open this page from Telegram/);
   assert.match(js, /\/love\/love-heart\.jpg/);
+  assert.match(js, /sampleEdge/);
+  assert.match(js, /drawImage/);
   assert.doesNotMatch(js, /lottie|heart-on-fire|tenor/i);
   assert.match(css, /safe-area-inset/);
   assert.match(css, /\.lockup\[hidden\]/);
   assert.match(css, /\.reveal\[hidden\]/);
-  assert.match(css, /object-fit:\s*cover/);
+  assert.match(css, /canvas\.heart|heart-src/);
   assert.match(css, /#3c0514/);
+  assert.doesNotMatch(css, /object-fit:\s*cover/);
   assert.match(css, /Great Vibes/);
   assert.match(css, /\/love\/fonts\/great-vibes-love\.woff/);
   assert.match(css, /245 \/ 449/);
