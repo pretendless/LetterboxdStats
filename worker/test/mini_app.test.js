@@ -256,6 +256,7 @@ test("love page keeps a script Love button on the film still, and the user heart
   assert.match(html, /id="love"/);
   assert.match(html, /class="love-word">Love</);
   assert.match(html, /aria-label="Love"/);
+  assert.doesNotMatch(html, /id="love"[^>]*disabled/);
   assert.doesNotMatch(html, /letterboxd-lockup/);
   assert.doesNotMatch(html, /Letterboxd/);
   assert.match(html, /Арсения, будешь ли ты моей Madame ❤️/);
@@ -269,10 +270,12 @@ test("love page keeps a script Love button on the film still, and the user heart
   assert.doesNotMatch(html, /id="settings"/);
   assert.doesNotMatch(html, /tenor\.com|notoemoji|heart-on-fire/i);
   assert.match(js, /window\.Telegram/);
-  assert.match(js, /tg\.initData/);
+  assert.match(js, /showReveal/);
+  assert.match(js, /addEventListener\("click"/);
   assert.doesNotMatch(js, /initDataUnsafe/);
-  assert.match(js, /\/lebxd\/app\/session/);
-  assert.match(js, /Open this page from Telegram/);
+  assert.doesNotMatch(js, /sessionOk/);
+  assert.doesNotMatch(js, /loveButton\.disabled/);
+  assert.doesNotMatch(js, /Open this page from Telegram/);
   assert.match(js, /\/love\/love-heart\.jpg/);
   assert.match(js, /backgroundPlate/);
   assert.match(js, /heartMask/);

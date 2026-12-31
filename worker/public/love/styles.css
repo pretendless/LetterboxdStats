@@ -91,10 +91,6 @@ body {
   stroke-linejoin: round;
 }
 
-.love-button:disabled {
-  opacity: 0.72;
-}
-
 .love-word {
   position: relative;
   z-index: 1;
