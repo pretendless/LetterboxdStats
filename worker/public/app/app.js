@@ -111,6 +111,31 @@
     showStatus("Charts are taking longer than usual. Tap STATS again later.");
   }
 
+  async function restoreCharts() {
+    const { response, payload } = await postJson("/lebxd/app/state", { initData });
+    if (!response.ok || !payload || !payload.ok) return;
+    if (payload.last && payload.last.jobId) {
+      await showCharts(payload.last.jobId, payload.last.files);
+    }
+    if (payload.building && payload.building.jobId) {
+      setBusy(true);
+      showStatus("Building charts…");
+      try {
+        await pollRun(payload.building.jobId);
+      } finally {
+        setBusy(false);
+      }
+      return;
+    }
+    if (payload.failed && payload.failed.needZip && !(payload.last && payload.last.jobId)) {
+      showZipPrompt(true);
+      return;
+    }
+    if (payload.failed && payload.failed.error && !(payload.last && payload.last.jobId)) {
+      showStatus(payload.failed.error);
+    }
+  }
+
   async function startCharts() {
     if (!sessionOk || busy) return;
     setBusy(true);
@@ -195,6 +220,7 @@
       if (response.ok && payload && payload.ok) {
         sessionOk = true;
         showStatus("");
+        await restoreCharts();
         return;
       }
       showStatus((payload && payload.error) || "Could not verify this Telegram session.");

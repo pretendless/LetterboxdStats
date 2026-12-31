@@ -150,6 +150,13 @@ export async function publish(env = process.env) {
       }
     }
     await writeRun(env, jobId, { ...run, status: "done", files: kept, error: "" });
+    if (/^[1-9][0-9]{0,15}$/.test(userId)) {
+      try {
+        await kvPut(env, `lebxd:applast:${userId}`, jobId);
+      } catch {
+        console.error("app store: could not store the last result");
+      }
+    }
     return true;
   }
   if (run.status !== "failed") {
