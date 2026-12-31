@@ -240,33 +240,25 @@ test("GET /love is served from the assets binding", async () => {
   assert.match(await page.text(), /Love/);
 });
 
-test("love page keeps the emblem, a script Love button, and the user heart animation", () => {
+test("love page keeps a script Love button on the film still, and the user heart animation", () => {
   const html = loveFile("index.html");
   const css = loveFile("styles.css");
   const js = loveFile("love.js");
   const heart = readFileSync(join(ROOT, "public", "love", "love-heart.gif"));
   const still = readFileSync(join(ROOT, "public", "love", "love-heart.jpg"));
   const scriptFont = readFileSync(join(ROOT, "public", "love", "fonts", "great-vibes-love.woff"));
-  const word = readFileSync(join(ROOT, "public", "love", "letterboxd-lockup.svg"), "utf8");
   const photo = readFileSync(join(ROOT, "public", "love", "truffaut-bg.jpg"));
 
   assert.match(html, /lang="en"/);
-  assert.match(html, /alt="Letterboxd"/);
-  assert.match(html, /\/love\/letterboxd-lockup\.svg/);
   assert.match(html, /\/love\/truffaut-bg\.jpg/);
   assert.match(html, /class="hero-photo"/);
   assert.match(html, /class="love-heart"/);
   assert.match(html, /id="love"/);
   assert.match(html, /class="love-word">Love</);
   assert.match(html, /aria-label="Love"/);
-  assert.match(word, /#FE7902/);
-  assert.match(word, /#01F44A/);
-  assert.match(word, /#3BBCFD/);
-  assert.match(word, /stroke="#ffffff"/);
-  assert.match(word, /clip-path="url\(#clip-orange\)"/);
-  assert.match(word, /clip-path="url\(#clip-green\)"/);
-  assert.match(word, /clip-path="url\(#clip-blue\)"/);
-  assert.match(word, /viewBox="98 248 449 198"/);
+  assert.doesNotMatch(html, /id="love"[^>]*disabled/);
+  assert.doesNotMatch(html, /letterboxd-lockup/);
+  assert.doesNotMatch(html, /Letterboxd/);
   assert.match(html, /Арсения, будешь ли ты моей Madame ❤️/);
   assert.match(html, /id="heart"/);
   assert.match(html, /<canvas class="heart"/);
@@ -278,10 +270,12 @@ test("love page keeps the emblem, a script Love button, and the user heart anima
   assert.doesNotMatch(html, /id="settings"/);
   assert.doesNotMatch(html, /tenor\.com|notoemoji|heart-on-fire/i);
   assert.match(js, /window\.Telegram/);
-  assert.match(js, /tg\.initData/);
+  assert.match(js, /showReveal/);
+  assert.match(js, /addEventListener\("click"/);
   assert.doesNotMatch(js, /initDataUnsafe/);
-  assert.match(js, /\/lebxd\/app\/session/);
-  assert.match(js, /Open this page from Telegram/);
+  assert.doesNotMatch(js, /sessionOk/);
+  assert.doesNotMatch(js, /loveButton\.disabled/);
+  assert.doesNotMatch(js, /Open this page from Telegram/);
   assert.match(js, /\/love\/love-heart\.jpg/);
   assert.match(js, /backgroundPlate/);
   assert.match(js, /heartMask/);
@@ -289,17 +283,18 @@ test("love page keeps the emblem, a script Love button, and the user heart anima
   assert.match(js, /drawImage/);
   assert.doesNotMatch(js, /lottie|heart-on-fire|tenor/i);
   assert.match(css, /safe-area-inset/);
-  assert.match(css, /\.lockup\[hidden\]/);
+  assert.match(css, /\.hero\[hidden\]/);
   assert.match(css, /\.reveal\[hidden\]/);
   assert.match(css, /canvas\.heart|heart-src/);
   assert.match(css, /#3c0514/);
-  assert.doesNotMatch(css, /object-fit:\s*cover/);
+  assert.doesNotMatch(css, /\.heart[^{]*\{[^}]*object-fit:\s*cover/);
+  assert.match(css, /object-position:\s*center 32%/);
   assert.match(css, /Great Vibes/);
   assert.match(css, /\/love\/fonts\/great-vibes-love\.woff/);
   assert.match(css, /hero-photo/);
   assert.match(css, /love-heart/);
-  assert.match(css, /width: 168px/);
-  assert.match(css, /height: 154px/);
+  assert.match(css, /width: 188px/);
+  assert.match(css, /height: 172px/);
   assert.equal(heart.subarray(0, 6).toString("ascii"), "GIF89a");
   assert.equal(photo[0], 0xff);
   assert.equal(photo[1], 0xd8);
@@ -309,8 +304,6 @@ test("love page keeps the emblem, a script Love button, and the user heart anima
   assert.equal(still[1], 0xd8);
   assert.ok(still.length > 1000);
   assert.ok(scriptFont.length > 1000);
-  assert.match(word, /<path /);
-  assert.match(word, /fill="#ffffff"/);
   assert.doesNotMatch(html, /Telegram2Telemost/);
   assert.doesNotMatch(js, /LEBXDBOT_TOKEN/);
 });
