@@ -16,14 +16,23 @@
         />
       </svg>
     </button>
+    <header class="emblem">
+      <svg class="mark" viewBox="0 0 156 64" aria-hidden="true">
+        <defs>
+          <clipPath id="clip-green"><circle cx="78" cy="32" r="27" /></clipPath>
+          <clipPath id="clip-blue"><circle cx="118" cy="32" r="27" /></clipPath>
+        </defs>
+        <circle cx="38" cy="32" r="27" fill="#FC7A02" />
+        <circle cx="78" cy="32" r="27" fill="#03E53E" />
+        <circle cx="118" cy="32" r="27" fill="#3FB7EB" />
+        <circle cx="38" cy="32" r="27" fill="none" stroke="#ffffff" stroke-width="4.2" clip-path="url(#clip-green)" />
+        <circle cx="78" cy="32" r="27" fill="none" stroke="#ffffff" stroke-width="4.2" clip-path="url(#clip-blue)" />
+      </svg>
+      <p class="wordmark">Letterboxd</p>
+    </header>
     <main>
-      <h1>Letterboxd Stats</h1>
-      <button type="button" class="emblem-button" id="build" aria-label="Letterboxd Stats">
-        <svg class="emblem" viewBox="0 0 120 72" aria-hidden="true">
-          <circle cx="36" cy="36" r="28" fill="#FC7A02" />
-          <circle cx="60" cy="36" r="28" fill="#03E53E" />
-          <circle cx="84" cy="36" r="28" fill="#3FB7EB" />
-        </svg>
+      <button type="button" class="stats-button" id="build" aria-label="Stats">
+        <span class="stats-word">Stats</span>
       </button>
       <p class="status" id="status" hidden></p>
     </main>

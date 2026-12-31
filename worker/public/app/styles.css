@@ -1,3 +1,19 @@
+@font-face {
+  font-family: "Archivo Black";
+  src: url("/app/fonts/archivo-black-letterboxd.woff") format("woff");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Great Vibes";
+  src: url("/app/fonts/great-vibes-stats.woff") format("woff");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
 :root {
   color-scheme: dark;
   --bg-top: #2c3440;
@@ -25,6 +41,9 @@ body {
 
 body {
   min-height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
   padding: calc(16px + var(--safe-top)) calc(16px + var(--safe-right)) calc(16px + var(--safe-bottom))
     calc(16px + var(--safe-left));
 }
@@ -48,38 +67,61 @@ body {
   height: 100%;
 }
 
-main {
-  min-height: calc(100dvh - 32px - var(--safe-top) - var(--safe-bottom));
+.emblem {
+  margin-top: clamp(28px, 9vh, 64px);
   display: flex;
   flex-direction: column;
   align-items: center;
-  justify-content: center;
-  gap: 28px;
+  gap: 10px;
   text-align: center;
 }
 
-h1 {
-  margin: 0;
-  font-size: 1.15rem;
-  font-weight: 600;
-  letter-spacing: 0.02em;
+.mark {
+  display: block;
+  width: min(62vw, 220px);
+  height: auto;
+  overflow: visible;
 }
 
-.emblem-button {
-  width: min(72vw, 240px);
-  height: min(72vw, 240px);
+.wordmark {
+  margin: 0;
+  color: #ffffff;
+  font-family: "Archivo Black", "Arial Black", "Helvetica Neue", Helvetica, Arial, sans-serif;
+  font-size: clamp(2rem, 10.4vw, 2.85rem);
+  font-weight: 400;
+  letter-spacing: -0.02em;
+  line-height: 0.95;
+}
+
+main {
+  width: 100%;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 20px;
+  padding-top: clamp(36px, 11vh, 80px);
+  text-align: center;
+}
+
+.stats-button {
+  min-width: min(72vw, 260px);
+  min-height: 88px;
   border: 0;
-  border-radius: 50%;
+  border-radius: 999px;
   background: #0d1114;
   box-shadow: 0 12px 40px rgba(0, 0, 0, 0.35);
-  display: grid;
-  place-items: center;
-  padding: 28px;
+  padding: 10px 36px 16px;
+  color: #ffffff;
 }
 
-.emblem {
-  width: 100%;
-  height: auto;
+.stats-word {
+  display: block;
+  font-family: "Great Vibes", "Segoe Script", "Snell Roundhand", "Apple Chancery", cursive;
+  font-size: clamp(3.4rem, 18vw, 4.8rem);
+  font-weight: 400;
+  line-height: 1;
 }
 
 .status {
