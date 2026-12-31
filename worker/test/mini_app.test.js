@@ -148,28 +148,33 @@ test("GET /app is served from the assets binding", async () => {
   assert.match(await page.text(), /Letterboxd Stats/);
 });
 
-test("static shell is English, with the emblem, a Stats button, and a settings gear", () => {
+test("static shell is English, with the emblem, a stats button, and a settings gear", () => {
   const html = publicFile("index.html");
   const css = publicFile("styles.css");
   const js = publicFile("app.js");
   const wrangler = readFileSync(join(ROOT, "wrangler.toml"), "utf8");
   const font = readFileSync(join(ROOT, "public", "app", "fonts", "great-vibes-stats.woff"));
+  const word = readFileSync(join(ROOT, "public", "app", "letterboxd-lockup.svg"), "utf8");
 
   assert.match(html, /lang="en"/);
-  assert.match(html, /class="wordmark">Letterboxd</);
-  assert.match(html, /class="stats-word">Stats</);
+  assert.match(html, /alt="Letterboxd"/);
+  assert.match(html, /\/app\/letterboxd-lockup\.svg/);
+  assert.match(html, /class="stats-word">stats</);
   assert.match(html, /id="build"/);
-  assert.match(html, /aria-label="Stats"/);
+  assert.match(html, /aria-label="stats"/);
   assert.match(html, /id="settings"/);
   assert.match(html, /aria-label="Settings"/);
-  assert.match(html, /#FC7A02/);
-  assert.match(html, /#03E53E/);
-  assert.match(html, /#3FB7EB/);
-  assert.match(html, /stroke="#ffffff"/);
-  assert.match(html, /clip-path="url\(#clip-green\)"/);
-  assert.match(html, /clip-path="url\(#clip-blue\)"/);
+  assert.match(word, /#FE7902/);
+  assert.match(word, /#01F44A/);
+  assert.match(word, /#3BBCFD/);
+  assert.match(word, /stroke="#ffffff"/);
+  assert.match(word, /clip-path="url\(#clip-orange\)"/);
+  assert.match(word, /clip-path="url\(#clip-green\)"/);
+  assert.match(word, /clip-path="url\(#clip-blue\)"/);
+  assert.match(word, /viewBox="98 248 449 198"/);
   assert.doesNotMatch(html, /Letterboxd Stats<\/h1>/);
   assert.doesNotMatch(html, /emblem-button/);
+  assert.doesNotMatch(html, />STATS</);
   assert.match(html, /telegram-web-app\.js/);
   assert.doesNotMatch(html, /initDataUnsafe/);
   assert.match(js, /window\.Telegram/);
@@ -179,12 +184,13 @@ test("static shell is English, with the emblem, a Stats button, and a settings g
   assert.match(js, /Open this page from Telegram/);
   assert.match(css, /safe-area-inset/);
   assert.match(css, /Great Vibes/);
-  assert.match(css, /Archivo Black/);
   assert.match(css, /\/app\/fonts\/great-vibes-stats\.woff/);
-  assert.match(css, /\/app\/fonts\/archivo-black-letterboxd\.woff/);
+  assert.match(css, /245 \/ 449/);
+  assert.match(css, /58 \/ 449/);
+  assert.match(css, /18 \/ 449/);
   assert.ok(font.length > 1000);
-  const word = readFileSync(join(ROOT, "public", "app", "fonts", "archivo-black-letterboxd.woff"));
-  assert.ok(word.length > 1000);
+  assert.match(word, /<path /);
+  assert.match(word, /fill="#ffffff"/);
   assert.match(wrangler, /\[assets\]/);
   assert.match(wrangler, /directory = "\.\/public"/);
   assert.match(wrangler, /binding = "ASSETS"/);

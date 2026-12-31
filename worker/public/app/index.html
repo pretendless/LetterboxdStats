@@ -16,26 +16,13 @@
         />
       </svg>
     </button>
-    <header class="emblem">
-      <svg class="mark" viewBox="0 0 156 64" aria-hidden="true">
-        <defs>
-          <clipPath id="clip-green"><circle cx="78" cy="32" r="27" /></clipPath>
-          <clipPath id="clip-blue"><circle cx="118" cy="32" r="27" /></clipPath>
-        </defs>
-        <circle cx="38" cy="32" r="27" fill="#FC7A02" />
-        <circle cx="78" cy="32" r="27" fill="#03E53E" />
-        <circle cx="118" cy="32" r="27" fill="#3FB7EB" />
-        <circle cx="38" cy="32" r="27" fill="none" stroke="#ffffff" stroke-width="4.2" clip-path="url(#clip-green)" />
-        <circle cx="78" cy="32" r="27" fill="none" stroke="#ffffff" stroke-width="4.2" clip-path="url(#clip-blue)" />
-      </svg>
-      <p class="wordmark">Letterboxd</p>
-    </header>
-    <main>
-      <button type="button" class="stats-button" id="build" aria-label="Stats">
-        <span class="stats-word">Stats</span>
+    <div class="lockup">
+      <img class="mark" src="/app/letterboxd-lockup.svg" alt="Letterboxd" />
+      <button type="button" class="stats-button" id="build" aria-label="stats">
+        <span class="stats-word">stats</span>
       </button>
-      <p class="status" id="status" hidden></p>
-    </main>
+    </div>
+    <p class="status" id="status" hidden></p>
     <script src="/app/app.js"></script>
   </body>
 </html>
