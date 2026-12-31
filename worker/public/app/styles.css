@@ -72,14 +72,6 @@ body {
   height: auto;
 }
 
-.hero-pink {
-  position: absolute;
-  inset: 0;
-  background: rgba(255, 92, 148, 0.38);
-  mix-blend-mode: multiply;
-  pointer-events: none;
-}
-
 .hero::after {
   content: "";
   position: absolute;
@@ -87,7 +79,7 @@ body {
   right: 0;
   bottom: 0;
   height: 46%;
-  background: linear-gradient(180deg, rgba(72, 16, 40, 0), rgba(42, 10, 24, 0.55));
+  background: linear-gradient(180deg, rgba(20, 24, 28, 0), rgba(20, 24, 28, 0.55));
   pointer-events: none;
 }
 
