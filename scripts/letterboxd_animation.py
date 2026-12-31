@@ -395,7 +395,36 @@ class Morph:
         self.ends = {n: (max(self.a.span(r, "x0", "x1")[1] for r in self.a.boxes if r[0] == n),
                          min(self.b.span(r, "x0", "x1")[0] for r in self.b.boxes if r[0] == n)) for n in self.sliding}
         self.ranks = [self.rank(side) for side in (self.a, self.b)]
+        # Viewing pace: a new watch raises a count. Every other chart animates only when items move.
+        self.pace = self.is_pace()
+        self.moved = self.places(self.a) != self.places(self.b)
         self.plan()
+
+    def is_pace(self) -> bool:
+        """The pace line has an area fill. The four pace columns are stacked by day, week or month."""
+        if any(tag[1] == "path" and tag[2] == ("area",) for tag in self.b.parts):
+            return True
+        return any(self.stacked_over_time(number) for number in self.b.frames)
+
+    def places(self, side: _Side) -> tuple:
+        """Where the items of each plot sit: top to bottom, or left to right. Lengths and ratings are not part of it."""
+        rows, groups = [], []
+        for number in sorted(side.frames):
+            here = [row for row in side.boxes if row[0] == number]
+            if self.horizontal.get(number):
+                here.sort(key=lambda row: (-side.span(row, "y0", "y1")[0], str(row[1])))
+            else:
+                here.sort(key=lambda row: (side.span(row, "x0", "x1")[0], str(row[1])))
+            rows.append(tuple(row[1] for row in here))
+            bands = []
+            for tag, part in side.parts.items():
+                if tag[0] != number or tag[1] != "segment" or not isinstance(tag[2], tuple) or len(tag[2]) < 2:
+                    continue
+                along = "x" if self.horizontal.get(number) else "y"
+                bands.append((str(tag[2][0]), part[along + "0"], str(tag[2][1])))
+            bands.sort()
+            groups.append(tuple((column, group) for column, _, group in bands))
+        return tuple(rows), tuple(groups)
 
     def stacked_over_time(self, number: int) -> bool:
         return (number, "columns", ()) in self.runs
@@ -892,11 +921,17 @@ def animate(before: Picture | None, after: Picture, dates: tuple[str, str], path
     None and no file when there is no earlier chart, when a line went from months to weeks or days,
     or when both show the same data. The pictures can still differ then: the first film of a year
     shifts the colors of all years.
+
+    A viewing-pace chart is animated whenever its data changed, so a newly watched film shows up.
+    Every other chart is animated only when the order of its items changed: a row, column or point
+    moved, arrived or left. The same places with other counts or ratings stay a still picture.
     """
     if before is None or before.png == after.png:
         return None
     morph = Morph(before, after, dates)
     if morph.same or not morph.comparable:
+        return None
+    if not morph.pace and not morph.moved:
         return None
     size = "x".join(str(n) for n in morph.size)
     color = ["-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709"]
