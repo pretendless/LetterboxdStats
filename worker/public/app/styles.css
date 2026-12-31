@@ -1,0 +1,91 @@
+:root {
+  color-scheme: dark;
+  --bg-top: #2c3440;
+  --bg-bottom: #14181c;
+  --fg: #f2f2f2;
+  --muted: #b0b0b0;
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-right: env(safe-area-inset-right, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --safe-left: env(safe-area-inset-left, 0px);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  min-height: 100%;
+  background: linear-gradient(180deg, var(--bg-top), var(--bg-bottom));
+  color: var(--fg);
+  font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+}
+
+body {
+  min-height: 100dvh;
+  padding: calc(16px + var(--safe-top)) calc(16px + var(--safe-right)) calc(16px + var(--safe-bottom))
+    calc(16px + var(--safe-left));
+}
+
+.gear {
+  position: fixed;
+  top: calc(12px + var(--safe-top));
+  right: calc(12px + var(--safe-right));
+  width: 44px;
+  height: 44px;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--muted);
+  padding: 8px;
+}
+
+.gear svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+main {
+  min-height: calc(100dvh - 32px - var(--safe-top) - var(--safe-bottom));
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 28px;
+  text-align: center;
+}
+
+h1 {
+  margin: 0;
+  font-size: 1.15rem;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+
+.emblem-button {
+  width: min(72vw, 240px);
+  height: min(72vw, 240px);
+  border: 0;
+  border-radius: 50%;
+  background: #0d1114;
+  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.35);
+  display: grid;
+  place-items: center;
+  padding: 28px;
+}
+
+.emblem {
+  width: 100%;
+  height: auto;
+}
+
+.status {
+  margin: 0;
+  max-width: 18rem;
+  color: var(--muted);
+  font-size: 0.95rem;
+  line-height: 1.4;
+}

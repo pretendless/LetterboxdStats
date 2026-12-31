@@ -24,6 +24,27 @@ state = "deleted"
 [triggers]
 crons = []
 
+# Mini App shell. /app is static. Webhooks, uploader paths, and the Mini App API
+# stay on the Worker script.
+[assets]
+directory = "./public"
+binding = "ASSETS"
+run_worker_first = [
+  "/",
+  "/health",
+  "/lebxd",
+  "/lebxd/*",
+  "/tg2tm",
+  "/progress",
+  "/session-started",
+  "/queue/claim",
+  "/queue/plan",
+  "/queue/drain-complete",
+  "/session-ended",
+  "/project/prompt",
+  "/project/reply",
+]
+
 # Same chat ids as the live tg2tmbot worker. Not a credential.
 [vars]
 LOGIN_CHAT_IDS = "8502935020,5513343655"

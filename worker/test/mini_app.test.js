@@ -1,0 +1,188 @@
+// Mini App shell. Every token, id, and name here is invented.
+import assert from "node:assert/strict";
+import { createHmac } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import test from "node:test";
+import { handle } from "../src/index.js";
+import { validateInitData } from "../src/mini_app.js";
+
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
+const TOKEN = "invented-bot-token";
+const NOW_MS = Date.parse("2026-06-15T12:00:00Z");
+const AUTH_DATE = Math.floor(NOW_MS / 1000) - 60;
+
+function memoryKv() {
+  const store = new Map();
+  return {
+    store,
+    async get(key) {
+      return store.has(key) ? store.get(key) : null;
+    },
+    async put(key, value) {
+      store.set(key, value);
+    },
+    async delete(key) {
+      store.delete(key);
+    },
+  };
+}
+
+function envWith(extra = {}) {
+  return {
+    BOT_KV: memoryKv(),
+    WEBHOOK_SECRET: "webhook-secret",
+    LEBXDBOT_TOKEN: TOKEN,
+    GHLEBXD_DISPATCH_TOKEN: "dispatch-token",
+    TG2TM_TOKEN: "tg2tm-token",
+    GHTG2TM_DISPATCH_TOKEN: "tg2tm-dispatch",
+    ...extra,
+  };
+}
+
+function signInitData(fields, token = TOKEN) {
+  const dataCheckString = Object.keys(fields)
+    .sort()
+    .map((key) => `${key}=${fields[key]}`)
+    .join("\n");
+  const secret = createHmac("sha256", "WebAppData").update(token).digest();
+  const hash = createHmac("sha256", secret).update(dataCheckString).digest("hex");
+  return new URLSearchParams({ ...fields, hash }).toString();
+}
+
+function inventedFields(overrides = {}) {
+  return {
+    auth_date: String(AUTH_DATE),
+    query_id: "AAInventedQuery",
+    user: JSON.stringify({ id: 424242, first_name: "Ada", username: "ada_invented" }),
+    ...overrides,
+  };
+}
+
+function sessionRequest(initData) {
+  return new Request("https://t2t-box.example/lebxd/app/session", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ initData }),
+  });
+}
+
+function publicFile(name) {
+  return readFileSync(join(ROOT, "public", "app", name), "utf8");
+}
+
+test("valid invented initData is accepted and a tampered hash is rejected", async () => {
+  const initData = signInitData(inventedFields());
+  const verified = await validateInitData(initData, TOKEN, NOW_MS);
+  assert.equal(verified.userId, 424242);
+
+  const tampered = initData.replace(/hash=[0-9a-f]+/, `hash=${"ab".repeat(32)}`);
+  assert.equal(await validateInitData(tampered, TOKEN, NOW_MS), null);
+  assert.equal(await validateInitData(initData, "other-invented-token", NOW_MS), null);
+});
+
+test("initData older than one day is rejected", async () => {
+  const stale = signInitData(inventedFields({ auth_date: String(AUTH_DATE - 86400 - 5) }));
+  assert.equal(await validateInitData(stale, TOKEN, NOW_MS), null);
+});
+
+test("group chat initData is rejected", async () => {
+  const group = signInitData(inventedFields({ chat_type: "group" }));
+  assert.equal(await validateInitData(group, TOKEN, NOW_MS), null);
+  const priv = signInitData(inventedFields({ chat_type: "private" }));
+  assert.equal((await validateInitData(priv, TOKEN, NOW_MS)).userId, 424242);
+});
+
+test("session endpoint accepts invented initData and ignores initDataUnsafe", async () => {
+  const env = envWith();
+  const ok = await handle(sessionRequest(signInitData(inventedFields())), env, { now: () => NOW_MS });
+  assert.equal(ok.status, 200);
+  assert.deepEqual(await ok.json(), { ok: true });
+
+  const unsafe = await handle(
+    new Request("https://t2t-box.example/lebxd/app/session", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        initDataUnsafe: { user: { id: 424242, first_name: "Ada" } },
+      }),
+    }),
+    env,
+    { now: () => NOW_MS },
+  );
+  assert.equal(unsafe.status, 401);
+  const denied = await unsafe.json();
+  assert.equal(denied.ok, false);
+  assert.match(denied.error, /Could not verify this Telegram session/);
+});
+
+test("session endpoint does not need the webhook secret and leaves POST /lebxd alone", async () => {
+  const env = envWith();
+  const session = await handle(sessionRequest(signInitData(inventedFields())), env, { now: () => NOW_MS });
+  assert.equal(session.status, 200);
+
+  const webhook = await handle(
+    new Request("https://t2t-box.example/lebxd", { method: "POST", body: "{}" }),
+    env,
+    {},
+  );
+  assert.equal(webhook.status, 401);
+});
+
+test("GET /app is served from the assets binding", async () => {
+  const html = publicFile("index.html");
+  const env = envWith({
+    ASSETS: {
+      async fetch(request) {
+        const url = new URL(request.url);
+        if (url.pathname === "/app" || url.pathname === "/app/" || url.pathname === "/app/index.html") {
+          return new Response(html, { headers: { "content-type": "text/html; charset=utf-8" } });
+        }
+        return new Response("missing", { status: 404 });
+      },
+    },
+  });
+  const page = await handle(new Request("https://t2t-box.example/app"), env, {});
+  assert.equal(page.status, 200);
+  assert.match(await page.text(), /Letterboxd Stats/);
+});
+
+test("static shell is English, with the emblem button and a settings gear", () => {
+  const html = publicFile("index.html");
+  const css = publicFile("styles.css");
+  const js = publicFile("app.js");
+  const wrangler = readFileSync(join(ROOT, "wrangler.toml"), "utf8");
+
+  assert.match(html, /lang="en"/);
+  assert.match(html, /Letterboxd Stats/);
+  assert.match(html, /id="build"/);
+  assert.match(html, /id="settings"/);
+  assert.match(html, /aria-label="Settings"/);
+  assert.match(html, /#FC7A02/);
+  assert.match(html, /#03E53E/);
+  assert.match(html, /#3FB7EB/);
+  assert.match(html, /telegram-web-app\.js/);
+  assert.doesNotMatch(html, /initDataUnsafe/);
+  assert.match(js, /window\.Telegram/);
+  assert.match(js, /tg\.initData/);
+  assert.doesNotMatch(js, /initDataUnsafe/);
+  assert.match(js, /\/lebxd\/app\/session/);
+  assert.match(js, /Open this page from Telegram/);
+  assert.match(css, /safe-area-inset/);
+  assert.match(wrangler, /\[assets\]/);
+  assert.match(wrangler, /directory = "\.\/public"/);
+  assert.match(wrangler, /binding = "ASSETS"/);
+  assert.match(wrangler, /run_worker_first/);
+  assert.match(wrangler, /name = "t2t-box"/);
+  assert.doesNotMatch(html, /Telegram2Telemost/);
+  assert.doesNotMatch(js, /LEBXDBOT_TOKEN/);
+});
+
+test("existing webhook and health routes stay in place", async () => {
+  const env = envWith();
+  const health = await handle(new Request("https://t2t-box.example/health"), env, {});
+  assert.equal(health.status, 200);
+  const missing = await handle(new Request("https://t2t-box.example/unknown"), env, {});
+  assert.equal(missing.status, 404);
+});

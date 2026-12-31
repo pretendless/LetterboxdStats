@@ -9,6 +9,7 @@
 // Uploader routes keep UPLOADER_SECRET and LOGIN_CHAT_IDS.
 import { handle as handleTg2tm } from "../../tg2tm/worker/src/index.js";
 import { handle as handleLebxd } from "./lebxd.js";
+import { handleMiniApp } from "./mini_app.js";
 
 const UPLOADER_PATHS = new Set([
   "/progress",
@@ -47,6 +48,8 @@ export async function handle(request, env, deps = {}) {
     return handleTg2tm(rewritePath(request, "/telegram"), tg2tmEnv(env), deps);
   }
   if (UPLOADER_PATHS.has(url.pathname)) return handleTg2tm(request, tg2tmEnv(env), deps);
+  const miniApp = await handleMiniApp(request, env, deps);
+  if (miniApp) return miniApp;
   return new Response("not found", { status: 404 });
 }
 
