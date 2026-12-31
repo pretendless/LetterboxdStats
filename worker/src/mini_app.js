@@ -1,4 +1,4 @@
-// Telegram Mini App shell for @lebxdbot. Static files live under /app.
+// Telegram Mini App shell for @lebxdbot. Static files live under /app and /love.
 // API: POST /lebxd/app/session. The bot token never leaves the Worker.
 const MAX_AUTH_AGE_SEC = 86400;
 const SESSION_PATH = "/lebxd/app/session";
@@ -59,6 +59,10 @@ function isPrivateChat(chatType) {
 
 export function isMiniAppPath(pathname) {
   return pathname === "/app" || pathname === "/app/" || pathname.startsWith("/app/");
+}
+
+export function isLovePath(pathname) {
+  return pathname === "/love" || pathname === "/love/" || pathname.startsWith("/love/");
 }
 
 export async function validateInitData(initData, botToken, nowMs = Date.now()) {
@@ -123,7 +127,10 @@ export async function handleMiniApp(request, env, deps = {}) {
     if (request.method !== "POST") return json({ ok: false, error: "Could not verify this Telegram session." }, 405);
     return handleSession(request, env, deps);
   }
-  if (isMiniAppPath(url.pathname) && (request.method === "GET" || request.method === "HEAD")) {
+  if (
+    (isMiniAppPath(url.pathname) || isLovePath(url.pathname)) &&
+    (request.method === "GET" || request.method === "HEAD")
+  ) {
     return serveApp(request, env);
   }
   return null;
