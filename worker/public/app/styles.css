@@ -91,7 +91,7 @@ body {
 .stats-word {
   display: block;
   font-family: "Great Vibes", "Segoe Script", "Snell Roundhand", "Apple Chancery", cursive;
-  font-size: calc(var(--lockup) * 122 / 449);
+  font-size: calc(var(--lockup) * 108 / 449);
   font-weight: 400;
   line-height: 0.78;
   color: #000000;
