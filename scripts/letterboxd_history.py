@@ -943,10 +943,22 @@ def library_note(reason: str) -> str:
     return f"The saved library could not be read, so no charts were made. Try again later, or {SEND_ZIP}."
 
 
+def event_source(env) -> str:
+    """Workflow input `source`, or "" when this process was not started by that job."""
+    path = env.get("GITHUB_EVENT_PATH") or ""
+    if not path:
+        return ""
+    try:
+        event = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return ""
+    return str((event.get("inputs") or {}).get("source") or "").strip()
+
+
 def rebuild(env, owner: str, zip_path, db=None) -> tuple[str, list[str]]:
     """Write the saved library, with the RSS entries, to zip_path. (public status word, private messages)."""
     from letterboxd_rss import merged_library  # These modules import this one.
-    from letterboxd_rss_poll import freshness, was_read
+    from letterboxd_rss_poll import added_since_check, apply_unsaved, freshness, was_read
     from letterboxd_rss_store import load
 
     try:
@@ -961,8 +973,14 @@ def rebuild(env, owner: str, zip_path, db=None) -> tuple[str, list[str]]:
             f"First {SEND_ZIP}: Letterboxd → Settings → Import &amp; Export → Export Your Data. "
             "The bot saves it, and /charts works from then on."
         ]
+    read = was_read(env)
+    test = event_source(env) == "test"
+    # /test reads the feed for this run and does not store it, so the next /charts still
+    # compares with the library the last chart run left.
+    if test:
+        saved, read = apply_unsaved(env, saved)
     write_chart_zip(merged_library(saved.library, saved.sync, saved.exported_at), zip_path)
-    return "rebuilt", [freshness(saved, was_read(env))]
+    return "rebuilt", [freshness(saved, read, since_export=test, added=0 if test else added_since_check(env))]
 
 
 def keep_previous(env, owner: str, zip_path, db=None) -> tuple[str, list[str]]:
@@ -970,6 +988,7 @@ def keep_previous(env, owner: str, zip_path, db=None) -> tuple[str, list[str]]:
 
     Runs before this run reads the feed or saves a ZIP. info.json next to the ZIP has
     as_of: when that library was current, in the form of owner_export.exported_at.
+    /test writes the last full export instead, without the RSS entries added after it.
     """
     from letterboxd_rss import export_moment, merged_library  # These modules import this one.
     from letterboxd_rss_store import load
@@ -982,6 +1001,13 @@ def keep_previous(env, owner: str, zip_path, db=None) -> tuple[str, list[str]]:
         return f"failed (database: {err.reason})", []
     if saved is None:
         return "no previous library", []
+    # /test animates from the uploaded ZIP, before later RSS updates.
+    if event_source(env) == "test":
+        write_chart_zip(saved.library, zip_path)
+        Path(zip_path).with_name("info.json").write_text(
+            json.dumps({"as_of": saved.exported_at}), encoding="utf-8"
+        )
+        return "previous library kept", []
     as_of, checked_at = saved.exported_at, saved.sync.checked_at
     if checked_at and checked_at > export_moment(as_of):
         as_of = checked_at.replace(tzinfo=None).isoformat(timespec="seconds")

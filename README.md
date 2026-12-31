@@ -72,7 +72,7 @@ You send the ZIP from Letterboxd → Settings → Import & Export → Export You
 | `/start letterboxd` | The same wizard. This is what `https://t.me/lebxdbot?start=letterboxd` opens. |
 | `/stop` | Clears the wizard. If a chart run is already in GitHub Actions, it stops that run. |
 
-The bot's owners also have `/charts` and `/forget`, see [Export comparison](#export-comparison-owners-only), and for now [`/logout`](#removed-owner-sign-in-and-export). Everyone else sends the ZIP.
+The bot's owners also have `/charts`, `/test` and `/forget`, see [Export comparison](#export-comparison-owners-only), and for now [`/logout`](#removed-owner-sign-in-and-export). Everyone else sends the ZIP.
 
 Dates are month before year. `2021-06.2022` means 2021-01-01 through 2022-06-30. A year is that whole year. A month is `06-2012` or `June 2012`. A day is `15-06-2012` or `15.06.2012`.
 
@@ -161,9 +161,11 @@ For the Telegram ids in `LETTERBOXD_OWNER_IDS`, the bot also remembers the libra
 
 `/charts` builds the charts from this saved library, without a new ZIP. It asks the same questions as after a ZIP. If nothing is saved yet, it asks for a full export ZIP. The text comparison comes only with a ZIP.
 
+`/test` is the same charts and the same animations, for owners only. It compares the current saved library (the last ZIP plus RSS entries since then) with that ZIP, so the change is everything since the export, not only since the last `/charts`. It does not replace the library that the next `/charts` animates from. If nothing changed since the ZIP, the charts come as pictures.
+
 When something changed since the owner's last `/charts` or full ZIP, the charts it changed come as short animations without sound, from the earlier chart to the new one. The caption says what happened, for example `Since 20 December 2026: 3 changed, 1 new, 1 left`. Charts that did not change come as pictures, and the sharp pictures of the animated ones follow in albums. Both charts are drawn with the settings of this run. An animation that could not be made in time, or that Telegram refused, is a picture as well. There are no animations for the first export, for a ZIP exported before the last feed check, or when nothing changed. To turn them off, set `LETTERBOXD_ANIMATIONS` to `"off"` in `.github/workflows/letterboxd.yml`.
 
-Between two exports the bot adds new diary entries from the owner's public Letterboxd RSS feed. It reads the feed only when the owner sends `/charts`. The username comes from the last export. Before the charts, the bot says when the last full export was made, when the feed was last read successfully, and how many entries it added. If the feed could not be read this time, it says so and uses what is saved.
+Between two exports the bot adds new diary entries from the owner's public Letterboxd RSS feed. It reads the feed only when the owner sends `/charts` or `/test`. The username comes from the last export. Before the charts, the bot says when the last full export was made and when the feed was last read successfully. `/charts` then says how many entries arrived since the previous check. `/test` says how many arrived since the export. If the feed could not be read this time, it says so and uses what is saved.
 
 - The feed shows only about 10 of the newest entries. After more than that between two `/charts`, some may be missing. The bot says so before the charts until it gets a new ZIP.
 - Only an export brings films marked watched without a diary entry, ratings and likes without one, removed likes, tags, and changes to older entries. A new export wins over everything the feed showed before it.
@@ -223,7 +225,7 @@ GitHub Actions secrets on this repository:
 | `TMDB_BEARER_TOKEN` | Chart workflow (TMDB Read Access Token, not an API key) |
 | `CLOUDFLARE_API_TOKEN` | **Deploy worker**, **Library history**, and the owners' and film cache steps of the chart workflow. Needs Account → D1 → Edit besides the deploy permissions |
 | `CLOUDFLARE_ACCOUNT_ID` | **Deploy worker**, **Library history**, and the owners' and film cache steps of the chart workflow |
-| `LETTERBOXD_OWNER_IDS` | Chart workflow: Telegram ids that get the export comparison and `/charts`, comma-separated. A secret, not a variable |
+| `LETTERBOXD_OWNER_IDS` | Chart workflow: Telegram ids that get the export comparison, `/charts` and `/test`, comma-separated. A secret, not a variable |
 
 Cloudflare worker `t2t-box` secrets used by this bot:
 
@@ -232,7 +234,7 @@ Cloudflare worker `t2t-box` secrets used by this bot:
 | `LEBXDBOT_TOKEN` | Telegram bot token |
 | `WEBHOOK_SECRET` | Check on `POST /lebxd` |
 | `GHLEBXD_DISPATCH_TOKEN` | Starts and cancels `letterboxd.yml`, starts `library-history.yml` |
-| `LETTERBOXD_OWNER_IDS` | Same ids as in Actions. Enables `/charts`, `/forget` and `/logout`. Empty means nobody |
+| `LETTERBOXD_OWNER_IDS` | Same ids as in Actions. Enables `/charts`, `/test`, `/forget` and `/logout`. Empty means nobody |
 
 Do not put secret values in git.
 

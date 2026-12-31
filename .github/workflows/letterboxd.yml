@@ -1,5 +1,6 @@
 # @lebxdbot /start → Letterboxd ZIP from Telegram file_id → Python charts → send PNGs.
 # source=library: an owner's saved library from D1 instead of a Telegram ZIP.
+# source=test: the same library, animated from the last full export.
 # Secrets: LEBXDBOT_TOKEN, TMDB_BEARER_TOKEN (Read Access Token). Do not print tokens.
 # Do not use TG2TMBOT_TOKEN here.
 name: Letterboxd
@@ -21,13 +22,14 @@ on:
         default: ""
         type: string
       source:
-        description: zip = the file above; library = the library saved from the owner's last export
+        description: zip = the file above; library = the library saved from the owner's last export; test = that library compared with the last export
         required: false
         default: zip
         type: choice
         options:
           - zip
           - library
+          - test
       top_n:
         description: Positions in ranking charts (1–100; default 20; figure grows taller with N)
         required: false
@@ -143,7 +145,8 @@ jobs:
           LETTERBOXD_OWNER_IDS: ${{ secrets.LETTERBOXD_OWNER_IDS }}
         run: node scripts/letterboxd_history.mjs is-owner
       # The library as the owner's last /charts or full ZIP left it, as a ZIP in the runner's temp
-      # folder. Keep it above every step that saves something. Never upload it as an artifact.
+      # folder. /test writes the last full export instead, without later RSS entries.
+      # Keep it above every step that saves something. Never upload it as an artifact.
       - name: Keep the previous library
         id: previous
         if: steps.owner.outputs.owner == 'true'
@@ -157,7 +160,7 @@ jobs:
         run: node scripts/letterboxd_history.mjs previous
       - name: Compare the export with the previous one
         id: compare
-        if: steps.owner.outputs.owner == 'true' && inputs.source != 'library'
+        if: steps.owner.outputs.owner == 'true' && inputs.source != 'library' && inputs.source != 'test'
         continue-on-error: true
         timeout-minutes: 5
         env:
@@ -170,12 +173,12 @@ jobs:
           LETTERBOXD_SHOW_LIKES: ${{ inputs.show_likes }}
           LETTERBOXD_SHOW_REVIEWS: ${{ inputs.show_reviews }}
         run: node scripts/letterboxd_history.mjs compare
-      # /charts: check the owner's RSS feed first. Three steps, because CLOUDFLARE_API_TOKEN can also
+      # /charts and /test: check the owner's RSS feed first. Three steps, because CLOUDFLARE_API_TOKEN can also
       # deploy the worker: the step that reads data from outside gets no secret.
       # Whatever happens there, the charts use what is saved.
       - name: Find the feed to read
         id: targets
-        if: steps.owner.outputs.owner == 'true' && inputs.source == 'library'
+        if: steps.owner.outputs.owner == 'true' && (inputs.source == 'library' || inputs.source == 'test')
         continue-on-error: true
         timeout-minutes: 3
         env:
@@ -191,7 +194,7 @@ jobs:
         timeout-minutes: 3
         run: python3 scripts/letterboxd_rss_poll.py fetch
       - name: Save the entries
-        if: steps.feed.outcome == 'success'
+        if: steps.feed.outcome == 'success' && inputs.source == 'library'
         continue-on-error: true
         timeout-minutes: 3
         env:
@@ -204,7 +207,7 @@ jobs:
       # failure ends the job. Never upload it as an artifact.
       - name: Rebuild the saved library
         id: library
-        if: steps.owner.outputs.owner == 'true' && inputs.source == 'library'
+        if: steps.owner.outputs.owner == 'true' && (inputs.source == 'library' || inputs.source == 'test')
         timeout-minutes: 5
         env:
           LEBXDBOT_TOKEN: ${{ secrets.LEBXDBOT_TOKEN }}
@@ -216,7 +219,7 @@ jobs:
       # Only when the chart step has an earlier library to compare with. Without ffmpeg that step
       # sends pictures.
       - name: Install ffmpeg
-        if: (inputs.source == 'library' || steps.compare.outputs.compared == 'true') && steps.previous.outputs.zip != ''
+        if: (inputs.source == 'library' || inputs.source == 'test' || steps.compare.outputs.compared == 'true') && steps.previous.outputs.zip != ''
         continue-on-error: true
         timeout-minutes: 4
         run: bash scripts/install_ffmpeg.sh
@@ -239,7 +242,7 @@ jobs:
           LIBRARY_ZIP: ${{ steps.library.outputs.zip }}
           # What the charts are animated from. Empty for a ZIP that was not saved as the next state
           # of that library: the first, someone else's, a repeated or an older one.
-          PREVIOUS_LIBRARY_ZIP: ${{ (inputs.source == 'library' || steps.compare.outputs.compared == 'true') && steps.previous.outputs.zip || '' }}
+          PREVIOUS_LIBRARY_ZIP: ${{ (inputs.source == 'library' || inputs.source == 'test' || steps.compare.outputs.compared == 'true') && steps.previous.outputs.zip || '' }}
           # "off" sends owners plain pictures, as everyone else gets.
           LETTERBOXD_ANIMATIONS: "on"
           JOB_ID: ${{ inputs.job_id }}

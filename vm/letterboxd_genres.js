@@ -21,6 +21,13 @@ export const GENRES_JOB_PREFIX = LETTERBOXD_JOB_PREFIX;
 
 /** Wizard and job source for /charts: the owner's saved library instead of a Telegram ZIP. */
 export const LIBRARY_SOURCE = "library";
+/** /test: the same saved library, animated from the last full export instead of the last chart run. */
+export const TEST_SOURCE = "test";
+
+/** True when the charts come from D1, not from a Telegram ZIP. */
+export function isSavedLibrarySource(source) {
+  return source === LIBRARY_SOURCE || source === TEST_SOURCE;
+}
 
 const FILE_ID_RE = /^[A-Za-z0-9_-]{10,200}$/;
 
@@ -239,7 +246,7 @@ export function encodeAwaitLetterboxd(state = {}) {
     step: state.step || "zip",
   };
   if (state.fileId) out.fileId = String(state.fileId);
-  if (state.source === LIBRARY_SOURCE) out.source = LIBRARY_SOURCE;
+  if (isSavedLibrarySource(state.source)) out.source = state.source;
   if (state.topN != null) out.topN = state.topN;
   if (state.minRated != null) out.minRated = state.minRated;
   if (state.includeRewatchInAverages != null) {
@@ -285,7 +292,7 @@ export function decodeAwaitLetterboxd(raw) {
       since: String(parsed.since || ""),
       step: parsed.step || "zip",
       fileId: String(parsed.fileId || ""),
-      source: parsed.source === LIBRARY_SOURCE ? LIBRARY_SOURCE : "",
+      source: isSavedLibrarySource(parsed.source) ? parsed.source : "",
       topN: parsed.topN == null ? null : parsed.topN,
       minRated: parsed.minRated == null ? null : parsed.minRated,
       includeRewatchInAverages:
@@ -862,7 +869,7 @@ export const LETTERBOXD_PASTE_PACE_RETRY =
 
 export function letterboxdAckText(jobId, options, source = "") {
   return (
-    (source === LIBRARY_SOURCE ? "Using your saved library." : "ZIP received.") +
+    (isSavedLibrarySource(source) ? "Using your saved library." : "ZIP received.") +
     " Building charts — PNGs will arrive here (calendar, extra stats, genres).\n\n" +
     formatLetterboxdSettingsSummary(options) +
     `\n\nid: ${jobId}`
@@ -1286,7 +1293,12 @@ function choicePrompt(heading, body) {
 }
 
 export function letterboxdModePrompt(source = "") {
-  const from = source === LIBRARY_SOURCE ? "Using the library saved from your last export." : "ZIP received.";
+  const from =
+    source === TEST_SOURCE
+      ? "Using the saved library, compared with your last export."
+      : source === LIBRARY_SOURCE
+        ? "Using the library saved from your last export."
+        : "ZIP received.";
   return {
     text: [
       "<b>How should the charts be built?</b>",
@@ -1908,7 +1920,7 @@ export function buildLetterboxdDispatch({ repo, workflow, ref, jobId, chatId, fi
   const file = normalizeTelegramFileId(fileId);
   if (!id || id.length > 80) throw new Error("jobId");
   if (!chat || !/^-?[0-9]{1,16}$/.test(chat)) throw new Error("chatId");
-  const library = source === LIBRARY_SOURCE;
+  const library = isSavedLibrarySource(source);
   if (!file && !library) throw new Error("fileId");
   const opts = normalizeLetterboxdOptions(options);
   return {
@@ -1918,7 +1930,7 @@ export function buildLetterboxdDispatch({ repo, workflow, ref, jobId, chatId, fi
       inputs: {
         job_id: id,
         chat_id: chat,
-        ...(library ? { source: LIBRARY_SOURCE } : { file_id: file }),
+        ...(library ? { source } : { file_id: file }),
         top_n: String(opts.topN),
         min_rated: String(opts.minRated),
         include_rewatch_in_averages: opts.includeRewatchInAverages ? "true" : "false",
