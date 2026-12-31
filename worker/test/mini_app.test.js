@@ -251,6 +251,7 @@ test("love page keeps the /app wordmark, a script Love button, and a playing ful
   const heart = readFileSync(join(ROOT, "public", "love", "love-heart.gif"));
   const still = readFileSync(join(ROOT, "public", "love", "love-heart.jpg"));
   const scriptFont = readFileSync(join(ROOT, "public", "love", "fonts", "great-vibes-love.woff"));
+  const captionFont = readFileSync(join(ROOT, "public", "love", "fonts", "marck-script-love.woff"));
   const photo = readFileSync(join(ROOT, "public", "love", "truffaut-bg.jpg"));
   const circles = readFileSync(join(ROOT, "public", "love", "letterboxd-circles.png"));
   const word = readFileSync(join(ROOT, "public", "love", "letterboxd-word.png"));
@@ -274,8 +275,8 @@ test("love page keeps the /app wordmark, a script Love button, and a playing ful
   assert.equal(word[1], 0x50);
   assert.ok(circles.length > 1000);
   assert.ok(word.length > 1000);
-  assert.match(html, /Арсениа-Филадельф Гонзалез, будешь ли ты моей Madame ❤️/);
-  assert.doesNotMatch(html, /Арсения, будешь ли ты моей Madame ❤️/);
+  assert.match(html, /Арсения-Филадельф Гонзалез, будешь ли ты моей Madame ❤️/);
+  assert.doesNotMatch(html, /Арсениа-Филадельф Гонзалез, будешь ли ты моей Madame ❤️/);
   assert.match(html, /id="heart"/);
   assert.match(html, /<canvas class="heart"/);
   assert.match(html, /\/love\/love-heart\.gif/);
@@ -318,6 +319,10 @@ test("love page keeps the /app wordmark, a script Love button, and a playing ful
   assert.doesNotMatch(css, /object-fit:\s*cover/);
   assert.match(css, /Great Vibes/);
   assert.match(css, /\/love\/fonts\/great-vibes-love\.woff/);
+  assert.match(css, /Marck Script/);
+  assert.match(css, /\/love\/fonts\/marck-script-love\.woff/);
+  assert.match(css, /\.proposal[\s\S]*font-family:\s*"Marck Script", cursive/);
+  assert.doesNotMatch(css, /\.proposal[\s\S]*sans-serif/);
   assert.match(css, /hero-photo/);
   assert.match(css, /love-heart/);
   assert.equal(heart.subarray(0, 6).toString("ascii"), "GIF89a");
@@ -329,6 +334,8 @@ test("love page keeps the /app wordmark, a script Love button, and a playing ful
   assert.equal(still[1], 0xd8);
   assert.ok(still.length > 1000);
   assert.ok(scriptFont.length > 1000);
+  assert.equal(captionFont.subarray(0, 4).toString("ascii"), "wOFF");
+  assert.ok(captionFont.length > 1000);
   assert.doesNotMatch(html, /Telegram2Telemost/);
   assert.doesNotMatch(js, /LEBXDBOT_TOKEN/);
 });
