@@ -228,6 +228,12 @@ test("static shell is English, with the emblem, a stats button, and a settings g
   assert.match(html, /Choose your Letterboxd export ZIP\./);
   assert.match(html, /Export Your Data/);
   assert.match(html, /id="zip"/);
+  assert.match(html, /id="zip-bar"/);
+  assert.doesNotMatch(html, /id="zip-prompt"[^>]*hidden/);
+  assert.ok(html.indexOf('id="build"') < html.indexOf('id="zip-bar"'));
+  assert.ok(html.indexOf('id="zip-bar"') < html.indexOf('id="charts-panel"'));
+  assert.doesNotMatch(js, /showZipPrompt/);
+  assert.match(js, /beginGeneration\(payload\.jobId\)/);
   assert.match(js, /Open this page from Telegram/);
   assert.match(css, /safe-area-inset/);
   assert.match(css, /Archivo Black/);
@@ -731,6 +737,220 @@ test("NoRSS is stored only for an owner, and STATS then uses the /test path", as
   assert.equal(started.status, 200);
   assert.equal(dispatches[0].body.inputs.source, "test");
   assert.equal(dispatches[0].body.inputs.file_id, undefined);
+
+  dispatches.length = 0;
+  const uploaded = await handle(
+    new Request("https://t2t-box.example/lebxd/app/zip", {
+      method: "POST",
+      headers: { "X-Telegram-Init-Data": owner },
+      body: zipBytes(),
+    }),
+    env,
+    {
+      now: () => new Date(NOW_MS + 1000),
+      fetch: async (url, init) => {
+        dispatches.push({ url: String(url), body: init && init.body ? JSON.parse(init.body) : null });
+        if (String(url).includes("/dispatches")) return new Response(null, { status: 204 });
+        if (String(url).includes("/cancel")) return new Response(null, { status: 202 });
+        return Response.json({ workflow_runs: [] });
+      },
+    },
+  );
+  assert.equal(uploaded.status, 200);
+  const zipStarted = await uploaded.json();
+  assert.equal(zipStarted.status, "building");
+  assert.equal(dispatches.find((call) => call.url.includes("/dispatches")).body.inputs.source, undefined);
+});
+
+test("an owner ZIP upload starts a ZIP run, then later STATS uses the saved library", async () => {
+  const env = envWith({ LETTERBOXD_OWNER_IDS: "424242" });
+  const initData = signInitData(inventedFields());
+  await env.BOT_KV.put("lebxd:library:424242", "1");
+  await env.BOT_KV.put("lebxd:haszip:424242", "1");
+  const dispatches = [];
+  const telegram = [];
+  let clock = NOW_MS;
+  const deps = {
+    now: () => new Date(clock),
+    fetch: async (url, init) => {
+      const href = String(url);
+      if (href.includes("api.telegram.org")) telegram.push(href);
+      dispatches.push({ url: href, body: init && init.body ? JSON.parse(init.body) : null });
+      if (href.includes("/dispatches")) return new Response(null, { status: 204 });
+      return Response.json({ workflow_runs: [] });
+    },
+  };
+
+  const uploaded = await handle(
+    new Request("https://t2t-box.example/lebxd/app/zip", {
+      method: "POST",
+      headers: { "X-Telegram-Init-Data": initData },
+      body: zipBytes(),
+    }),
+    env,
+    deps,
+  );
+  assert.equal(uploaded.status, 200);
+  const started = await uploaded.json();
+  assert.equal(started.ok, true);
+  assert.equal(started.status, "building");
+  assert.match(started.jobId, /^lb-/);
+  const zipDispatch = dispatches.find((call) => call.url.includes("/dispatches"));
+  assert.equal(zipDispatch.body.inputs.source, undefined);
+  assert.equal(zipDispatch.body.inputs.file_id, undefined);
+  assert.equal(zipDispatch.body.inputs.chat_id, "424242");
+  assert.deepEqual(telegram, []);
+  const stored = env.BOT_KV.store.get("lebxd:zip:424242");
+  assert.equal(stored[0], 0x50);
+  assert.equal(stored[1], 0x4b);
+
+  await env.BOT_KV.put(
+    `lebxd:run:${started.jobId}`,
+    JSON.stringify({
+      userId: "424242",
+      delivery: "app",
+      source: "zip",
+      status: "done",
+      files: [{ name: "views_by_year.png", kind: "image" }],
+    }),
+  );
+  await env.BOT_KV.put("lebxd:library:424242", "1");
+
+  clock += 1000;
+  dispatches.length = 0;
+  const later = await handle(
+    new Request("https://t2t-box.example/lebxd/app/start", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ initData }),
+    }),
+    env,
+    deps,
+  );
+  assert.equal(later.status, 200);
+  const laterStarted = await later.json();
+  assert.equal(laterStarted.ok, true);
+  assert.notEqual(laterStarted.jobId, started.jobId);
+  const laterDispatch = dispatches.find((call) => call.url.includes("/dispatches"));
+  assert.equal(laterDispatch.body.inputs.source, "library");
+});
+
+test("a later non-owner STATS run charts the ZIP that replaced the previous one", async () => {
+  const env = envWith();
+  const initData = signInitData(inventedFields());
+  const dispatches = [];
+  let clock = NOW_MS;
+  const deps = {
+    now: () => new Date(clock),
+    fetch: async (url, init) => {
+      dispatches.push({ url: String(url), body: init && init.body ? JSON.parse(init.body) : null });
+      if (String(url).includes("/dispatches")) return new Response(null, { status: 204 });
+      if (String(url).includes("/cancel")) return new Response(null, { status: 202 });
+      return Response.json({ workflow_runs: [] });
+    },
+  };
+  const first = await handle(
+    new Request("https://t2t-box.example/lebxd/app/zip", {
+      method: "POST",
+      headers: { "X-Telegram-Init-Data": initData },
+      body: zipBytes(),
+    }),
+    env,
+    deps,
+  );
+  const firstStarted = await first.json();
+  await env.BOT_KV.put(
+    `lebxd:run:${firstStarted.jobId}`,
+    JSON.stringify({ userId: "424242", delivery: "app", source: "zip", status: "done", files: [] }),
+  );
+
+  const replacement = new Uint8Array([0x50, 0x4b, 0x03, 0x04, 0x09, 0x08, 0x07, 0x06]);
+  clock += 1000;
+  dispatches.length = 0;
+  const second = await handle(
+    new Request("https://t2t-box.example/lebxd/app/zip", {
+      method: "POST",
+      headers: { "X-Telegram-Init-Data": initData },
+      body: replacement,
+    }),
+    env,
+    deps,
+  );
+  const secondStarted = await second.json();
+  assert.equal(secondStarted.status, "building");
+  assert.notEqual(secondStarted.jobId, firstStarted.jobId);
+  assert.deepEqual([...env.BOT_KV.store.get("lebxd:zip:424242")], [...replacement]);
+  const zipDispatch = dispatches.find((call) => call.url.includes("/dispatches"));
+  assert.equal(zipDispatch.body.inputs.source, undefined);
+
+  await env.BOT_KV.put(
+    `lebxd:run:${secondStarted.jobId}`,
+    JSON.stringify({ userId: "424242", delivery: "app", source: "zip", status: "done", files: [] }),
+  );
+  clock += 1000;
+  dispatches.length = 0;
+  const later = await handle(
+    new Request("https://t2t-box.example/lebxd/app/start", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ initData }),
+    }),
+    env,
+    deps,
+  );
+  const laterStarted = await later.json();
+  assert.equal(laterStarted.status, "building");
+  const laterDispatch = dispatches.find((call) => call.url.includes("/dispatches"));
+  assert.equal(laterDispatch.body.inputs.source, undefined);
+  assert.deepEqual([...env.BOT_KV.store.get("lebxd:zip:424242")], [...replacement]);
+});
+
+test("uploading a ZIP while a run is building starts a new ZIP generation", async () => {
+  const env = envWith({ LETTERBOXD_OWNER_IDS: "424242" });
+  const initData = signInitData(inventedFields());
+  await env.BOT_KV.put("lebxd:library:424242", "1");
+  const dispatches = [];
+  let clock = NOW_MS;
+  const deps = {
+    now: () => new Date(clock),
+    fetch: async (url, init) => {
+      dispatches.push({ url: String(url), body: init && init.body ? JSON.parse(init.body) : null });
+      if (String(url).includes("/dispatches")) return new Response(null, { status: 204 });
+      if (String(url).includes("/cancel")) return new Response(null, { status: 202 });
+      return Response.json({ workflow_runs: [] });
+    },
+  };
+  const first = await handle(
+    new Request("https://t2t-box.example/lebxd/app/start", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ initData }),
+    }),
+    env,
+    deps,
+  );
+  const building = await first.json();
+  assert.equal(building.status, "building");
+  assert.equal(dispatches.find((call) => call.url.includes("/dispatches")).body.inputs.source, "library");
+
+  clock += 1000;
+  const uploaded = await handle(
+    new Request("https://t2t-box.example/lebxd/app/zip", {
+      method: "POST",
+      headers: { "X-Telegram-Init-Data": initData },
+      body: zipBytes(),
+    }),
+    env,
+    deps,
+  );
+  const started = await uploaded.json();
+  assert.equal(started.status, "building");
+  assert.notEqual(started.jobId, building.jobId);
+  const zipDispatch = dispatches.filter((call) => call.url.includes("/dispatches")).at(-1);
+  assert.equal(zipDispatch.body.inputs.source, undefined);
+  const previous = JSON.parse(env.BOT_KV.store.get(`lebxd:run:${building.jobId}`));
+  assert.equal(previous.status, "failed");
+  assert.equal(env.BOT_KV.store.get(`lebxd:app:424242`), started.jobId);
 });
 
 test("an owner with a saved library starts the library chart path", async () => {

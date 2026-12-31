@@ -26,10 +26,8 @@
         </button>
       </div>
     </section>
-    <section class="charts-panel" id="charts-panel">
-      <p class="charts-caption">Scroll down for the charts.</p>
-      <p class="status" id="status" hidden></p>
-      <div class="zip-prompt" id="zip-prompt" hidden>
+    <section class="zip-bar" id="zip-bar">
+      <div class="zip-prompt" id="zip-prompt">
         <p>Choose your Letterboxd export ZIP.</p>
         <p class="zip-hint">Letterboxd → Settings → Import &amp; Export → Export Your Data.</p>
         <label class="zip-pick">
@@ -37,6 +35,10 @@
           <input type="file" id="zip" accept=".zip,application/zip,application/x-zip-compressed" />
         </label>
       </div>
+    </section>
+    <section class="charts-panel" id="charts-panel">
+      <p class="charts-caption">Scroll down for the charts.</p>
+      <p class="status" id="status" hidden></p>
     </section>
     <p class="charts-note" id="charts-note" hidden></p>
     <section class="charts" id="charts" aria-label="Charts"></section>
