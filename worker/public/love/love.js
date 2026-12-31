@@ -1,7 +1,6 @@
 (function () {
   const statusEl = document.getElementById("status");
   const emblemEl = document.getElementById("emblem");
-  const homeEl = document.getElementById("home");
   const loveButton = document.getElementById("love");
   const revealEl = document.getElementById("reveal");
   const heartEl = document.getElementById("heart");
@@ -29,7 +28,7 @@
 
   function showReveal() {
     emblemEl.hidden = true;
-    homeEl.hidden = true;
+    statusEl.hidden = true;
     revealEl.hidden = false;
     document.body.classList.add("revealed");
   }
