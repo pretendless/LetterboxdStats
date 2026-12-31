@@ -169,7 +169,7 @@ test("static shell is English, with the emblem, a stats button, and a settings g
   assert.doesNotMatch(html, /letterboxd-lockup\.svg/);
   assert.match(html, /\/app\/truffaut-bg\.jpg/);
   assert.match(html, /class="hero-photo"/);
-  assert.match(html, /class="hero-pink"/);
+  assert.doesNotMatch(html, /hero-pink|pink-filter/);
   assert.match(html, /Scroll down for the charts\./);
   assert.match(html, /id="charts"/);
   assert.match(html, /class="charts-panel"/);
@@ -206,8 +206,7 @@ test("static shell is English, with the emblem, a stats button, and a settings g
   assert.match(css, /top: 55\.7%/);
   assert.match(css, /top: 65\.15%/);
   assert.match(css, /drop-shadow/);
-  assert.match(css, /mix-blend-mode: multiply/);
-  assert.match(css, /rgba\(255, 92, 148, 0\.38\)/);
+  assert.doesNotMatch(css, /hero-pink|pink-filter|mix-blend-mode|255, 92, 148/);
   assert.doesNotMatch(css, /top: 68%/);
   assert.ok(font.length > 1000);
   assert.equal(photo[0], 0xff);
