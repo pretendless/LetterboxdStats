@@ -351,6 +351,8 @@ def test_a_group_joins_and_another_leaves_the_columns():
         assert morph.pixels[round(morph.height - top) + 2 : round(morph.height - bottom) - 2, x, :3].max(1).min() > 50
     marks = {key: [text for text, _ in morph.mark((0, f"2026-01-0{key}"))] for key in range(1, 6)}
     assert marks == {1: [], 2: [], 3: ["+1"], 4: ["+2"], 5: []}, marks  # the third day had no films before
+    # The caption counts these two, not the days where Green only became Other.
+    assert morph.change == Change(2, 0, 0) and len(morph.changed) > 2 and not morph.same
     check_ends(morph, "groups")
 
 
@@ -370,7 +372,8 @@ def test_the_rating_legend_stays_when_a_rating_comes_or_goes():
         entries = [part for part in morph.order if part.tag[1] == kind and isinstance(part.tag[2], tuple)]
         assert len(entries) == 11 and not any(part.fade or part.swap for part in entries)
         assert all(part.a[at] == part.b[at] for part in entries for at in ("x0", "y0", "x", "y") if at in part.a), "none of them moves"
-    assert morph.change == Change(changed=1, new=1, gone=0)  # the two last days
+    # The last day is new. The one before it got a rating and kept its height, so it moves but is not counted.
+    assert morph.change == Change(changed=0, new=1, gone=0) and len(morph.changed) == 1
     check_ends(morph, "rating legend")
 
 

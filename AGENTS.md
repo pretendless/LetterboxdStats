@@ -30,7 +30,7 @@ This file is for Cursor agents working in this repository. It is not user-facing
 ## Owner export history (D1)
 
 - Module: `scripts/letterboxd_history.py` (ZIP, D1, comparison, copy), run by `scripts/letterboxd_history.mjs`. `letterboxd.yml` runs it in its own steps before the chart step: `is-owner`, then `previous` and `compare` for owners only. All three have `continue-on-error`, so they cannot stop the charts.
-- `previous` writes the library as the owner's last `/charts` or full ZIP left it, before this run reads the feed or saves a ZIP. Keep it above every step that writes to D1. The chart step gets the path in `PREVIOUS_LIBRARY_ZIP`, and nothing reads it yet. `info.json` in the same folder has `as_of`, the UTC time or day of that library: a file, because a step's env is printed in the public log. The variable is empty when there is nothing to compare with: no saved library, not an owner, a failure, or a ZIP that `compare` did not report as `compared` (the first, someone else's, a repeated or an older one). The step sends no messages and has no bot token.
+- `previous` writes the library as the owner's last `/charts` or full ZIP left it, before this run reads the feed or saves a ZIP. Keep it above every step that writes to D1. The chart step gets the path in `PREVIOUS_LIBRARY_ZIP` and animates from it. `info.json` in the same folder has `as_of`, the UTC time or day of that library: a file, because a step's env is printed in the public log. The variable is empty when there is nothing to compare with: no saved library, not an owner, a failure, or a ZIP that `compare` did not report as `compared` (the first, someone else's, a repeated or an older one). The step sends no messages and has no bot token.
 - `letterboxd.yml` with `source=library` runs `rebuild` instead of `compare`: it writes the saved library as a ZIP in the runner's temp folder, and the chart step reads it from `LIBRARY_ZIP`. The chart scripts do not know the difference. The ZIP has no `profile.csv`, so it can never be compared or saved. Never upload it as an artifact.
 - `/charts` starts that run after the usual wizard questions (`handleChartsCommand`, wizard state `source: "library"`). It is not in the menu, and non-owners get no reply. The Worker cannot see D1, so the job tells an owner with no saved library to send a full ZIP. A ZIP sent during the questions switches to the ZIP flow.
 - `rebuild` sends one message before the charts: `freshness_message` in `letterboxd_history.py`. More facts about the data, such as a feed check, go into its `facts` and `note` arguments. If only this message fails to send, the charts still run.
@@ -165,12 +165,23 @@ Watch-year stacks: dated years alone feed `categorical_positions` via `watch_yea
 
 - Every artist that can move between two pictures of a chart has a name from `tag` in `scripts/letterboxd_capture.py`: a part and a key such as a year, a genre or `Name|||Year`. Give one to every new bar, point, label and panel row. The key must not depend on the other rows or on a shortened label. `test_letterboxd_capture.py` fails when a name is missing or used twice.
 - `save_dark_figure` calls the hook of `capturing` after the picture is written. Every chart must be saved through it. Naming and capturing must not change a byte of the PNG.
-- `scripts/letterboxd_animation.py` turns two captured pictures of a chart into an MP4. The bot does not use it yet. It knows parts, not charts: do not add code for one chart, name the parts instead. `test_every_chart_is_redrawn_whole` fails when a chart draws something that it cannot redraw.
+- `scripts/letterboxd_animation.py` turns two captured pictures of a chart into an MP4. It knows parts, not charts: do not add code for one chart, name the parts instead. `test_every_chart_is_redrawn_whole` fails when a chart draws something that it cannot redraw.
 - A line chart, or a chart of vertical `segment` columns whose keys are months, weeks or days, slides when steps left at its start and came at its end. The window is read from the two pictures: never put a number of months there. Two charts with different steps (days, weeks, months) are not compared and give no animation. The step comes from the keys, which must be `YYYY-MM` or `YYYY-MM-DD`, in order, with no gaps.
-- A group that joins or leaves a top 10 changes pieces of old columns. The animation treats them as changed, although their totals stay.
+- A group that joins or leaves a top 10 changes pieces of old columns. The animation treats them as changed, although their totals stay. `Change.changed`, and so the caption, counts only the columns over time whose total changed.
 - A chart with the same rows, points and lists gives no animation, even when its colors differ.
 - A `Picture` holds film titles and review text. Never print it, put it in an artifact, or keep it after the run.
 - Rows with equal values need an order of their own, such as by name. The row order of an export is not one: it changes between exports.
+
+## Animations for owners
+
+- `scripts/letterboxd_animations.mjs` decides and measures the time, `scripts/letterboxd_animate.py` does the work, `letterboxd_genres_run.mjs` sends. A run has them only when `PREVIOUS_LIBRARY_ZIP` is set, so nobody but an owner does. For everyone else the requests to Telegram must stay exactly as they are, retries included: `test_letterboxd_animations.py` compares them.
+- An animation takes the place of its picture. The pictures of those charts follow in albums of up to 10, after the last chart and before the search lists. Every failure ends in the plain picture at its place, with one fixed line in the log.
+- Nothing here knows how many charts there are. A new chart is animated, falls back to its picture and goes into the albums once its parts are named and its file is in `CALENDAR_PNGS` or `GENRE_PNGS`.
+- Pictures only: `LETTERBOXD_ANIMATIONS: "off"` in `letterboxd.yml`, no ffmpeg, no `info.json`, the same library twice, or a sent ZIP that was exported before `as_of`. In that ZIP the films that the feed added are missing, and they would seem to leave.
+- All animations of a run share 240 seconds. What is not ready by then is a picture. Drawing the earlier charts has its own limit, 180 seconds for each script.
+- The earlier charts are drawn with the settings of this run, after the later ones, from the same TMDB answers and without a request. They get no bot token, or the genre script would write its progress twice.
+- Only a run with animations waits after HTTP 429, as long as `retry_after` says (up to 300 seconds) and once per message.
+- `scripts/install_ffmpeg.sh` installs ffmpeg on the runner: the images of ubuntu-24.04 and ubuntu-26.04 do not have it. The step is skipped when there is nothing to animate.
 
 ## Rewatch averages toggle
 
