@@ -337,7 +337,7 @@ async function handleMedia(request, env, deps, pathname) {
     return json({ ok: false, error: "That chart was not found." }, 404);
   }
   const run = await readRun(env.BOT_KV, jobId);
-  if (!run || String(run.userId) !== String(verified.userId) || run.status !== "done") {
+  if (!run || String(run.userId) !== String(verified.userId) || (run.status !== "done" && run.status !== "building")) {
     return json({ ok: false, error: "That chart was not found." }, 404);
   }
   const allowed = Array.isArray(run.files) && run.files.some((file) => file && file.name === name);

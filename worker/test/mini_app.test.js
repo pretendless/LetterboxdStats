@@ -480,6 +480,23 @@ test("a stored ZIP starts an app run without a Telegram file id, and another use
   );
   assert.equal(media.status, 200);
   assert.equal(media.headers.get("content-type"), "image/png");
+  await env.BOT_KV.put(
+    `lebxd:run:${started.jobId}`,
+    JSON.stringify({
+      userId: "424242",
+      delivery: "app",
+      status: "building",
+      files: [{ name: "views_by_year.png", kind: "image" }],
+    }),
+  );
+  const buildingMedia = await handle(
+    new Request(`https://t2t-box.example/lebxd/app/media/${started.jobId}/views_by_year.png`, {
+      headers: { "X-Telegram-Init-Data": initData },
+    }),
+    env,
+    { now: () => NOW_MS },
+  );
+  assert.equal(buildingMedia.status, 200);
   const denied = await handle(
     new Request(`https://t2t-box.example/lebxd/app/media/${started.jobId}/views_by_year.png`, {
       headers: { "X-Telegram-Init-Data": other },
