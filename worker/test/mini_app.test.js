@@ -148,20 +148,28 @@ test("GET /app is served from the assets binding", async () => {
   assert.match(await page.text(), /Letterboxd Stats/);
 });
 
-test("static shell is English, with the emblem button and a settings gear", () => {
+test("static shell is English, with the emblem, a Stats button, and a settings gear", () => {
   const html = publicFile("index.html");
   const css = publicFile("styles.css");
   const js = publicFile("app.js");
   const wrangler = readFileSync(join(ROOT, "wrangler.toml"), "utf8");
+  const font = readFileSync(join(ROOT, "public", "app", "fonts", "great-vibes-stats.woff"));
 
   assert.match(html, /lang="en"/);
-  assert.match(html, /Letterboxd Stats/);
+  assert.match(html, /class="wordmark">Letterboxd</);
+  assert.match(html, /class="stats-word">Stats</);
   assert.match(html, /id="build"/);
+  assert.match(html, /aria-label="Stats"/);
   assert.match(html, /id="settings"/);
   assert.match(html, /aria-label="Settings"/);
   assert.match(html, /#FC7A02/);
   assert.match(html, /#03E53E/);
   assert.match(html, /#3FB7EB/);
+  assert.match(html, /stroke="#ffffff"/);
+  assert.match(html, /clip-path="url\(#clip-green\)"/);
+  assert.match(html, /clip-path="url\(#clip-blue\)"/);
+  assert.doesNotMatch(html, /Letterboxd Stats<\/h1>/);
+  assert.doesNotMatch(html, /emblem-button/);
   assert.match(html, /telegram-web-app\.js/);
   assert.doesNotMatch(html, /initDataUnsafe/);
   assert.match(js, /window\.Telegram/);
@@ -170,6 +178,13 @@ test("static shell is English, with the emblem button and a settings gear", () =
   assert.match(js, /\/lebxd\/app\/session/);
   assert.match(js, /Open this page from Telegram/);
   assert.match(css, /safe-area-inset/);
+  assert.match(css, /Great Vibes/);
+  assert.match(css, /Archivo Black/);
+  assert.match(css, /\/app\/fonts\/great-vibes-stats\.woff/);
+  assert.match(css, /\/app\/fonts\/archivo-black-letterboxd\.woff/);
+  assert.ok(font.length > 1000);
+  const word = readFileSync(join(ROOT, "public", "app", "fonts", "archivo-black-letterboxd.woff"));
+  assert.ok(word.length > 1000);
   assert.match(wrangler, /\[assets\]/);
   assert.match(wrangler, /directory = "\.\/public"/);
   assert.match(wrangler, /binding = "ASSETS"/);
