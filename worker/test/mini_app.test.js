@@ -206,8 +206,8 @@ test("static shell is English, with the emblem, a stats button, and a settings g
   assert.match(css, /top: 55\.7%/);
   assert.match(css, /top: 65\.15%/);
   assert.match(css, /drop-shadow/);
-  assert.match(css, /mix-blend-mode: color/);
-  assert.match(css, /#ff4f9a/);
+  assert.match(css, /mix-blend-mode: multiply/);
+  assert.match(css, /rgba\(255, 92, 148, 0\.38\)/);
   assert.doesNotMatch(css, /top: 68%/);
   assert.ok(font.length > 1000);
   assert.equal(photo[0], 0xff);
@@ -308,7 +308,8 @@ test("love page keeps the Letterboxd lockup, a script Love button, and a playing
   assert.match(css, /Great Vibes/);
   assert.match(css, /\/love\/fonts\/great-vibes-love\.woff/);
   assert.match(css, /hero-photo/);
-  assert.doesNotMatch(css, /hero-pink|#ff4f9a|mix-blend-mode:\s*color/);
+  assert.doesNotMatch(css, /hero-pink/);
+  assert.match(css, /pink-filter/);
   assert.match(css, /love-heart/);
   assert.equal(heart.subarray(0, 6).toString("ascii"), "GIF89a");
   assert.equal(photo[0], 0xff);
