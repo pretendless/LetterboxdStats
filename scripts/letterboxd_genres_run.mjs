@@ -794,6 +794,18 @@ function writeAppManifest(appDir, files) {
   writeFileSync(join(appDir, "manifest.json"), JSON.stringify({ files }));
 }
 
+/** Why this app run has still charts. Empty when at least one animation file was kept. */
+function writeAppAnimationNote(appDir, files) {
+  const videos = (files || []).some((file) => file && file.kind === "video");
+  let reason = "";
+  if (!videos) {
+    reason = env("PREVIOUS_LIBRARY_ZIP")
+      ? "The animation files were not created, so the still charts are shown."
+      : "There was no earlier library to compare, so the still charts are shown.";
+  }
+  writeFileSync(join(appDir, "animations.json"), JSON.stringify({ reason }));
+}
+
 export async function main() {
   const token = env("LEBXDBOT_TOKEN");
   const chatId = env("CHAT_ID") || env("INPUT_CHAT_ID");
@@ -875,6 +887,7 @@ async function sendCharts(token, chatId, zipPath, workdir, animations, appDir = 
   if (app) {
     for (const name of calendarPngs) kept.push(...keepAppChart(appDir, workdir, name, calendarClips[name]));
     writeAppManifest(appDir, kept);
+    writeAppAnimationNote(appDir, kept);
   } else {
     await sendCaptionedPhotos(token, chatId, workdir, calendarPngs, captions, calendarClips, since);
     await sendTelegramText(token, chatId, calendarReadyText());
@@ -920,6 +933,7 @@ async function sendCharts(token, chatId, zipPath, workdir, animations, appDir = 
   if (app) {
     for (const name of genrePngs) kept.push(...keepAppChart(appDir, workdir, name, genreClips[name]));
     writeAppManifest(appDir, kept);
+    writeAppAnimationNote(appDir, kept);
   } else {
     const photoResult = await sendCaptionedPhotos(token, chatId, workdir, genrePngs, captions, genreClips, since);
     if (photoResult.failed.length) {

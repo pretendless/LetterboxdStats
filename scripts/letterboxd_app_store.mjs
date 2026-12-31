@@ -125,21 +125,42 @@ export async function publish(env = process.env) {
     }
   }
   const kept = [];
+  let skippedVideo = false;
   for (const file of files) {
     const name = String(file && file.name || "");
     const kind = file && file.kind === "video" ? "video" : "image";
     if (!MEDIA_NAME.test(name)) continue;
     const path = join(dir, name);
-    if (!existsSync(path)) continue;
+    if (!existsSync(path)) {
+      if (kind === "video") skippedVideo = true;
+      continue;
+    }
     const bytes = readFileSync(path);
-    if (bytes.length < 32 || bytes.length > MAX_BYTES) continue;
+    if (bytes.length < 32 || bytes.length > MAX_BYTES) {
+      if (kind === "video") skippedVideo = true;
+      continue;
+    }
     try {
       await kvPut(env, `lebxd:media:${jobId}:${name}`, bytes, kind === "video" ? "video/mp4" : "image/png");
       kept.push({ name, kind });
     } catch {
+      if (kind === "video") skippedVideo = true;
       console.error("app store: could not store a chart");
     }
   }
+  let animationReason = "";
+  const notePath = join(dir, "animations.json");
+  if (existsSync(notePath)) {
+    try {
+      const note = JSON.parse(readFileSync(notePath, "utf8"));
+      if (note && typeof note.reason === "string") animationReason = note.reason;
+    } catch {
+      animationReason = "";
+    }
+  }
+  if (kept.some((file) => file.kind === "video")) animationReason = "";
+  else if (skippedVideo) animationReason = "An animation file was not stored, so the still chart is shown.";
+  else if (!animationReason) animationReason = "The animation files were not created, so the still charts are shown.";
   if (kept.length) {
     const userId = String(run.userId || "").trim();
     if (/^[1-9][0-9]{0,15}$/.test(userId)) {
@@ -149,7 +170,7 @@ export async function publish(env = process.env) {
         console.error("app store: could not store the library flag");
       }
     }
-    await writeRun(env, jobId, { ...run, status: "done", files: kept, error: "" });
+    await writeRun(env, jobId, { ...run, status: "done", files: kept, error: "", animationReason });
     if (/^[1-9][0-9]{0,15}$/.test(userId)) {
       try {
         await kvPut(env, `lebxd:applast:${userId}`, jobId);

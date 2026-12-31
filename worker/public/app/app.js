@@ -9,6 +9,7 @@
   const settingsBack = document.getElementById("settings-back");
   const settingsTitle = document.getElementById("settings-title");
   const settingsBody = document.getElementById("settings-body");
+  const chartsNote = document.getElementById("charts-note");
   const tg = window.Telegram && window.Telegram.WebApp ? window.Telegram.WebApp : null;
   let sessionOk = false;
   let busy = false;
@@ -95,37 +96,199 @@
     return { response, payload: await readJson(response) };
   }
 
-  function clearCharts() {
-    chartsEl.replaceChildren();
+  let galleryToken = 0;
+  let galleryObserver = null;
+  const galleryUrls = [];
+
+  function showChartsNote(text) {
+    if (!chartsNote) return;
+    chartsNote.hidden = !text;
+    chartsNote.textContent = text || "";
   }
 
-  async function showCharts(jobId, files) {
-    clearCharts();
+  function clearCharts() {
+    galleryToken += 1;
+    if (galleryObserver) {
+      galleryObserver.disconnect();
+      galleryObserver = null;
+    }
+    for (const url of galleryUrls) URL.revokeObjectURL(url);
+    galleryUrls.length = 0;
+    chartsEl.replaceChildren();
+    showChartsNote("");
+  }
+
+  function chartEntries(files) {
+    const entries = [];
+    const byStem = new Map();
     for (const file of files || []) {
       if (!file || !file.name) continue;
-      const response = await fetch(`/lebxd/app/media/${encodeURIComponent(jobId)}/${encodeURIComponent(file.name)}`, {
-        headers: { "X-Telegram-Init-Data": initData },
-      });
-      if (!response.ok) continue;
-      const blob = await response.blob();
-      const url = URL.createObjectURL(blob);
-      const figure = document.createElement("figure");
-      if (file.kind === "video" || String(file.name).endsWith(".mp4")) {
-        const video = document.createElement("video");
-        video.src = url;
-        video.muted = true;
-        video.loop = true;
-        video.autoplay = true;
-        video.playsInline = true;
-        video.setAttribute("playsinline", "");
-        figure.appendChild(video);
-      } else {
-        const image = document.createElement("img");
-        image.src = url;
-        image.alt = "";
-        figure.appendChild(image);
+      const name = String(file.name);
+      const video = file.kind === "video" || name.endsWith(".mp4");
+      const stem = name.replace(/\.(png|mp4)$/, "");
+      let entry = byStem.get(stem);
+      if (!entry) {
+        entry = { stem, image: "", video: "" };
+        byStem.set(stem, entry);
+        entries.push(entry);
       }
-      chartsEl.appendChild(figure);
+      if (video) entry.video = name;
+      else entry.image = name;
+    }
+    return entries.filter((entry) => entry.image || entry.video);
+  }
+
+  async function fetchMedia(jobId, name) {
+    for (let attempt = 0; attempt < 4; attempt++) {
+      try {
+        const response = await fetch(`/lebxd/app/media/${encodeURIComponent(jobId)}/${encodeURIComponent(name)}`, {
+          headers: { "X-Telegram-Init-Data": initData },
+        });
+        if (response.ok) return response;
+        if (response.status !== 404 && response.status !== 429 && response.status < 500) return null;
+      } catch {
+        // The next attempt retries a dropped phone connection.
+      }
+      await new Promise((resolve) => setTimeout(resolve, 350 * (attempt + 1)));
+    }
+    return null;
+  }
+
+  function chartNote(figure, text) {
+    let note = figure.querySelector(".chart-note");
+    if (!text) {
+      if (note) note.remove();
+      return;
+    }
+    if (!note) {
+      note = document.createElement("p");
+      note.className = "chart-note";
+      figure.appendChild(note);
+    }
+    note.textContent = text;
+  }
+
+  async function loadChart(jobId, entry, figure, token) {
+    if (figure.dataset.loaded === "1" || figure.dataset.loading === "1") return;
+    figure.dataset.loading = "1";
+    const stillName = entry.image;
+    const videoName = entry.video;
+    let videoUrl = "";
+    let imageUrl = "";
+    if (videoName) {
+      const response = await fetchMedia(jobId, videoName);
+      if (token !== galleryToken) return;
+      if (response) {
+        const blob = await response.blob();
+        if (token !== galleryToken) return;
+        videoUrl = URL.createObjectURL(blob);
+        galleryUrls.push(videoUrl);
+      }
+    }
+    if (stillName) {
+      const response = await fetchMedia(jobId, stillName);
+      if (token !== galleryToken) return;
+      if (response) {
+        const blob = await response.blob();
+        if (token !== galleryToken) return;
+        imageUrl = URL.createObjectURL(blob);
+        galleryUrls.push(imageUrl);
+      }
+    }
+    if (token !== galleryToken) return;
+    figure.replaceChildren();
+    if (videoUrl) {
+      const video = document.createElement("video");
+      video.src = videoUrl;
+      video.muted = true;
+      video.defaultMuted = true;
+      video.loop = true;
+      video.autoplay = true;
+      video.playsInline = true;
+      video.setAttribute("muted", "");
+      video.setAttribute("playsinline", "");
+      video.setAttribute("webkit-playsinline", "");
+      const play = () => {
+        const started = video.play();
+        if (started && typeof started.catch === "function") {
+          started.catch(() => {
+            if (!imageUrl) return;
+            const image = document.createElement("img");
+            image.src = imageUrl;
+            image.alt = "";
+            figure.replaceChildren(image);
+            chartNote(figure, "The animation could not be played, so the still chart is shown.");
+          });
+        }
+      };
+      video.addEventListener("error", () => {
+        if (!imageUrl) {
+          chartNote(figure, "The animation could not be played, so the still chart is shown.");
+          return;
+        }
+        const image = document.createElement("img");
+        image.src = imageUrl;
+        image.alt = "";
+        figure.replaceChildren(image);
+        chartNote(figure, "The animation could not be played, so the still chart is shown.");
+      });
+      figure.appendChild(video);
+      play();
+    } else if (imageUrl) {
+      const image = document.createElement("img");
+      image.src = imageUrl;
+      image.alt = "";
+      image.decoding = "async";
+      figure.appendChild(image);
+      if (videoName) chartNote(figure, "The animation file was missing, so the still chart is shown.");
+    } else {
+      chartNote(figure, "This chart could not be loaded.");
+    }
+    figure.dataset.loaded = "1";
+    figure.dataset.loading = "0";
+  }
+
+  async function showCharts(jobId, files, animationReason) {
+    const token = ++galleryToken;
+    if (galleryObserver) {
+      galleryObserver.disconnect();
+      galleryObserver = null;
+    }
+    for (const url of galleryUrls) URL.revokeObjectURL(url);
+    galleryUrls.length = 0;
+    const entries = chartEntries(files);
+    const figures = entries.map((entry) => {
+      const figure = document.createElement("figure");
+      figure.dataset.stem = entry.stem;
+      return figure;
+    });
+    chartsEl.replaceChildren(...figures);
+    const hasVideo = entries.some((entry) => entry.video);
+    showChartsNote(!hasVideo && animationReason ? animationReason : "");
+    if (chartsEl.firstElementChild) chartsEl.firstElementChild.scrollIntoView({ block: "start" });
+    const loadVisible = (figure, entry) => {
+      loadChart(jobId, entry, figure, token);
+    };
+    if (typeof IntersectionObserver === "function") {
+      galleryObserver = new IntersectionObserver(
+        (records) => {
+          for (const record of records) {
+            if (!record.isIntersecting) continue;
+            const figure = record.target;
+            const entry = entries[figures.indexOf(figure)];
+            if (entry) loadVisible(figure, entry);
+          }
+        },
+        { rootMargin: "600px 0px" },
+      );
+      for (const figure of figures) galleryObserver.observe(figure);
+    }
+    for (let index = 0; index < figures.length; index++) {
+      if (token !== galleryToken) return;
+      const figure = figures[index];
+      const rect = figure.getBoundingClientRect();
+      const near = rect.bottom >= -600 && rect.top <= (window.innerHeight || 800) + 600;
+      if (near || typeof IntersectionObserver !== "function") loadVisible(figure, entries[index]);
     }
   }
 
@@ -138,7 +301,7 @@
       }
       if (payload.status === "done") {
         showStatus("");
-        await showCharts(jobId, payload.files);
+        await showCharts(jobId, payload.files, payload.animationReason);
         return;
       }
       if (payload.status === "failed") {
@@ -160,7 +323,7 @@
     const { response, payload } = await postJson("/lebxd/app/state", { initData });
     if (!response.ok || !payload || !payload.ok) return;
     if (payload.last && payload.last.jobId) {
-      await showCharts(payload.last.jobId, payload.last.files);
+      await showCharts(payload.last.jobId, payload.last.files, payload.last.animationReason);
     }
     if (payload.building && payload.building.jobId) {
       setBusy(true);
