@@ -240,7 +240,7 @@ test("GET /love is served from the assets binding", async () => {
   assert.match(await page.text(), /Love/);
 });
 
-test("love page keeps the Letterboxd lockup, a script Love button, and a playing heart animation", () => {
+test("love page keeps the /app wordmark, a script Love button, and a playing full-screen animation", () => {
   const html = loveFile("index.html");
   const css = loveFile("styles.css");
   const js = loveFile("love.js");
@@ -249,23 +249,28 @@ test("love page keeps the Letterboxd lockup, a script Love button, and a playing
   const still = readFileSync(join(ROOT, "public", "love", "love-heart.jpg"));
   const scriptFont = readFileSync(join(ROOT, "public", "love", "fonts", "great-vibes-love.woff"));
   const photo = readFileSync(join(ROOT, "public", "love", "truffaut-bg.jpg"));
-  const word = readFileSync(join(ROOT, "public", "love", "letterboxd-lockup.svg"), "utf8");
+  const circles = readFileSync(join(ROOT, "public", "love", "letterboxd-circles.png"));
+  const word = readFileSync(join(ROOT, "public", "love", "letterboxd-word.png"));
 
   assert.match(html, /lang="en"/);
   assert.match(html, /alt="Letterboxd"/);
-  assert.match(html, /\/love\/letterboxd-lockup\.svg/);
+  assert.match(html, /\/love\/letterboxd-circles\.png/);
+  assert.match(html, /\/love\/letterboxd-word\.png/);
+  assert.doesNotMatch(html, /letterboxd-lockup/);
   assert.match(html, /\/love\/truffaut-bg\.jpg/);
   assert.match(html, /class="hero-photo"/);
-  assert.match(html, /class="pink-filter"/);
+  assert.doesNotMatch(html, /pink-filter|hero-pink/);
   assert.match(html, /class="love-heart"/);
   assert.match(html, /id="love"/);
   assert.match(html, /class="love-word">Love</);
   assert.match(html, /aria-label="Love"/);
   assert.doesNotMatch(html, /id="love"[^>]*disabled/);
-  assert.match(word, /#FF7F00/);
-  assert.match(word, /#00E054/);
-  assert.match(word, /#40BBF4/);
-  assert.match(word, /viewBox="134 118 1012 448"/);
+  assert.equal(circles[0], 0x89);
+  assert.equal(circles[1], 0x50);
+  assert.equal(word[0], 0x89);
+  assert.equal(word[1], 0x50);
+  assert.ok(circles.length > 1000);
+  assert.ok(word.length > 1000);
   assert.match(html, /Арсения, будешь ли ты моей Madame ❤️/);
   assert.match(html, /id="heart"/);
   assert.match(html, /<canvas class="heart"/);
@@ -287,9 +292,8 @@ test("love page keeps the Letterboxd lockup, a script Love button, and a playing
   assert.match(js, /\/love\/love-heart\.jpg/);
   assert.match(js, /decodeLoveGif/);
   assert.match(js, /scheduleNextFrame/);
-  assert.match(js, /backgroundPlate/);
-  assert.match(js, /heartMask/);
-  assert.match(js, /sidePad/);
+  assert.match(js, /drawStacked/);
+  assert.match(js, /drawCover/);
   assert.match(js, /drawImage/);
   assert.match(gifJs, /decodeLoveGif/);
   assert.match(gifJs, /GIF89a/);
@@ -298,18 +302,19 @@ test("love page keeps the Letterboxd lockup, a script Love button, and a playing
   assert.match(css, /\.hero\[hidden\]/);
   assert.match(css, /\.reveal\[hidden\]/);
   assert.match(css, /canvas\.heart|heart-src/);
-  assert.match(css, /#3c0514/);
-  assert.match(css, /pink-filter/);
-  assert.match(css, /mix-blend-mode:\s*multiply/);
-  assert.match(css, /64\.26cqw/);
-  assert.match(css, /left: 48\.37%/);
-  assert.match(css, /top: 45\.37%/);
+  assert.doesNotMatch(css, /pink-filter|hero-pink|mix-blend-mode/);
+  assert.match(css, /44\.67cqw/);
+  assert.match(css, /73\.62cqw/);
+  assert.match(css, /top: 43\.11%/);
+  assert.match(css, /top: 55\.7%/);
+  assert.match(css, /drop-shadow/);
+  assert.match(css, /top: 50%/);
+  assert.match(css, /left: 50%/);
+  assert.match(css, /width: min\(22rem, calc\(100% - 32px\)\)/);
   assert.doesNotMatch(css, /object-fit:\s*cover/);
   assert.match(css, /Great Vibes/);
   assert.match(css, /\/love\/fonts\/great-vibes-love\.woff/);
   assert.match(css, /hero-photo/);
-  assert.doesNotMatch(css, /hero-pink/);
-  assert.match(css, /pink-filter/);
   assert.match(css, /love-heart/);
   assert.equal(heart.subarray(0, 6).toString("ascii"), "GIF89a");
   assert.equal(photo[0], 0xff);
@@ -320,8 +325,6 @@ test("love page keeps the Letterboxd lockup, a script Love button, and a playing
   assert.equal(still[1], 0xd8);
   assert.ok(still.length > 1000);
   assert.ok(scriptFont.length > 1000);
-  assert.match(word, /<path /);
-  assert.match(word, /fill="#ffffff"/);
   assert.doesNotMatch(html, /Telegram2Telemost/);
   assert.doesNotMatch(js, /LEBXDBOT_TOKEN/);
 });

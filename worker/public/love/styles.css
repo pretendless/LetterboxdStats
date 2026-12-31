@@ -10,14 +10,13 @@
   color-scheme: dark;
   --bg-top: #2c3440;
   --bg-bottom: #14181c;
-  --heart-bg: #3c0514;
+  --heart-bg: #050505;
   --fg: #f2f2f2;
   --muted: #b0b0b0;
   --safe-top: env(safe-area-inset-top, 0px);
   --safe-right: env(safe-area-inset-right, 0px);
   --safe-bottom: env(safe-area-inset-bottom, 0px);
   --safe-left: env(safe-area-inset-left, 0px);
-  --lockup: 64.26vw;
 }
 
 * {
@@ -46,7 +45,6 @@ body {
   width: 100%;
   background: #111;
   container-type: inline-size;
-  --lockup: 64.26cqw;
 }
 
 .hero-photo {
@@ -55,44 +53,60 @@ body {
   height: auto;
 }
 
-.pink-filter {
+.hero::after {
+  content: "";
   position: absolute;
-  inset: 0;
-  z-index: 0;
-  background: rgba(255, 92, 148, 0.38);
-  mix-blend-mode: multiply;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 46%;
+  background: linear-gradient(180deg, rgba(20, 24, 28, 0), rgba(20, 24, 28, 0.55));
   pointer-events: none;
 }
 
 .lockup {
   position: absolute;
-  left: 48.37%;
-  top: 45.37%;
+  inset: 0;
   z-index: 1;
-  width: var(--lockup);
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  transform: translateX(-50%);
+  pointer-events: none;
 }
 
 .mark {
+  position: absolute;
+  left: 50%;
   display: block;
-  width: 100%;
   height: auto;
+  transform: translateX(-50%);
+  filter:
+    drop-shadow(0 0.35cqw 0.45cqw rgba(0, 0, 0, 0.88))
+    drop-shadow(0 0.7cqw 1.5cqw rgba(0, 0, 0, 0.72));
+}
+
+.mark-circles {
+  top: 43.11%;
+  width: 44.67cqw;
+}
+
+.mark-word {
+  top: 55.7%;
+  width: 73.62cqw;
 }
 
 .love-button {
-  position: relative;
-  width: calc(var(--lockup) * 280 / 449);
-  height: calc(var(--lockup) * 256 / 449);
-  margin-top: calc(var(--lockup) * 16 / 449);
+  position: absolute;
+  left: 50%;
+  top: 63.4%;
+  width: 36cqw;
+  height: 33cqw;
+  margin: 0;
   border: 0;
   background: transparent;
   padding: 0;
   color: #ffffff;
   display: grid;
   place-items: center;
+  transform: translateX(-50%);
+  pointer-events: auto;
 }
 
 .love-heart {
@@ -115,10 +129,10 @@ body {
   z-index: 1;
   display: block;
   font-family: "Great Vibes", "Segoe Script", "Snell Roundhand", "Apple Chancery", cursive;
-  font-size: calc(var(--lockup) * 108 / 449);
+  font-size: 11.2cqw;
   font-weight: 400;
   line-height: 1;
-  transform: translateY(-6px);
+  transform: translateY(-4px);
   text-shadow: 0 2px 10px rgba(0, 0, 0, 0.7);
 }
 
@@ -145,9 +159,8 @@ body.revealed {
   position: fixed;
   inset: 0;
   display: flex;
-  flex-direction: column;
-  justify-content: flex-end;
   align-items: center;
+  justify-content: center;
   background: var(--heart-bg);
   overflow: hidden;
 }
@@ -169,17 +182,20 @@ body.revealed {
 }
 
 .proposal {
-  position: relative;
+  position: absolute;
+  left: 50%;
+  top: 50%;
   z-index: 1;
-  margin: 0 0 calc(28px + var(--safe-bottom));
-  padding: 12px 20px;
-  max-width: 20rem;
+  margin: 0;
+  padding: 12px 16px;
+  width: min(22rem, calc(100% - 32px));
   color: #ffffff;
   font-size: 1.35rem;
   line-height: 1.45;
   font-weight: 600;
   text-align: center;
-  text-shadow: 0 2px 16px rgba(20, 0, 8, 0.85);
+  text-shadow: 0 2px 16px rgba(0, 0, 0, 0.9);
+  transform: translate(-50%, -50%);
 }
 
 .hero[hidden],
