@@ -8,7 +8,11 @@
   const tg = window.Telegram && window.Telegram.WebApp ? window.Telegram.WebApp : null;
   const reduceMotion = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
   let painting = false;
+  let gifFrames = null;
+  let frameIndex = 0;
+  let frameTimer = 0;
   const frameCanvas = document.createElement("canvas");
+  const sourceCanvas = document.createElement("canvas");
   const keyedCanvas = document.createElement("canvas");
   const backCanvas = document.createElement("canvas");
 
@@ -143,8 +147,32 @@
     return soft;
   }
 
+  function currentFrameReady() {
+    if (gifFrames && gifFrames.frames.length) return true;
+    return !!(heartSrc && heartSrc.naturalWidth);
+  }
+
+  function drawSourceFrame(size) {
+    frameCanvas.width = size;
+    frameCanvas.height = size;
+    const frameCtx = frameCanvas.getContext("2d", { willReadFrequently: true });
+    if (gifFrames && gifFrames.frames.length) {
+      const frame = gifFrames.frames[frameIndex % gifFrames.frames.length];
+      sourceCanvas.width = gifFrames.width;
+      sourceCanvas.height = gifFrames.height;
+      const sourceCtx = sourceCanvas.getContext("2d");
+      const image = sourceCtx.createImageData(gifFrames.width, gifFrames.height);
+      image.data.set(frame.pixels);
+      sourceCtx.putImageData(image, 0, 0);
+      frameCtx.drawImage(sourceCanvas, 0, 0, size, size);
+      return frameCtx;
+    }
+    frameCtx.drawImage(heartSrc, 0, 0, size, size);
+    return frameCtx;
+  }
+
   function paintHeart() {
-    if (!heartCanvas || !heartSrc || !heartSrc.naturalWidth) {
+    if (!heartCanvas || !currentFrameReady()) {
       if (painting) requestAnimationFrame(paintHeart);
       return;
     }
@@ -165,10 +193,7 @@
     const x0 = Math.round((cssW - size) / 2);
     const y0 = Math.round((cssH - size) / 2);
 
-    frameCanvas.width = size;
-    frameCanvas.height = size;
-    const frameCtx = frameCanvas.getContext("2d", { willReadFrequently: true });
-    frameCtx.drawImage(heartSrc, 0, 0, size, size);
+    const frameCtx = drawSourceFrame(size);
     const src = frameCtx.getImageData(0, 0, size, size).data;
     const plate = backgroundPlate(src, size, size);
     const mask = heartMask(src, plate, size, size);
@@ -206,13 +231,38 @@
 
     ctx.drawImage(backCanvas, 0, 0, cssW, cssH);
     ctx.drawImage(keyedCanvas, x0, y0, size, size);
-    if (painting) requestAnimationFrame(paintHeart);
+  }
+
+  function scheduleNextFrame() {
+    if (!painting || !gifFrames || gifFrames.frames.length < 2) return;
+    const frame = gifFrames.frames[frameIndex % gifFrames.frames.length];
+    frameTimer = window.setTimeout(function () {
+      frameIndex = (frameIndex + 1) % gifFrames.frames.length;
+      paintHeart();
+      scheduleNextFrame();
+    }, frame.delay);
   }
 
   function startHeart() {
     if (painting) return;
     painting = true;
     paintHeart();
+    scheduleNextFrame();
+  }
+
+  function loadGifFrames() {
+    if (reduceMotion || gifFrames || typeof decodeLoveGif !== "function") return Promise.resolve();
+    return fetch("/love/love-heart.gif")
+      .then(function (response) {
+        return response.arrayBuffer();
+      })
+      .then(function (buffer) {
+        gifFrames = decodeLoveGif(new Uint8Array(buffer));
+        frameIndex = 0;
+      })
+      .catch(function () {
+        gifFrames = null;
+      });
   }
 
   function showReveal() {
@@ -220,7 +270,7 @@
     statusEl.hidden = true;
     revealEl.hidden = false;
     document.body.classList.add("revealed");
-    startHeart();
+    loadGifFrames().then(startHeart);
   }
 
   if (tg) {
@@ -236,6 +286,8 @@
   window.addEventListener("resize", function () {
     if (painting) paintHeart();
   });
+
+  loadGifFrames();
 
   loveButton.addEventListener("click", function () {
     showReveal();
