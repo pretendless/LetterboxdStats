@@ -5,7 +5,7 @@ This file is for Cursor agents working in this repository. It is not user-facing
 ## @lebxdbot
 
 - Bot: `@lebxdbot`
-- Commands: `/start` and `/stop` for everyone. `/charts` and `/forget` (see **Owner export history (D1)**) and `/logout` (see **Removed sign-in window**) only for owners; they stay out of the public menu and get no reply from other chats
+- Commands: `/start` and `/stop` for everyone. `/charts` and `/forget` (see **Owner export history (D1)**), `/test` (see **Owner export history (D1)**) and `/logout` (see **Removed sign-in window**) only for owners; they stay out of the public menu and get no reply from other chats
 - Webhook: `POST https://t2t-box.prtndz.workers.dev/lebxd`
 - Workflow **Set webhook** registers that URL
 - Workflow **Setup bot** writes the English description (empty-chat card), short description (profile), and `/start` `/stop` menu. It does not set the webhook, the display name, or the Start button. The Start button is Telegram's own control on an empty chat; a tap sends `/start`.
@@ -33,6 +33,7 @@ This file is for Cursor agents working in this repository. It is not user-facing
 - `previous` writes the library as the owner's last `/charts` or full ZIP left it, before this run reads the feed or saves a ZIP. Keep it above every step that writes to D1. The chart step gets the path in `PREVIOUS_LIBRARY_ZIP` and animates from it. `info.json` in the same folder has `as_of`, the UTC time or day of that library: a file, because a step's env is printed in the public log. The variable is empty when there is nothing to compare with: no saved library, not an owner, a failure, or a ZIP that `compare` did not report as `compared` (the first, someone else's, a repeated or an older one). The step sends no messages and has no bot token.
 - `letterboxd.yml` with `source=library` runs `rebuild` instead of `compare`: it writes the saved library as a ZIP in the runner's temp folder, and the chart step reads it from `LIBRARY_ZIP`. The chart scripts do not know the difference. The ZIP has no `profile.csv`, so it can never be compared or saved. Never upload it as an artifact.
 - `/charts` starts that run after the usual wizard questions (`handleChartsCommand`, wizard state `source: "library"`). It is not in the menu, and non-owners get no reply. The Worker cannot see D1, so the job tells an owner with no saved library to send a full ZIP. A ZIP sent during the questions switches to the ZIP flow.
+- `/test` is the same wizard and the same chart and animation path (`handleTestCommand`, `source: "test"`). Animations compare the rebuilt library (saved ZIP plus RSS) with the last full export, not with the library the last `/charts` left. The feed is read for that run and is not stored, so the next `/charts` still uses the previous library of the last chart run. Same owner gate as `/charts`. Not in the menu. The message before the charts is owner-only: `/test` says `Added since the export: N` (N since the ZIP); `/charts` says `Added since the check: N` (N since the previous check).
 - `rebuild` sends one message before the charts: `freshness_message` in `letterboxd_history.py`. More facts about the data, such as a feed check, go into its `facts` and `note` arguments. If only this message fails to send, the charts still run.
 - Diary and review rows of that ZIP follow Letterboxd's own order (`_row_order`). It decides ties such as two ratings of one film on one day.
 - The chart step's log is public too. `publicStderr` in `letterboxd_genres_run.mjs` passes on code locations and error types only; the full error goes to the chat. Never print a title in the chart scripts.
@@ -62,8 +63,8 @@ This file is for Cursor agents working in this repository. It is not user-facing
 
 ## RSS checks
 
-- The feed is read only when an owner sends `/charts`: three steps of `letterboxd.yml` before `rebuild`. The owner decided this, so do not add a schedule. Keep `crons = []` in `worker/wrangler.toml`: a deploy without the key leaves the old trigger on the worker.
-- `targets` reads the username from D1, `fetch` makes the request and parses the XML, `save` writes to D1. `fetch` gets no secret in its environment. All three have `continue-on-error`: whatever happens, the charts use what is saved.
+- The feed is read only when an owner sends `/charts` or `/test`: three steps of `letterboxd.yml` before `rebuild`. The owner decided this, so do not add a schedule. Keep `crons = []` in `worker/wrangler.toml`: a deploy without the key leaves the old trigger on the worker.
+- `targets` reads the username from D1, `fetch` makes the request and parses the XML, `save` writes to D1. `fetch` gets no secret in its environment. All three have `continue-on-error`: whatever happens, the charts use what is saved. `/test` skips `save`: `rebuild` applies that fetch in memory.
 - One request with the User-Agent `LetterboxdStats/1.0 (+repository URL)`. No retry. At most one redirect, only to https on `letterboxd.com`, and then the feed's own links must name the expected username. Never add a proxy, a browser User-Agent or anything else that gets around a refusal.
 - A refusal (any 4xx except 404, 408, 410 and 429, or a Cloudflare challenge with any status) or a missing feed (404, 410) sets `owner_feed.stopped`. Only a new full export starts the checks again: `stopped` counts only while `base_export_id` is the latest export. There is no command or manual reset.
 - HTTP 429 never stops the checks: runners share addresses, and each request is one `/charts` of the owner. A `Retry-After` is saved in `owner_feed.stopped` as `limited <retry_at>`, and no `/charts` of that owner asks before that time, not even after a new export.
@@ -82,7 +83,7 @@ On worker `t2t-box`:
 - `GHTG2TM_DISPATCH_TOKEN`
 - `WEBHOOK_SECRET` — shared by both webhook paths
 - `UPLOADER_SECRET`
-- `LETTERBOXD_OWNER_IDS` — comma-separated numeric Telegram ids of the owners. Enables `/charts`, `/forget` and `/logout`. Empty or missing means nobody. A secret, not a var: this repository is public and a deploy drops vars that are not in `wrangler.toml`. Never commit a real owner id
+- `LETTERBOXD_OWNER_IDS` — comma-separated numeric Telegram ids of the owners. Enables `/charts`, `/test`, `/forget` and `/logout`. Empty or missing means nobody. A secret, not a var: this repository is public and a deploy drops vars that are not in `wrangler.toml`. Never commit a real owner id
 
 Var `LOGIN_CHAT_IDS` = `8502935020,5513343655`.
 

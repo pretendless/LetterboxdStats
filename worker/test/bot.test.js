@@ -295,6 +295,42 @@ test("/charts stays an unknown command for everyone else", async () => {
   assert.doesNotMatch(DESCRIPTION + ABOUT, /\/charts/);
 });
 
+test("/test asks the usual questions and dispatches the saved library", async () => {
+  const env = ownerEnv();
+  const calls = [];
+  const { say, sent } = chat(env, { fetch: githubFetch(calls) });
+  await say("/test@lebxdbot");
+  assert.match(sent[0].text, /How should the charts be built/);
+  assert.match(sent[0].text, /compared with your last export/);
+  assert.doesNotMatch(sent[0].text, /ZIP received/);
+  assert.equal(calls.length, 0);
+
+  await say("default");
+  const [inputs] = dispatches(calls);
+  assert.equal(inputs.source, "test");
+  assert.equal("file_id" in inputs, false);
+  assert.deepEqual([inputs.chat_id, inputs.top_n, inputs.min_rated], ["1001", "20", "4"]);
+  const texts = sent.map((row) => row.text).join("\n");
+  assert.match(texts, /Using your saved library\. Building charts/);
+  assert.doesNotMatch(texts, /ZIP received|github\.com/);
+});
+
+test("/test stays an unknown command for everyone else", async () => {
+  for (const [env, options] of [
+    [ownerEnv(), { id: 7 }],
+    [{ ...ownerEnv(), LETTERBOXD_OWNER_IDS: "" }, {}],
+    [ownerEnv(), { id: -100, type: "group", from: 1001 }],
+    [ownerEnv(), { id: 1002, from: 1001 }],
+  ]) {
+    const calls = [];
+    const { say, sent } = chat(env, { ...options, fetch: githubFetch(calls) });
+    await say("/test");
+    assert.deepEqual([sent, calls, env.BOT_KV.store.size], [[], [], 0]);
+  }
+  assert.deepEqual(BOT_COMMANDS.map(({ command }) => command), ["start", "stop"]);
+  assert.doesNotMatch(DESCRIPTION + ABOUT, /\/test/);
+});
+
 test("inline default button answers the callback before dispatch", async () => {
   const env = envWith();
   const sent = [];

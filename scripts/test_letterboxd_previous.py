@@ -69,12 +69,13 @@ def workflow_steps():
 class Run:
     """One run of the job. before and after: the libraries of the chart step, or None."""
 
-    def __init__(self, db, source=None, chat=ANN, *, skip=(), secrets=SECRETS):
-        """source: the ZIP that was sent, or None for /charts."""
+    def __init__(self, db, source=None, chat=ANN, *, skip=(), secrets=SECRETS, test=False):
+        """source: the ZIP that was sent, or None for /charts. test: /test, the export against RSS."""
         Database.db = db
         self.folder = TMP / f"run-{len(list(TMP.iterdir()))}"
         self.folder.mkdir()
-        self.inputs = {"chat_id": chat, "file_id": "F" if source else "", "source": "zip" if source else "library"}
+        kind = "test" if test else ("zip" if source else "library")
+        self.inputs = {"chat_id": chat, "file_id": "F" if source else "", "source": kind}
         self.secrets, self.outputs, self.results, self.log = secrets, {}, {}, ""
         self.files = {name: self.folder / name for name in ("event.json", "output", "chat")}
         self.files["event.json"].write_text(json.dumps({"inputs": self.inputs}))
@@ -182,16 +183,37 @@ def test_every_case_of_an_owner():
     assert second.before == first.after != second.after and second.as_of == "2026-12-01T09:00:00"
     assert "Only Marked Watched" in names(second.after) - names(second.before)
 
-    # /charts: the feed is saved after the previous library was read.
+    # /test: the export against the feed, and the next /charts still starts from the last run.
     feed(NEW)
+    stored = db.dump()
+    probe = Run(db, test=True)
+    assert probe.before == second.after and probe.as_of == "2026-12-20T09:00:00"
+    assert names(probe.after) - names(probe.before) == {"Secret New Film"}
+    assert any("Added since the export: <b>1</b>" in text for text in probe.chat)
+    assert not any("Added since the check:" in text for text in probe.chat)
+    assert db.dump() == stored
+    again = Run(db, test=True)
+    assert again.before == probe.before and again.after == probe.after and db.dump() == stored
+    assert any("Added since the export: <b>1</b>" in text for text in again.chat)
+
+    # /charts: the feed is saved after the previous library was read.
     third = Run(db)
     assert third.before == second.after and third.as_of == "2026-12-20T09:00:00"
     assert names(third.after) - names(third.before) == {"Secret New Film"}
+    assert any("Added since the check: <b>1</b>" in text for text in third.chat)
+    assert not any("Added since the export:" in text for text in third.chat)
+
+    stored = db.dump()
+    later = Run(db, test=True)
+    assert later.before == second.after and later.after == third.after
+    assert later.as_of == "2026-12-20T09:00:00" and db.dump() == stored
+    assert any("Added since the export: <b>1</b>" in text for text in later.chat)
 
     # Nothing new, then no answer from the feed: both libraries are the same.
     time.sleep(1)  # Checks are timed in whole seconds, and a second one within a second is ignored.
     fourth = Run(db)
     assert fourth.before == fourth.after == third.after
+    assert any("Added since the check: <b>0</b>" in text for text in fourth.chat)
     [checked] = db.con.execute("SELECT checked_at FROM owner_feed").fetchone()
     assert fourth.as_of < checked[:19] and fourth.as_of > third.as_of
     reply(500)

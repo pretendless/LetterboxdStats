@@ -9,10 +9,11 @@ They are separate because the token can also deploy the worker, and only fetch h
 data from outside. They pass files in a folder under RUNNER_TEMP, never an artifact.
 freshness() then tells the owner how it went, in the message before the charts.
 
-The feed is read only when the owner sends /charts. The bot reads only the owner's own
+The feed is read only when the owner sends /charts or /test. The bot reads only the owner's own
 public feed, says who it is, and asks once. A refusal ends the checks until that owner
 sends a new full export. Do not add a schedule, a retry, a proxy, a browser User-Agent
-or anything else that gets around a refusal.
+or anything else that gets around a refusal. /test applies a successful read to this
+run's charts and does not store it.
 
 The run logs are public: print fixed words and HTTP codes only.
 """
@@ -34,7 +35,7 @@ from urllib.parse import urljoin, urlsplit
 
 import letterboxd_history as history
 import letterboxd_rss_store as store
-from letterboxd_rss import MAX_FEED_BYTES, Entry, FeedError, export_moment, parse_feed
+from letterboxd_rss import MAX_FEED_BYTES, Entry, FeedError, apply_feed, export_moment, parse_feed
 
 USER_AGENT = "LetterboxdStats/1.0 (+https://github.com/pretendless/LetterboxdStats)"
 FEED_HOST = "letterboxd.com"
@@ -61,17 +62,33 @@ def _moment(when: datetime) -> str:
     return f"{day}, {when:%H:%M} UTC"
 
 
-def freshness(saved: store.Saved, was_read: bool, now: datetime | None = None) -> str:
-    """The message before the charts of /charts. was_read: the check of this run worked."""
+def rss_only(saved: store.Saved | None) -> set[str]:
+    """Feed entries that are not in the export."""
+    if saved is None:
+        return set()
+    return {id_ for id_, row in saved.sync.rows.items() if not row.zip_key}
+
+
+def freshness(
+    saved: store.Saved, was_read: bool, now: datetime | None = None, *, since_export: bool = False, added: int = 0
+) -> str:
+    """The message before the charts. was_read: the check of this run worked.
+
+    /test: since_export, and N is every feed entry that is not in the ZIP.
+    /charts: N is only what this check added since the previous one.
+    """
     now = now or datetime.now(timezone.utc)
     sync, lines, exported = saved.sync, [], export_moment(saved.exported_at)
     facts = ("Last successful RSS check: <b>none since this export</b>",)
     note = history.STALE_SINCE_EXPORT
     if sync.checked_at and sync.checked_at > exported:
-        added = sum(1 for row in sync.rows.values() if not row.zip_key)
+        if since_export:
+            n, label = len(rss_only(saved)), "Added since the export"
+        else:
+            n, label = added, "Added since the check"
         facts = (
             f"Last successful RSS check: <b>{_moment(sync.checked_at)}</b>",
-            f"Added since the export: <b>{added}</b>",
+            f"{label}: <b>{n}</b>",
         )
         note = (
             "Ratings, likes and films marked watched without a diary entry may be older. "
@@ -236,6 +253,19 @@ def save(db, result: dict) -> bool:
     return bool(saved) and saved.result in (store.SAVED, store.NEW_GAP, store.OLDER)
 
 
+def added_since_check(env) -> int:
+    """What the last /charts save of this run wrote. 0 when this check added nothing."""
+    if not env.get("RUNNER_TEMP"):
+        return 0
+    path = _folder(env) / "added"
+    if not path.is_file():
+        return 0
+    try:
+        return max(0, int(path.read_text(encoding="utf-8")))
+    except ValueError:
+        return 0
+
+
 # --- steps ------------------------------------------------------------------
 
 
@@ -250,6 +280,37 @@ def _folder(env) -> Path:
 def was_read(env) -> bool:
     """For the rebuild step of the same job."""
     return bool(env.get("RUNNER_TEMP")) and (_folder(env) / "read").exists()
+
+
+def apply_unsaved(env, saved: store.Saved) -> tuple[store.Saved, bool]:
+    """/test: put this run's fetch on the library in memory. D1 stays as the last /charts left it."""
+    folder = _folder(env)
+    result_file = folder / "result.json"
+    if not env.get("RUNNER_TEMP") or not result_file.is_file():
+        return saved, was_read(env)
+    try:
+        result = json.loads(result_file.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        shutil.rmtree(folder, ignore_errors=True)
+        return saved, False
+    shutil.rmtree(folder, ignore_errors=True)
+    owner = str(env.get("CHAT_ID") or "").strip()
+    if str(result.get("owner") or "") != owner or result.get("account") != saved.account:
+        return saved, False
+    if result.get("outcome") != READ or not result.get("fresh"):
+        return saved, False
+    entries = [_entry(values) for values in result.get("entries") or []]
+    if not entries:
+        return saved, False
+    now = datetime.fromisoformat(result["fresh"]).replace(microsecond=0)
+    if saved.sync.checked_at and now <= saved.sync.checked_at:
+        folder.mkdir(exist_ok=True)
+        (folder / "read").touch()
+        return saved, True
+    sync = apply_feed(saved.sync, entries, saved.library, saved.exported_at, now)
+    folder.mkdir(exist_ok=True)
+    (folder / "read").touch()
+    return saved._replace(sync=sync), True
 
 
 def run(action: str, env, db=None) -> None:
@@ -268,10 +329,14 @@ def run(action: str, env, db=None) -> None:
         result_file.write_text(json.dumps(result), encoding="utf-8")
     elif action == "save":
         result = json.loads(result_file.read_text(encoding="utf-8"))
+        db = db or history.D1.from_env(env)
+        before = store.load(db, result["owner"]) if result.get("outcome") == READ else None
         shutil.rmtree(folder)  # The chart step needs none of this.
-        if result["owner"] == chosen_owner(env) and save(db or history.D1.from_env(env), result):
+        if result["owner"] == chosen_owner(env) and save(db, result):
             folder.mkdir()
             (folder / "read").touch()
+            after = store.load(db, result["owner"])
+            (folder / "added").write_text(str(len(rss_only(after) - rss_only(before))), encoding="utf-8")
     else:
         raise ValueError("action")
 

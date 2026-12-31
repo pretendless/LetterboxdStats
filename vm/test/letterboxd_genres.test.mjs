@@ -79,6 +79,8 @@ test("await letterboxd encode/decode", () => {
   assert.equal(decodeAwaitLetterboxd('{"kind":"genres","since":"x"}').step, "zip");
   assert.equal(decodeAwaitLetterboxd(""), null);
   assert.equal(decodeAwaitLetterboxd('{"step":"name"}'), null);
+  assert.equal(decodeAwaitLetterboxd(encodeAwaitLetterboxd({ source: "test" })).source, "test");
+  assert.equal(decodeAwaitLetterboxd(encodeAwaitLetterboxd({ source: "library" })).source, "library");
 });
 
 test("watch bounds are month-before-year; one value is the whole interval", () => {
@@ -1050,6 +1052,8 @@ test("pace input is left out for the default, and the workflow has it with the s
   assert.equal(inputs({ pace: 6 }).pace, "6");
   assert.equal(inputs({ pace: "all" }).pace, "all");
   assert.equal(inputs({ pace: "all" }, { source: "library" }).pace, "all");
+  assert.equal(inputs({ pace: "all" }, { source: "test" }).source, "test");
+  assert.equal("file_id" in inputs({ pace: "all" }, { source: "test" }), false);
 
   const workflow = readFileSync(new URL("../../.github/workflows/letterboxd.yml", import.meta.url), "utf8");
   const declared = workflow.slice(workflow.indexOf("    inputs:\n"), workflow.indexOf("\npermissions:"));

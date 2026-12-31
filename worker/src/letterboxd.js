@@ -25,6 +25,7 @@ import {
   isZipDocument,
   LETTERBOXD_WORKFLOW,
   LIBRARY_SOURCE,
+  TEST_SOURCE,
   newLetterboxdJobId,
   normalizeTelegramFileId,
   parseLetterboxdCallback,
@@ -243,11 +244,11 @@ async function openLetterboxdWizard(env, chatId, fileId, { since, source } = {},
 }
 
 /**
- * /charts: the usual questions, then charts from the owner's saved library. The Worker has
- * no database binding, so the job says when nothing is saved.
+ * /charts and /test: the usual questions, then charts from the owner's saved library.
+ * The Worker has no database binding, so the job says when nothing is saved.
  * False means "not handled": everyone else gets what any unknown command gets.
  */
-export async function handleChartsCommand(env, message, deps = {}) {
+async function handleSavedLibraryCommand(env, message, source, deps = {}) {
   const chatId = ownerOfMessage(message, env.LETTERBOXD_OWNER_IDS);
   if (!chatId) return false;
   if (!env.GHLEBXD_DISPATCH_TOKEN) {
@@ -255,8 +256,17 @@ export async function handleChartsCommand(env, message, deps = {}) {
     return true;
   }
   const now = typeof deps.now === "function" ? deps.now() : new Date();
-  await openLetterboxdWizard(env, chatId, "", { since: now.toISOString(), source: LIBRARY_SOURCE }, deps);
+  await openLetterboxdWizard(env, chatId, "", { since: now.toISOString(), source }, deps);
   return true;
+}
+
+export async function handleChartsCommand(env, message, deps = {}) {
+  return handleSavedLibraryCommand(env, message, LIBRARY_SOURCE, deps);
+}
+
+/** /test: same charts as /charts, compared with the last full export. */
+export async function handleTestCommand(env, message, deps = {}) {
+  return handleSavedLibraryCommand(env, message, TEST_SOURCE, deps);
 }
 
 export async function handleLetterboxdDocument(env, message, deps = {}) {

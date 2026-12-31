@@ -233,12 +233,13 @@ test("letterboxd.yml gives the Cloudflare token to owner steps and the film cach
   assert.match(previous, /run: node scripts\/letterboxd_history\.mjs previous\n/);
   assert.doesNotMatch(previous, /LEBXDBOT_TOKEN/);
   // The check comes first, for /charts only, and cannot stop the charts.
-  assert.match(find, /^ +if: steps\.owner\.outputs\.owner == 'true' && inputs\.source == 'library'$/m);
+  assert.match(find, /^ +if: steps\.owner\.outputs\.owner == 'true' && \(inputs\.source == 'library' \|\| inputs\.source == 'test'\)$/m);
   for (const body of [find, save]) assert.match(body, /^ +continue-on-error: true$/m);
-  assert.match(compare, /^ +if: steps\.owner\.outputs\.owner == 'true' && inputs\.source != 'library'$/m);
+  assert.match(save, /^ +if: steps\.feed\.outcome == 'success' && inputs\.source == 'library'$/m);
+  assert.match(compare, /^ +if: steps\.owner\.outputs\.owner == 'true' && inputs\.source != 'library' && inputs\.source != 'test'$/m);
   assert.match(compare, /^ +continue-on-error: true$/m);
   assert.match(compare, /run: node scripts\/letterboxd_history\.mjs compare\n/);
-  assert.match(rebuild, /^ +if: steps\.owner\.outputs\.owner == 'true' && inputs\.source == 'library'$/m);
+  assert.match(rebuild, /^ +if: steps\.owner\.outputs\.owner == 'true' && \(inputs\.source == 'library' \|\| inputs\.source == 'test'\)$/m);
   assert.doesNotMatch(rebuild, /continue-on-error/);
   assert.match(rebuild, /run: node scripts\/letterboxd_history\.mjs rebuild\n/);
 

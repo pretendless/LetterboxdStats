@@ -106,8 +106,8 @@ def check(db, owner=ANN, now=None):
     return log + more + last, read
 
 
-def text_of(db, read=True, now=None, owner=ANN):
-    return p.freshness(s.load(db, owner), read, now)
+def text_of(db, read=True, now=None, owner=ANN, *, added=0, since_export=False):
+    return p.freshness(s.load(db, owner), read, now, since_export=since_export, added=added)
 
 
 def start():
@@ -272,11 +272,11 @@ def test_new_entries():
     assert [row["Name"] for row in files["diary.csv"]] == ["Alpha", "Beta"]
     assert files["reviews.csv"][0]["Review"] == "Private words." and files["likes/films.csv"][0]["Name"] == "Beta"
     now = s.load(db, ANN).sync.checked_at
-    text = text_of(db)
+    text = text_of(db, added=1)
     assert text == (
         "<b>Saved library</b>\n"
         f"Full export: <b>20 December 2026</b>. Last successful RSS check: <b>{now.day} {now:%B %Y, %H:%M} UTC</b>. "
-        "Added since the export: <b>1</b>.\n"
+        "Added since the check: <b>1</b>.\n"
         "Ratings, likes and films marked watched without a diary entry may be older. "
         "To refresh them, send /start, then the full Letterboxd export ZIP."
     ), text
@@ -304,7 +304,8 @@ def test_every_failure_is_said_at_once():
         text = text_of(db, read=False, now=at(24))
         assert NOT_READ + "Send /charts later to try again." in text
         assert f"Last successful RSS check: <b>22 December 2026, {at(22):%H:%M} UTC</b>." in text
-        assert "Added since the export: <b>1</b>" in text
+        assert "Added since the check: <b>0</b>" in text
+        assert "Added since the export:" not in text
     db = start()
     reply(503)
     check(db)
@@ -548,10 +549,11 @@ def test_steps_from_start_to_end():
     assert step("run", "fetch", event, secrets=False)[1] == ["read (ok)"]
     assert step("run", "save", event) == (True, ["saved"])
     left = TMP / "run" / "letterboxd-feed"
-    assert [path.name for path in left.iterdir()] == ["read"] and not (left / "read").read_text()
+    assert sorted(path.name for path in left.iterdir()) == ["added", "read"]
+    assert (left / "added").read_text() == "1" and not (left / "read").read_text()
     assert step("run", "rebuild", event) == (True, ["rebuilt"])
     text = json.loads((TMP / "run" / "m.json").read_text())["messages"][0]
-    assert "Added since the export: <b>1</b>" in text and NOT_READ not in text
+    assert "Added since the check: <b>1</b>" in text and "Added since the export:" not in text and NOT_READ not in text
     # A failed check of the next run says so, and leaves no file behind.
     reply(500)
     step("bad", "targets", event)
