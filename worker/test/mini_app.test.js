@@ -234,10 +234,14 @@ test("love page keeps the emblem, a script Love button, and the user heart anima
   const still = readFileSync(join(ROOT, "public", "love", "love-heart.jpg"));
   const scriptFont = readFileSync(join(ROOT, "public", "love", "fonts", "great-vibes-love.woff"));
   const word = readFileSync(join(ROOT, "public", "love", "letterboxd-lockup.svg"), "utf8");
+  const photo = readFileSync(join(ROOT, "public", "love", "truffaut-bg.jpg"));
 
   assert.match(html, /lang="en"/);
   assert.match(html, /alt="Letterboxd"/);
   assert.match(html, /\/love\/letterboxd-lockup\.svg/);
+  assert.match(html, /\/love\/truffaut-bg\.jpg/);
+  assert.match(html, /class="hero-photo"/);
+  assert.match(html, /class="love-heart"/);
   assert.match(html, /id="love"/);
   assert.match(html, /class="love-word">Love</);
   assert.match(html, /aria-label="Love"/);
@@ -278,10 +282,14 @@ test("love page keeps the emblem, a script Love button, and the user heart anima
   assert.doesNotMatch(css, /object-fit:\s*cover/);
   assert.match(css, /Great Vibes/);
   assert.match(css, /\/love\/fonts\/great-vibes-love\.woff/);
-  assert.match(css, /245 \/ 449/);
-  assert.match(css, /58 \/ 449/);
-  assert.match(css, /18 \/ 449/);
+  assert.match(css, /hero-photo/);
+  assert.match(css, /love-heart/);
+  assert.match(css, /width: 168px/);
+  assert.match(css, /height: 154px/);
   assert.equal(heart.subarray(0, 6).toString("ascii"), "GIF89a");
+  assert.equal(photo[0], 0xff);
+  assert.equal(photo[1], 0xd8);
+  assert.ok(photo.length > 1000);
   assert.ok(heart.length > 1000);
   assert.equal(still[0], 0xff);
   assert.equal(still[1], 0xd8);
