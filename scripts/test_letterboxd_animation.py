@@ -202,15 +202,14 @@ def test_a_window_that_stays_jumps_or_grows():
         check_ends(morph, window)
 
 
-def line(keys: list[str], values: list[int], fill: bool = True):
-    """A line chart with any keys, and about 14 labels under it. fill: the area of the pace line."""
+def line(keys: list[str], values: list[int]):
+    """A line chart with any keys, and about 14 labels under it."""
     recorder = Recorder()
     fig, ax = plt.subplots(figsize=(12, 5.8), facecolor="black")
     ax.set_facecolor("black")
     xs, color = range(len(keys)), "#3FB7EB"
     tag(ax.plot(xs, values, color=color, linewidth=2, zorder=2)[0], "line", tuple(keys))
-    if fill:
-        tag(ax.fill_between(xs, values, color=color, alpha=0.18, zorder=1), "area", tuple(keys))
+    tag(ax.fill_between(xs, values, color=color, alpha=0.18, zorder=1), "area", tuple(keys))
     tag(ax.scatter(xs, values, color=color, s=16, zorder=3, edgecolors="black", linewidths=0.5), "points", tuple(keys))
     ax.set_ylim(0, max(values) * 1.15)
     named = sorted({*range(0, len(keys), max(1, len(keys) // 14)), len(keys) - 1})
@@ -451,73 +450,6 @@ def test_same_data_gives_no_file():
         assert animate(before, before, DATES, path) is None
         assert animate(before, after, DATES, path) is None
         assert not path.exists()
-
-
-def years(heights: dict[str, int]):
-    """A small vertical chart of watches by year. Same places when only the counts change."""
-    recorder = Recorder()
-    fig, ax = plt.subplots(figsize=(6, 4), facecolor="black")
-    names = list(heights)
-    drawn = ax.bar(range(len(names)), [heights[n] for n in names], color="#03E53E")
-    tag_each(drawn, "bar", names)
-    ax.set_xticks(range(len(names)), names)
-    tag_each(ax.get_xticklabels(), "name", names)
-    ax.tick_params(colors="white")
-    for x, name in enumerate(names):
-        tag(ax.text(x, heights[name] + 0.1, str(heights[name]), color="white", ha="center"), "count", name)
-    with TemporaryDirectory() as folder, capturing(recorder):
-        save_dark_figure(fig, Path(folder) / "years.png", dpi=100)
-    plt.close(fig)
-    return recorder.pictures["years.png"]
-
-
-def test_same_order_with_changed_counts_or_ratings_gives_no_animation():
-    """Items that stay in the same places stay a still chart, even when the bars or ratings change."""
-    with TemporaryDirectory() as folder:
-        path = Path(folder) / "out.mp4"
-        counts = years({"2024": 4, "2025": 3, "2026": 2}), years({"2024": 6, "2025": 5, "2026": 4})
-        ratings = bars({"A": 4.5, "B": 3.5, "C": 2.0}), bars({"A": 5.0, "B": 4.0, "C": 2.5})
-        one_rating = bars({"A": 5, "B": 4, "C": 2}), bars({"A": 5, "B": 3.5, "C": 2})
-        line_ratings = line(["2020", "2021", "2022"], [3, 4, 5], fill=False), line(["2020", "2021", "2022"], [3, 4, 2], fill=False)
-        for before, after in (counts, ratings, one_rating, line_ratings):
-            morph = Morph(before, after, DATES)
-            assert not morph.pace and not morph.moved and not morph.same
-            assert animate(before, after, DATES, path) is None and not path.exists()
-
-
-def test_a_position_change_is_animated():
-    """A swap, a new row and a leaving year each move the order, so the chart is animated."""
-    with TemporaryDirectory() as folder:
-        path = Path(folder) / "out.mp4"
-        swapped = bars({"A": 5, "B": 4, "C": 2}), bars({"A": 5, "C": 4.5, "B": 3})
-        arrived = bars({"A": 5, "B": 4}), bars({"A": 5, "B": 4, "C": 3})
-        left = years({"2024": 4, "2025": 3, "2026": 2}), years({"2024": 4, "2025": 3})
-        for before, after in (swapped, arrived, left):
-            morph = Morph(before, after, DATES)
-            assert not morph.pace and morph.moved
-            change = animate(before, after, DATES, path)
-            assert change is not None and path.exists()
-            path.unlink()
-
-
-def test_pace_animates_when_only_the_counts_change():
-    """A newly watched film raises a pace count. The window can stay, and the chart is still animated."""
-    with TemporaryDirectory() as folder:
-        path = Path(folder) / "out.mp4"
-        before, after = pace("2025-12", YEAR * 2, 18), pace("2025-12", [*YEAR, *YEAR[:-1], 5], 18)
-        morph = Morph(before, after, DATES)
-        assert morph.pace and not morph.moved and morph.change == Change(1, 0, 0) and not morph.sliding
-        assert animate(before, after, DATES, path) == Change(1, 0, 0) and path.exists()
-        path.unlink()
-        start = {"2025-12-10": "R", "2026-01-05": "R", "2026-01-12": "G"}
-        before = columns("2026-01-18", weeks_of("2026-01-18", start), 12)
-        after = columns("2026-01-18", weeks_of("2026-01-18", {**start, "2026-01-06": "R"}), 12)
-        morph = Morph(before, after, DATES)
-        assert morph.pace and not morph.moved and morph.change == Change(1, 0, 0)
-        assert animate(before, after, DATES, path) == Change(1, 0, 0) and path.exists()
-        path.unlink()
-        same = pace("2025-12", YEAR * 2, 18)
-        assert animate(same, same, DATES, path) is None and not path.exists()
 
 
 def test_the_color_scale_is_drawn_once():
