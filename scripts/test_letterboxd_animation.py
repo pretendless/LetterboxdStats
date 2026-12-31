@@ -6,6 +6,7 @@ Synthetic libraries and a fake TMDB, as in test_letterboxd_library.py. Needs ffm
 
 from __future__ import annotations
 
+import json
 import os
 import pickle
 import subprocess
@@ -354,6 +355,47 @@ def test_a_group_joins_and_another_leaves_the_columns():
     # The caption counts these two, not the days where Green only became Other.
     assert morph.change == Change(2, 0, 0) and len(morph.changed) > 2 and not morph.same
     check_ends(morph, "groups")
+
+
+def plain_change(change: Change) -> None:
+    """json.dumps of the clip counts fails on a NumPy integer."""
+    assert type(change.changed) is int and type(change.new) is int and type(change.gone) is int
+    json.dumps({"changed": change.changed, "new": change.new, "gone": change.gone})
+
+
+def weeks_of(last: str, films: dict[str, str]) -> list[str]:
+    """Daily group letters from 2025-12-10 through last, so a Pace of 12 months is shown by week."""
+    days = pd.date_range("2025-12-10", last)
+    return [films.get(f"{day:%Y-%m-%d}", "") for day in days]
+
+
+def test_a_new_film_in_a_week_that_already_has_one():
+    """A second film in an existing week raises that column. New films in the job tests always opened a new week."""
+    start = {"2025-12-10": "R", "2026-01-05": "R", "2026-01-12": "G"}
+    before = columns("2026-01-18", weeks_of("2026-01-18", start), 12)
+    after = columns("2026-01-18", weeks_of("2026-01-18", {**start, "2026-01-06": "B"}), 12)
+    morph = Morph(before, after, DATES)
+    assert morph.comparable and not morph.sliding
+    assert morph.change == Change(1, 0, 0) and (0, "2026-01-05") in morph.changed
+    plain_change(morph.change)
+
+
+def test_a_rating_added_to_an_existing_entry():
+    """The week keeps its height. The column moves from Unrated to the rating and is not counted."""
+    def drawn(middle):
+        recorder = Recorder()
+        diary = pd.DataFrame({
+            "Watched Date": pd.to_datetime(["2025-12-10", "2026-01-05", "2026-01-12"]),
+            "Rating": [4, middle, 4],
+        })
+        with TemporaryDirectory() as folder, capturing(recorder):
+            assert chart_viewing_pace_by_rating(diary, Path(folder) / "pace.png", months=12)
+        return recorder.pictures["pace.png"]
+
+    morph = Morph(drawn(None), drawn(3.5), DATES)
+    assert morph.comparable and not morph.sliding
+    assert morph.change == Change(0, 0, 0) and (0, "2026-01-05") in morph.changed and not morph.same
+    plain_change(morph.change)
 
 
 def test_the_rating_legend_stays_when_a_rating_comes_or_goes():

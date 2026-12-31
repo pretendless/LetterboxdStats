@@ -108,8 +108,14 @@ def make(before: str, after: str, out: str, seconds: float, shown: tuple[str, st
         try:
             for _ in jobs:
                 name, clip = results.next(timeout=max(0.01, deadline - time.monotonic()))
-                if clip:
-                    clips[name] = clip
+                if not clip:
+                    continue
+                try:
+                    json.dumps(clip)
+                except Exception as err:  # noqa: BLE001 - this chart is sent as a picture
+                    note(err)
+                    continue
+                clips[name] = clip
         except PoolTimeout:
             late = True
     return {"clips": clips, "late": late}

@@ -386,7 +386,8 @@ class Morph:
             keys = [set(side.steps.get(tag, ())) for side in (self.a, self.b)]
             self.runs[tag] = sorted(keys[0] | keys[1]), keys[0] & keys[1]
         # A group that joins a top 10 recolors old columns. The count is of columns with another total.
-        self.change.changed -= sum(self.stacked_over_time(row[0]) and self.total(self.a, row) == self.total(self.b, row) for row in self.changed)
+        same_total = sum(self.stacked_over_time(row[0]) and self.total(self.a, row) == self.total(self.b, row) for row in self.changed)
+        self.change.changed = int(self.change.changed - same_total)
         self.comparable = all(self.same_step(tag) for tag in self.runs)
         self.apart = {tag[0] for tag, (_, shared) in self.runs.items() if not shared}
         self.sliding = {tag[0] for tag, (keys, shared) in self.runs.items() if shared and self.slides(tag, keys, shared)}
