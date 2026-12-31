@@ -206,6 +206,12 @@ test("static shell is English, with the emblem, a stats button, and a settings g
   assert.match(js, /\/lebxd\/app\/start/);
   assert.match(js, /\/lebxd\/app\/zip/);
   assert.match(js, /\/lebxd\/app\/state/);
+  assert.match(js, /chartEntries/);
+  assert.match(js, /scrollIntoView/);
+  assert.match(js, /IntersectionObserver/);
+  assert.match(js, /video\.play/);
+  assert.match(js, /still chart is shown/);
+  assert.match(html, /id="charts-note"/);
   assert.match(js, /\/lebxd\/app\/prefs/);
   assert.match(js, /tg\.initData/);
   assert.match(html, /id="settings-panel"/);
@@ -516,6 +522,7 @@ test("opening the app restores a running generation and the last completed chart
   assert.equal(payload.building.jobId, "lb-building");
   assert.equal(payload.last.jobId, "lb-done");
   assert.equal(payload.last.files[0].name, "views_by_year.png");
+  assert.equal(payload.last.animationReason, "");
 
   const other = signInitData(inventedFields({
     user: JSON.stringify({ id: 434343, first_name: "Bea", username: "bea_invented" }),
@@ -634,6 +641,32 @@ test("settings load defaults, save per user, and the next STATS run uses them", 
   assert.equal(dispatches[0].body.inputs.date_from, "2021-01-01");
   assert.equal(dispatches[0].body.inputs.date_to, "2022-06-30");
   assert.equal(dispatches[0].body.inputs.include_undated, "true");
+});
+
+test("an owner with a saved library starts the library chart path", async () => {
+  const env = envWith({ LETTERBOXD_OWNER_IDS: "424242" });
+  const initData = signInitData(inventedFields());
+  await env.BOT_KV.put("lebxd:library:424242", "1");
+  const dispatches = [];
+  const started = await handle(
+    new Request("https://t2t-box.example/lebxd/app/start", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ initData }),
+    }),
+    env,
+    {
+      now: () => new Date(NOW_MS),
+      fetch: async (url, init) => {
+        dispatches.push({ url: String(url), body: init && init.body ? JSON.parse(init.body) : null });
+        if (String(url).includes("/dispatches")) return new Response(null, { status: 204 });
+        return Response.json({ workflow_runs: [] });
+      },
+    },
+  );
+  assert.equal(started.status, 200);
+  assert.equal(dispatches[0].body.inputs.source, "library");
+  assert.equal(dispatches[0].body.inputs.file_id, undefined);
 });
 
 test("existing webhook and health routes stay in place", async () => {

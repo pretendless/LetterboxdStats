@@ -191,6 +191,14 @@ body {
   display: none;
 }
 
+.charts-note {
+  margin: 0 calc(16px + var(--safe-right)) 12px calc(16px + var(--safe-left));
+  color: var(--muted);
+  font-size: 0.9rem;
+  line-height: 1.4;
+  text-align: center;
+}
+
 .charts {
   min-height: 70vh;
   padding: 0 calc(16px + var(--safe-right)) 24px calc(16px + var(--safe-left));
@@ -198,6 +206,8 @@ body {
 
 .charts figure {
   margin: 0 0 16px;
+  content-visibility: auto;
+  contain-intrinsic-size: auto 280px;
 }
 
 .charts img,
@@ -206,6 +216,13 @@ body {
   width: 100%;
   height: auto;
   background: #111;
+}
+
+.charts .chart-note {
+  margin: 8px 0 0;
+  color: var(--muted);
+  font-size: 0.85rem;
+  line-height: 1.35;
 }
 
 .settings {

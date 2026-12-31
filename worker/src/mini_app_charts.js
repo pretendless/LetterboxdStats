@@ -268,6 +268,7 @@ function runView(jobId, run) {
     needZip: Boolean(run.needZip),
     error: run.error || "",
     files: Array.isArray(run.files) ? run.files : [],
+    animationReason: typeof run.animationReason === "string" ? run.animationReason : "",
   };
 }
 
@@ -317,6 +318,7 @@ async function handleRun(request, env, deps) {
     needZip: Boolean(run.needZip),
     error: run.error || "",
     files: Array.isArray(run.files) ? run.files : [],
+    animationReason: typeof run.animationReason === "string" ? run.animationReason : "",
   });
 }
 
