@@ -1,6 +1,6 @@
 // GitHub Actions: download Letterboxd ZIP, rich HTML report + photos, then TMDB genres.
 import { spawnSync } from "node:child_process";
-import { mkdirSync, readFileSync, writeFileSync, existsSync, readdirSync } from "node:fs";
+import { copyFileSync, mkdirSync, readFileSync, writeFileSync, existsSync, readdirSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { tmpdir } from "node:os";
@@ -772,57 +772,88 @@ function runPython(args, workdir) {
   };
 }
 
+/** Charts of an app run stay on disk. A later step uploads them. Nothing goes to the chat. */
+export function appChartsDir(env = process.env) {
+  const root = String(env.RUNNER_TEMP || tmpdir()).trim() || tmpdir();
+  return join(root, "letterboxd-app-charts");
+}
+
+function keepAppChart(appDir, workdir, name, clip) {
+  const files = [];
+  if (clip && clip.path && existsSync(clip.path)) {
+    const video = name.replace(/\.png$/, ".mp4");
+    copyFileSync(clip.path, join(appDir, video));
+    files.push({ name: video, kind: "video" });
+  }
+  copyFileSync(join(workdir, name), join(appDir, name));
+  files.push({ name, kind: "image" });
+  return files;
+}
+
+function writeAppManifest(appDir, files) {
+  writeFileSync(join(appDir, "manifest.json"), JSON.stringify({ files }));
+}
+
 export async function main() {
   const token = env("LEBXDBOT_TOKEN");
   const chatId = env("CHAT_ID") || env("INPUT_CHAT_ID");
   const fileId = env("FILE_ID") || env("INPUT_FILE_ID");
   // An owner's saved library, written by the rebuild step of letterboxd.yml.
+  // An app ZIP is fetched by an earlier step and passed the same way.
   const libraryZip = env("LIBRARY_ZIP");
   const jobId = env("JOB_ID") || env("INPUT_JOB_ID") || "lb";
   const bearer = env("TMDB_BEARER_TOKEN");
+  const app = env("LETTERBOXD_APP") === "true";
+  const appDir = app ? appChartsDir() : "";
 
-  if (!token) throw new Error("LEBXDBOT_TOKEN missing");
+  if (!app && !token) throw new Error("LEBXDBOT_TOKEN missing");
   if (!chatId) throw new Error("CHAT_ID missing");
   if (!fileId && !libraryZip) throw new Error("FILE_ID missing");
   if (!bearer) {
-    await sendTelegramText(
-      token,
-      chatId,
-      "TMDB_BEARER_TOKEN is not set. Add a Read Access Token as a GitHub Actions secret (not an API Key).",
-    );
+    if (!app) {
+      await sendTelegramText(
+        token,
+        chatId,
+        "TMDB_BEARER_TOKEN is not set. Add a Read Access Token as a GitHub Actions secret (not an API Key).",
+      );
+    }
     throw new Error("TMDB_BEARER_TOKEN missing");
   }
 
   const workdir = join(tmpdir(), `letterboxd-${jobId}`);
   mkdirSync(workdir, { recursive: true });
+  if (app) mkdirSync(appDir, { recursive: true });
   const zipPath = libraryZip || join(workdir, "export.zip");
 
   try {
     if (!libraryZip) await downloadTelegramFile(token, fileId, zipPath);
   } catch (err) {
     const msg = `Could not download the ZIP from Telegram: ${err && err.message ? err.message : err}`;
-    await sendTelegramText(token, chatId, msg);
+    if (!app) await sendTelegramText(token, chatId, msg);
     throw err;
   }
 
   // Null for everyone but an owner whose library was saved before.
+  // An app ZIP is a sent export, even though the chart step reads it as a local file.
   const animations = startAnimations({
     before: env("PREVIOUS_LIBRARY_ZIP"),
     after: zipPath,
-    saved: Boolean(libraryZip),
+    saved: Boolean(libraryZip) && env("LETTERBOXD_APP_ZIP") !== "1",
     workdir,
     setting: env("LETTERBOXD_ANIMATIONS"),
   });
   flood.wait = Boolean(animations);
   try {
-    await sendCharts(token, chatId, zipPath, workdir, animations);
+    await sendCharts(token, chatId, zipPath, workdir, animations, appDir);
   } finally {
     endAnimations(animations);
   }
 }
 
-async function sendCharts(token, chatId, zipPath, workdir, animations) {
+async function sendCharts(token, chatId, zipPath, workdir, animations, appDir = "") {
   const since = animations ? animations.dates[0] : "";
+  const app = Boolean(appDir);
+  const kept = [];
 
   // 1) Light charts first (no TMDB) — summary + photos.
   const calendar = runPython(chartCommand(animations, CALENDAR_SCRIPT, zipPath), workdir);
@@ -833,16 +864,21 @@ async function sendCharts(token, chatId, zipPath, workdir, animations) {
     const mapped =
       mapScriptError(calendar.stderr, calendar.stdout, calendar.status) ||
       "Calendar charts were not created. Check diary.csv.";
-    await sendTelegramText(token, chatId, mapped);
+    if (!app) await sendTelegramText(token, chatId, mapped);
     throw new Error("calendar charts were not created");
   }
 
   const diarySummary = readJsonFile(join(workdir, "diary_summary.json"));
   const captions = { ...calendarCaptions(diarySummary || {}), ...GENRE_CAPTIONS };
-  await sendTelegramHtml(token, chatId, buildCalendarReportHtml(diarySummary || {}));
+  if (!app) await sendTelegramHtml(token, chatId, buildCalendarReportHtml(diarySummary || {}));
   const calendarClips = makeAnimations(animations, CALENDAR_SCRIPT, workdir);
-  await sendCaptionedPhotos(token, chatId, workdir, calendarPngs, captions, calendarClips, since);
-  await sendTelegramText(token, chatId, calendarReadyText());
+  if (app) {
+    for (const name of calendarPngs) kept.push(...keepAppChart(appDir, workdir, name, calendarClips[name]));
+    writeAppManifest(appDir, kept);
+  } else {
+    await sendCaptionedPhotos(token, chatId, workdir, calendarPngs, captions, calendarClips, since);
+    await sendTelegramText(token, chatId, calendarReadyText());
+  }
 
   // 2) Slow TMDB genre enrichment — script edits one progress message, then genre report + PNGs.
   const genres = runPython(chartCommand(animations, GENRE_SCRIPT, zipPath), workdir);
@@ -853,7 +889,7 @@ async function sendCharts(token, chatId, zipPath, workdir, animations) {
     const mapped =
       mapScriptError(genres.stderr, genres.stdout, genres.status) ||
       "Genre charts were not created. Check TMDB_BEARER_TOKEN and diary.csv.";
-    await sendTelegramText(token, chatId, mapped);
+    if (!app) await sendTelegramText(token, chatId, mapped);
     throw new Error("genre charts were not created");
   }
 
@@ -863,45 +899,54 @@ async function sendCharts(token, chatId, zipPath, workdir, animations) {
 
   // TMDB work is done — send once each; mid-batch failures continue (no retries).
   const batchFailures = [];
-  for (let i = 0; i < tmdbMessages.length; i++) {
-    const label = `genre HTML part ${i + 1}/${tmdbMessages.length}`;
-    try {
-      const ok = await sendTelegramHtml(token, chatId, tmdbMessages[i], label);
-      if (!ok) {
-        batchFailures.push(`${label} rejected by Telegram`);
-        console.error(`[letterboxd] CONTINUE after fail: ${label} HTTP reject`);
+  if (!app) {
+    for (let i = 0; i < tmdbMessages.length; i++) {
+      const label = `genre HTML part ${i + 1}/${tmdbMessages.length}`;
+      try {
+        const ok = await sendTelegramHtml(token, chatId, tmdbMessages[i], label);
+        if (!ok) {
+          batchFailures.push(`${label} rejected by Telegram`);
+          console.error(`[letterboxd] CONTINUE after fail: ${label} HTTP reject`);
+        }
+      } catch (err) {
+        const detail = err && err.message ? err.message : String(err);
+        batchFailures.push(`${label}: ${detail}`);
+        console.error(`[letterboxd] CONTINUE after fail: ${label}: ${detail}`);
       }
-    } catch (err) {
-      const detail = err && err.message ? err.message : String(err);
-      batchFailures.push(`${label}: ${detail}`);
-      console.error(`[letterboxd] CONTINUE after fail: ${label}: ${detail}`);
     }
   }
   Object.assign(captions, genreSummary && genreSummary.pace_titles);
   const genreClips = makeAnimations(animations, GENRE_SCRIPT, workdir);
-  const photoResult = await sendCaptionedPhotos(token, chatId, workdir, genrePngs, captions, genreClips, since);
-  if (photoResult.failed.length) {
-    batchFailures.push(...photoResult.failed);
-    console.error(
-      `[letterboxd] genre PNGs sent ${photoResult.sent}/${photoResult.total}; failed: ${photoResult.failed.join("; ")}`,
-    );
+  if (app) {
+    for (const name of genrePngs) kept.push(...keepAppChart(appDir, workdir, name, genreClips[name]));
+    writeAppManifest(appDir, kept);
+  } else {
+    const photoResult = await sendCaptionedPhotos(token, chatId, workdir, genrePngs, captions, genreClips, since);
+    if (photoResult.failed.length) {
+      batchFailures.push(...photoResult.failed);
+      console.error(
+        `[letterboxd] genre PNGs sent ${photoResult.sent}/${photoResult.total}; failed: ${photoResult.failed.join("; ")}`,
+      );
+    }
   }
 
   // Search-keyword film lists after every chart PNG (skip when none were requested).
   const searchPayload = readJsonFile(join(workdir, "search_keyword_lists.json"));
   const searchMessages = buildAllSearchKeywordMessages(searchPayload || {});
-  for (let i = 0; i < searchMessages.length; i++) {
-    const label = `search keyword HTML ${i + 1}/${searchMessages.length}`;
-    try {
-      const ok = await sendTelegramHtml(token, chatId, searchMessages[i], label);
-      if (!ok) {
-        batchFailures.push(`${label} rejected by Telegram`);
-        console.error(`[letterboxd] CONTINUE after fail: ${label} HTTP reject`);
+  if (!app) {
+    for (let i = 0; i < searchMessages.length; i++) {
+      const label = `search keyword HTML ${i + 1}/${searchMessages.length}`;
+      try {
+        const ok = await sendTelegramHtml(token, chatId, searchMessages[i], label);
+        if (!ok) {
+          batchFailures.push(`${label} rejected by Telegram`);
+          console.error(`[letterboxd] CONTINUE after fail: ${label} HTTP reject`);
+        }
+      } catch (err) {
+        const detail = err && err.message ? err.message : String(err);
+        batchFailures.push(`${label}: ${detail}`);
+        console.error(`[letterboxd] CONTINUE after fail: ${label}: ${detail}`);
       }
-    } catch (err) {
-      const detail = err && err.message ? err.message : String(err);
-      batchFailures.push(`${label}: ${detail}`);
-      console.error(`[letterboxd] CONTINUE after fail: ${label}: ${detail}`);
     }
   }
 

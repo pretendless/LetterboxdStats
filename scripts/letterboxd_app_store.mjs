@@ -1,0 +1,182 @@
+// App ZIP and chart files in BOT_KV. The chart step never runs this file and never
+// sees CLOUDFLARE_API_TOKEN. Logs are fixed words only: no ids, titles, or key names.
+import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { appChartsDir } from "./letterboxd_genres_run.mjs";
+
+const NAMESPACE = "69c9d9f3572a48469a312e5914e8a233";
+const MEDIA_NAME = /^[a-z0-9_]+\.(png|mp4)$/;
+const MAX_BYTES = 24 * 1024 * 1024;
+
+function eventInputs(env) {
+  const event = env.GITHUB_EVENT_PATH ? JSON.parse(readFileSync(env.GITHUB_EVENT_PATH, "utf8")) : {};
+  return { jobId: String((event.inputs && event.inputs.job_id) || "").trim() };
+}
+
+function kvUrl(env, key) {
+  const account = String(env.CLOUDFLARE_ACCOUNT_ID || "").trim();
+  return `https://api.cloudflare.com/client/v4/accounts/${account}/storage/kv/namespaces/${NAMESPACE}/values/${encodeURIComponent(key)}`;
+}
+
+async function kvGet(env, key, asBuffer = false) {
+  const token = String(env.CLOUDFLARE_API_TOKEN || "").trim();
+  if (!token || !env.CLOUDFLARE_ACCOUNT_ID) return null;
+  const res = await fetch(kvUrl(env, key), { headers: { authorization: `Bearer ${token}` } });
+  if (res.status === 404) return null;
+  if (!res.ok) throw new Error("kv");
+  return asBuffer ? Buffer.from(await res.arrayBuffer()) : await res.text();
+}
+
+async function kvPut(env, key, value, type = "text/plain") {
+  const token = String(env.CLOUDFLARE_API_TOKEN || "").trim();
+  if (!token || !env.CLOUDFLARE_ACCOUNT_ID) throw new Error("kv");
+  const res = await fetch(kvUrl(env, key), {
+    method: "PUT",
+    headers: { authorization: `Bearer ${token}`, "content-type": type },
+    body: value,
+  });
+  if (!res.ok) throw new Error("kv");
+}
+
+function readRun(raw) {
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object" || parsed.delivery !== "app") return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+async function writeRun(env, jobId, run) {
+  await kvPut(env, `lebxd:run:${jobId}`, JSON.stringify(run), "application/json");
+}
+
+function zipPath(env) {
+  const root = String(env.RUNNER_TEMP || tmpdir()).trim() || tmpdir();
+  const dir = join(root, "letterboxd-app-zip");
+  mkdirSync(dir, { recursive: true });
+  return join(dir, "export.zip");
+}
+
+/** Fetch the app ZIP when this job is an app run. Chat runs leave no output. */
+export async function prepare(env = process.env) {
+  const { jobId } = eventInputs(env);
+  if (!jobId) return true;
+  let run;
+  try {
+    run = readRun(await kvGet(env, `lebxd:run:${jobId}`));
+  } catch {
+    console.error("app store: could not read the run");
+    return true;
+  }
+  if (!run) return true;
+  if (env.GITHUB_OUTPUT) appendFileSync(env.GITHUB_OUTPUT, "app=true\n");
+  if (run.source === "library" || run.source === "test") return true;
+  const userId = String(run.userId || "").trim();
+  if (!/^[1-9][0-9]{0,15}$/.test(userId)) {
+    await writeRun(env, jobId, { ...run, status: "failed", needZip: true, error: "Could not read the export." });
+    console.error("app store: export missing");
+    return true;
+  }
+  let bytes;
+  try {
+    bytes = await kvGet(env, `lebxd:zip:${userId}`, true);
+  } catch {
+    console.error("app store: could not read the export");
+    await writeRun(env, jobId, { ...run, status: "failed", error: "Could not read the export." });
+    return true;
+  }
+  if (!bytes || bytes.length < 4 || bytes[0] !== 0x50 || bytes[1] !== 0x4b) {
+    await writeRun(env, jobId, { ...run, status: "failed", needZip: true, error: "Send a Letterboxd export ZIP." });
+    console.error("app store: export missing");
+    return true;
+  }
+  const path = zipPath(env);
+  writeFileSync(path, bytes);
+  if (env.GITHUB_OUTPUT) appendFileSync(env.GITHUB_OUTPUT, `zip=${path}\n`);
+  return true;
+}
+
+/** Upload chart files of an app run. A chat run does nothing. */
+export async function publish(env = process.env) {
+  const { jobId } = eventInputs(env);
+  if (!jobId) return true;
+  let run;
+  try {
+    run = readRun(await kvGet(env, `lebxd:run:${jobId}`));
+  } catch {
+    console.error("app store: could not read the run");
+    return true;
+  }
+  if (!run) return true;
+  const dir = appChartsDir(env);
+  const manifestPath = join(dir, "manifest.json");
+  let files = [];
+  if (existsSync(manifestPath)) {
+    try {
+      const parsed = JSON.parse(readFileSync(manifestPath, "utf8"));
+      files = Array.isArray(parsed.files) ? parsed.files : [];
+    } catch {
+      files = [];
+    }
+  }
+  const kept = [];
+  for (const file of files) {
+    const name = String(file && file.name || "");
+    const kind = file && file.kind === "video" ? "video" : "image";
+    if (!MEDIA_NAME.test(name)) continue;
+    const path = join(dir, name);
+    if (!existsSync(path)) continue;
+    const bytes = readFileSync(path);
+    if (bytes.length < 32 || bytes.length > MAX_BYTES) continue;
+    try {
+      await kvPut(env, `lebxd:media:${jobId}:${name}`, bytes, kind === "video" ? "video/mp4" : "image/png");
+      kept.push({ name, kind });
+    } catch {
+      console.error("app store: could not store a chart");
+    }
+  }
+  if (kept.length) {
+    const userId = String(run.userId || "").trim();
+    if (/^[1-9][0-9]{0,15}$/.test(userId)) {
+      try {
+        await kvPut(env, `lebxd:library:${userId}`, "1");
+      } catch {
+        console.error("app store: could not store the library flag");
+      }
+    }
+    await writeRun(env, jobId, { ...run, status: "done", files: kept, error: "" });
+    return true;
+  }
+  if (run.status !== "failed") {
+    const needZip = run.source === "library";
+    await writeRun(env, jobId, {
+      ...run,
+      status: "failed",
+      needZip,
+      error: needZip ? "Send a Letterboxd export ZIP." : "Charts were not created.",
+    });
+  }
+  return true;
+}
+
+const action = process.argv[2];
+if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
+  const run = action === "publish" ? publish : action === "prepare" ? prepare : null;
+  if (!run) {
+    console.error("app store: action");
+    process.exitCode = 1;
+  } else {
+    run().then(
+      () => {},
+      () => {
+        console.error("app store: failed");
+        process.exitCode = 1;
+      },
+    );
+  }
+}

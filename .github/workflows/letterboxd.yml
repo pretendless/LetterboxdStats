@@ -158,6 +158,15 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           LETTERBOXD_D1_DATABASE_ID: af478048-65b8-4778-99dd-956a21da532c
         run: node scripts/letterboxd_history.mjs previous
+      # An app run keeps its ZIP in KV. This step finds it by job id. The chart step never gets the token.
+      - name: Fetch the app export
+        id: appzip
+        continue-on-error: true
+        timeout-minutes: 3
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: node scripts/letterboxd_app_store.mjs prepare
       - name: Compare the export with the previous one
         id: compare
         if: steps.owner.outputs.owner == 'true' && inputs.source != 'library' && inputs.source != 'test'
@@ -172,6 +181,8 @@ jobs:
           LETTERBOXD_RATING_SCALE: ${{ inputs.rating_scale }}
           LETTERBOXD_SHOW_LIKES: ${{ inputs.show_likes }}
           LETTERBOXD_SHOW_REVIEWS: ${{ inputs.show_reviews }}
+          APP_ZIP: ${{ steps.appzip.outputs.zip }}
+          LETTERBOXD_APP: ${{ steps.appzip.outputs.app }}
         run: node scripts/letterboxd_history.mjs compare
       # /charts and /test: check the owner's RSS feed first. Three steps, because CLOUDFLARE_API_TOKEN can also
       # deploy the worker: the step that reads data from outside gets no secret.
@@ -215,6 +226,7 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           LETTERBOXD_D1_DATABASE_ID: af478048-65b8-4778-99dd-956a21da532c
+          LETTERBOXD_APP: ${{ steps.appzip.outputs.app }}
         run: node scripts/letterboxd_history.mjs rebuild
       # Only when the chart step has an earlier library to compare with. Without ffmpeg that step
       # sends pictures.
@@ -239,7 +251,9 @@ jobs:
           TMDB_BEARER_TOKEN: ${{ secrets.TMDB_BEARER_TOKEN }}
           CHAT_ID: ${{ inputs.chat_id }}
           FILE_ID: ${{ inputs.file_id }}
-          LIBRARY_ZIP: ${{ steps.library.outputs.zip }}
+          LIBRARY_ZIP: ${{ steps.library.outputs.zip || steps.appzip.outputs.zip }}
+          LETTERBOXD_APP: ${{ steps.appzip.outputs.app }}
+          LETTERBOXD_APP_ZIP: ${{ steps.appzip.outputs.zip != '' && '1' || '' }}
           # What the charts are animated from. Empty for a ZIP that was not saved as the next state
           # of that library: the first, someone else's, a repeated or an older one.
           PREVIOUS_LIBRARY_ZIP: ${{ (inputs.source == 'library' || inputs.source == 'test' || steps.compare.outputs.compared == 'true') && steps.previous.outputs.zip || '' }}
@@ -275,3 +289,12 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           LETTERBOXD_D1_DATABASE_ID: af478048-65b8-4778-99dd-956a21da532c
         run: python3 scripts/letterboxd_film_cache.py save
+      # After the charts, and never in the chart step: that step reads ZIPs and must not see the token.
+      - name: Publish the app charts
+        if: always()
+        continue-on-error: true
+        timeout-minutes: 5
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: node scripts/letterboxd_app_store.mjs publish

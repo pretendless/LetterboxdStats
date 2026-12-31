@@ -17,8 +17,17 @@ function memoryKv() {
   const store = new Map();
   return {
     store,
-    async get(key) {
-      return store.has(key) ? store.get(key) : null;
+    async get(key, type) {
+      if (!store.has(key)) return null;
+      const value = store.get(key);
+      if (type === "arrayBuffer") {
+        if (value instanceof ArrayBuffer) return value;
+        if (ArrayBuffer.isView(value)) return value.buffer.slice(value.byteOffset, value.byteOffset + value.byteLength);
+        return new TextEncoder().encode(String(value)).buffer;
+      }
+      if (value instanceof ArrayBuffer) return new TextDecoder().decode(value);
+      if (ArrayBuffer.isView(value)) return new TextDecoder().decode(value);
+      return value;
     },
     async put(key, value) {
       store.set(key, value);
@@ -194,6 +203,12 @@ test("static shell is English, with the emblem, a stats button, and a settings g
   assert.match(js, /tg\.initData/);
   assert.doesNotMatch(js, /initDataUnsafe/);
   assert.match(js, /\/lebxd\/app\/session/);
+  assert.match(js, /\/lebxd\/app\/start/);
+  assert.match(js, /\/lebxd\/app\/zip/);
+  assert.match(js, /tg\.initData/);
+  assert.match(html, /Choose your Letterboxd export ZIP\./);
+  assert.match(html, /Export Your Data/);
+  assert.match(html, /id="zip"/);
   assert.match(js, /Open this page from Telegram/);
   assert.match(css, /safe-area-inset/);
   assert.match(css, /Archivo Black/);
@@ -345,6 +360,118 @@ test("love page keeps the /app wordmark, a script Love button, and a playing ful
   assert.ok(captionFont.length > 1000);
   assert.doesNotMatch(html, /Telegram2Telemost/);
   assert.doesNotMatch(js, /LEBXDBOT_TOKEN/);
+});
+
+function zipBytes() {
+  return new Uint8Array([0x50, 0x4b, 0x03, 0x04, 0x00, 0x01, 0x02, 0x03]);
+}
+
+test("STATS start asks for a ZIP when this user has none, and does not dispatch", async () => {
+  const env = envWith();
+  const calls = [];
+  const started = await handle(
+    new Request("https://t2t-box.example/lebxd/app/start", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ initData: signInitData(inventedFields()) }),
+    }),
+    env,
+    {
+      now: () => NOW_MS,
+      fetch: async (url) => {
+        calls.push(String(url));
+        return new Response("", { status: 204 });
+      },
+    },
+  );
+  assert.equal(started.status, 200);
+  assert.deepEqual(await started.json(), { ok: true, needZip: true });
+  assert.deepEqual(calls, []);
+});
+
+test("a stored ZIP starts an app run without a Telegram file id, and another user cannot read it", async () => {
+  const env = envWith();
+  const initData = signInitData(inventedFields());
+  const dispatches = [];
+  const deps = {
+    now: () => new Date(NOW_MS),
+    fetch: async (url, init) => {
+      dispatches.push({ url: String(url), body: init && init.body ? JSON.parse(init.body) : null });
+      if (String(url).includes("/dispatches")) return new Response(null, { status: 204 });
+      return Response.json({ workflow_runs: [] });
+    },
+  };
+  const uploaded = await handle(
+    new Request("https://t2t-box.example/lebxd/app/zip", {
+      method: "POST",
+      headers: { "X-Telegram-Init-Data": initData },
+      body: zipBytes(),
+    }),
+    env,
+    deps,
+  );
+  assert.equal(uploaded.status, 200);
+  const started = await uploaded.json();
+  assert.equal(started.ok, true);
+  assert.equal(started.status, "building");
+  assert.match(started.jobId, /^lb-/);
+  assert.equal(dispatches[0].body.inputs.file_id, undefined);
+  assert.equal(dispatches[0].body.inputs.chat_id, "424242");
+  assert.equal(env.BOT_KV.store.get("lebxd:haszip:424242"), "1");
+
+  const again = await handle(
+    new Request("https://t2t-box.example/lebxd/app/start", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ initData }),
+    }),
+    env,
+    deps,
+  );
+  const second = await again.json();
+  assert.equal(second.jobId, started.jobId);
+
+  const other = signInitData(inventedFields({
+    user: JSON.stringify({ id: 434343, first_name: "Bea", username: "bea_invented" }),
+  }));
+  const stolen = await handle(
+    new Request("https://t2t-box.example/lebxd/app/run", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ initData: other, jobId: started.jobId }),
+    }),
+    env,
+    { now: () => NOW_MS },
+  );
+  assert.equal(stolen.status, 404);
+
+  await env.BOT_KV.put(
+    `lebxd:run:${started.jobId}`,
+    JSON.stringify({
+      userId: "424242",
+      delivery: "app",
+      status: "done",
+      files: [{ name: "views_by_year.png", kind: "image" }],
+    }),
+  );
+  await env.BOT_KV.put(`lebxd:media:${started.jobId}:views_by_year.png`, new Uint8Array([0x89, 0x50, 0x4e, 0x47]));
+  const media = await handle(
+    new Request(`https://t2t-box.example/lebxd/app/media/${started.jobId}/views_by_year.png`, {
+      headers: { "X-Telegram-Init-Data": initData },
+    }),
+    env,
+    { now: () => NOW_MS },
+  );
+  assert.equal(media.status, 200);
+  assert.equal(media.headers.get("content-type"), "image/png");
+  const denied = await handle(
+    new Request(`https://t2t-box.example/lebxd/app/media/${started.jobId}/views_by_year.png`, {
+      headers: { "X-Telegram-Init-Data": other },
+    }),
+    env,
+    { now: () => NOW_MS },
+  );
+  assert.equal(denied.status, 404);
 });
 
 test("existing webhook and health routes stay in place", async () => {

@@ -1914,14 +1914,15 @@ export function advanceLetterboxdWizard(state, input, now = new Date()) {
   return { state, messages: [] };
 }
 
-export function buildLetterboxdDispatch({ repo, workflow, ref, jobId, chatId, fileId, source, options }) {
+export function buildLetterboxdDispatch({ repo, workflow, ref, jobId, chatId, fileId, source, options, appZip }) {
   const id = String(jobId || "").trim();
   const chat = String(chatId ?? "").trim();
   const file = normalizeTelegramFileId(fileId);
   if (!id || id.length > 80) throw new Error("jobId");
   if (!chat || !/^-?[0-9]{1,16}$/.test(chat)) throw new Error("chatId");
   const library = isSavedLibrarySource(source);
-  if (!file && !library) throw new Error("fileId");
+  // An app run keeps the ZIP in KV. The job finds it by job id, so file_id stays empty.
+  if (!file && !library && !appZip) throw new Error("fileId");
   const opts = normalizeLetterboxdOptions(options);
   return {
     url: dispatchUrl(repo, workflow || LETTERBOXD_WORKFLOW),
@@ -1930,7 +1931,7 @@ export function buildLetterboxdDispatch({ repo, workflow, ref, jobId, chatId, fi
       inputs: {
         job_id: id,
         chat_id: chat,
-        ...(library ? { source } : { file_id: file }),
+        ...(library ? { source } : appZip ? {} : { file_id: file }),
         top_n: String(opts.topN),
         min_rated: String(opts.minRated),
         include_rewatch_in_averages: opts.includeRewatchInAverages ? "true" : "false",
@@ -1958,8 +1959,8 @@ export function buildLetterboxdDispatch({ repo, workflow, ref, jobId, chatId, fi
 /** @deprecated use buildLetterboxdDispatch */
 export const buildGenresDispatch = buildLetterboxdDispatch;
 
-export async function dispatchLetterboxdWorkflow(fetchImpl, { token, repo, workflow, ref, jobId, chatId, fileId, source, options }) {
-  const built = buildLetterboxdDispatch({ repo, workflow, ref, jobId, chatId, fileId, source, options });
+export async function dispatchLetterboxdWorkflow(fetchImpl, { token, repo, workflow, ref, jobId, chatId, fileId, source, options, appZip }) {
+  const built = buildLetterboxdDispatch({ repo, workflow, ref, jobId, chatId, fileId, source, options, appZip });
   const res = await fetchImpl(built.url, {
     method: "POST",
     headers: githubHeaders(token),

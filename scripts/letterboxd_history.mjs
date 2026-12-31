@@ -65,7 +65,10 @@ export async function main(action, env = process.env) {
   let result = { ok: false, messages: null };
   try {
     let zipPath = "";
-    if (action === "compare") zipPath = await downloadTelegramFile(token, fileId, join(dir, "export.zip"));
+    if (action === "compare") {
+      const appZip = String(env.APP_ZIP || "").trim();
+      zipPath = appZip && existsSync(appZip) ? appZip : await downloadTelegramFile(token, fileId, join(dir, "export.zip"));
+    }
     if (libraryDir) zipPath = join(libraryDir, "export.zip");
     result = runHistory(action, chatId, env, dir, zipPath);
     written = Boolean(libraryDir) && result.ok && existsSync(zipPath);
@@ -85,7 +88,9 @@ export async function main(action, env = process.env) {
   const optional = Boolean(libraryDir) && result.ok;
   let sent = true;
   const messages = result.messages || { compare: [FAILED], rebuild: [REBUILD_FAILED] }[action] || [];
-  for (const html of chatId ? messages : []) {
+  // An app run keeps its result in the Mini App. The chart step still builds the pictures.
+  const appRun = String(env.LETTERBOXD_APP || "").trim() === "true";
+  for (const html of chatId && !appRun ? messages : []) {
     try {
       sent = (await sendTelegramHtml(token, chatId, html, "library history")) && sent;
     } catch (err) {

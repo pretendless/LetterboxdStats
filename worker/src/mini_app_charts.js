@@ -1,0 +1,323 @@
+// Mini App STATS: ZIP upload, chart run, and media. Identity comes from verified initData.
+import {
+  DEFAULT_REF,
+  DEFAULT_REPO,
+  LIBRARY_SOURCE,
+  defaultLetterboxdOptions,
+  dispatchLetterboxdWorkflow,
+  encodeActiveLetterboxd,
+  findLetterboxdRun,
+  letterboxdActiveKey,
+  letterboxdCancelKey,
+  letterboxdJobKey,
+  newLetterboxdJobId,
+} from "../../vm/letterboxd_genres.js";
+import { isOwner } from "../../vm/letterboxd_owners.mjs";
+async function validateInitData(initData, botToken, nowMs) {
+  const auth = await import("./mini_app.js");
+  return auth.validateInitData(initData, botToken, nowMs);
+}
+
+export const APP_ZIP_MAX = 24 * 1024 * 1024;
+const JOB_ID = /^lb-[0-9A-Za-z._-]{1,76}$/;
+const MEDIA_NAME = /^[a-z0-9_]+\.(png|mp4)$/;
+const START_PATH = "/lebxd/app/start";
+const ZIP_PATH = "/lebxd/app/zip";
+const RUN_PATH = "/lebxd/app/run";
+const MEDIA_PREFIX = "/lebxd/app/media/";
+
+export function appZipKey(userId) {
+  return `lebxd:zip:${userId}`;
+}
+
+export function appZipFlagKey(userId) {
+  return `lebxd:haszip:${userId}`;
+}
+
+export function appLibraryKey(userId) {
+  return `lebxd:library:${userId}`;
+}
+
+export function appRunKey(jobId) {
+  return `lebxd:run:${jobId}`;
+}
+
+export function appMediaKey(jobId, name) {
+  return `lebxd:media:${jobId}:${name}`;
+}
+
+export function appLatestKey(userId) {
+  return `lebxd:app:${userId}`;
+}
+
+function json(data, status = 200) {
+  return new Response(JSON.stringify(data), {
+    status,
+    headers: {
+      "content-type": "application/json; charset=utf-8",
+      "cache-control": "no-store",
+    },
+  });
+}
+
+function isZipBytes(bytes) {
+  return bytes && bytes.byteLength >= 4 && bytes[0] === 0x50 && bytes[1] === 0x4b;
+}
+
+async function readJson(request) {
+  try {
+    return await request.json();
+  } catch {
+    return null;
+  }
+}
+
+async function verifiedUser(initData, env, deps) {
+  const nowMs = typeof deps.now === "function" ? deps.now() : Date.now();
+  return validateInitData(initData, env.LEBXDBOT_TOKEN || "", nowMs);
+}
+
+async function kvText(kv, key) {
+  if (!kv) return null;
+  const value = await kv.get(key);
+  return value == null || value === "" ? null : String(value);
+}
+
+async function kvBytes(kv, key) {
+  if (!kv) return null;
+  const value = await kv.get(key, "arrayBuffer");
+  if (!value) return null;
+  return value instanceof ArrayBuffer ? new Uint8Array(value) : new Uint8Array(value);
+}
+
+async function readRun(kv, jobId) {
+  const raw = await kvText(kv, appRunKey(jobId));
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === "object" ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+function sourceFor({ owner, library, zip }) {
+  if (owner && library) return LIBRARY_SOURCE;
+  if (zip) return "zip";
+  if (owner) return LIBRARY_SOURCE;
+  return "";
+}
+
+async function startAppRun(env, userId, deps) {
+  const kv = env.BOT_KV;
+  const latestId = await kvText(kv, appLatestKey(userId));
+  if (latestId && JOB_ID.test(latestId)) {
+    const current = await readRun(kv, latestId);
+    if (current && String(current.userId) === String(userId) && current.status === "building") {
+      return { ok: true, status: "building", jobId: latestId };
+    }
+  }
+
+  const owner = isOwner(userId, env.LETTERBOXD_OWNER_IDS);
+  const library = Boolean(await kvText(kv, appLibraryKey(userId)));
+  const zip = Boolean(await kvText(kv, appZipFlagKey(userId)));
+  const source = sourceFor({ owner, library, zip });
+  if (!source) return { ok: true, needZip: true };
+
+  if (!env.GHLEBXD_DISPATCH_TOKEN) {
+    return { ok: false, error: "Charts are not configured." };
+  }
+
+  const jobId = newLetterboxdJobId(typeof deps.now === "function" ? deps.now : () => new Date());
+  const createdAt = typeof deps.now === "function" ? deps.now().toISOString() : new Date().toISOString();
+  const startedAt = typeof deps.now === "function" ? deps.now().getTime() : Date.now();
+  const options = defaultLetterboxdOptions();
+  const chatId = String(userId);
+  const run = {
+    userId: chatId,
+    delivery: "app",
+    source,
+    status: "building",
+    files: [],
+    error: "",
+    needZip: false,
+  };
+  await kv.put(appRunKey(jobId), JSON.stringify(run));
+  await kv.put(appLatestKey(userId), jobId);
+  await kv.put(
+    letterboxdJobKey(jobId),
+    JSON.stringify({
+      id: jobId,
+      chatId,
+      fileId: "",
+      source,
+      status: "pending",
+      createdAt,
+      options,
+      delivery: "app",
+    }),
+  );
+  await kv.put(
+    letterboxdActiveKey(chatId),
+    encodeActiveLetterboxd({ jobId, chatId, status: "pending", startedAt, runId: "" }),
+  );
+
+  const fetchImpl = deps.fetch || fetch;
+  const repo = env.GH_REPO || DEFAULT_REPO;
+  const workflow = env.LETTERBOXD_WORKFLOW;
+  const ref = env.LETTERBOXD_REF || env.GH_GHRUN_REF || DEFAULT_REF;
+  const background = async () => {
+    if (await kvText(kv, letterboxdCancelKey(jobId))) {
+      await kv.put(appRunKey(jobId), JSON.stringify({ ...run, status: "failed", error: "The run was stopped." }));
+      return;
+    }
+    let dispatched;
+    try {
+      dispatched = await dispatchLetterboxdWorkflow(fetchImpl, {
+        token: env.GHLEBXD_DISPATCH_TOKEN,
+        repo,
+        workflow,
+        ref,
+        jobId,
+        chatId,
+        fileId: "",
+        source: source === LIBRARY_SOURCE ? LIBRARY_SOURCE : undefined,
+        options,
+        appZip: source !== LIBRARY_SOURCE,
+      });
+    } catch (err) {
+      console.error("mini app dispatch failed", err && err.message);
+      dispatched = { ok: false };
+    }
+    if (!dispatched.ok) {
+      await kv.put(
+        appRunKey(jobId),
+        JSON.stringify({ ...run, status: "failed", error: "Could not start the charts." }),
+      );
+      return;
+    }
+    try {
+      const found = await findLetterboxdRun(fetchImpl, {
+        token: env.GHLEBXD_DISPATCH_TOKEN,
+        repo,
+        workflow,
+        startedAt,
+        sleep: deps.sleep,
+      });
+      if (found && found.id) {
+        await kv.put(
+          letterboxdActiveKey(chatId),
+          encodeActiveLetterboxd({ jobId, chatId, status: "running", startedAt, runId: found.id }),
+        );
+      }
+    } catch (err) {
+      console.error("mini app run lookup failed", err && err.message);
+    }
+  };
+  if (deps.waitUntil) deps.waitUntil(background());
+  else {
+    await background();
+    const finished = await readRun(kv, jobId);
+    if (finished && finished.status === "failed") {
+      return { ok: false, error: finished.error || "Could not start the charts." };
+    }
+  }
+  return { ok: true, status: "building", jobId };
+}
+
+async function handleStart(request, env, deps) {
+  const body = await readJson(request);
+  const initData = body && typeof body.initData === "string" ? body.initData : "";
+  const verified = await verifiedUser(initData, env, deps);
+  if (!verified) return json({ ok: false, error: "Could not verify this Telegram session." }, 401);
+  if (!env.BOT_KV) return json({ ok: false, error: "Charts are not configured." }, 503);
+  const started = await startAppRun(env, verified.userId, deps);
+  return json(started, started.ok ? 200 : 503);
+}
+
+async function handleZip(request, env, deps) {
+  const initData = request.headers.get("X-Telegram-Init-Data") || "";
+  const verified = await verifiedUser(initData, env, deps);
+  if (!verified) return json({ ok: false, error: "Could not verify this Telegram session." }, 401);
+  if (!env.BOT_KV) return json({ ok: false, error: "Charts are not configured." }, 503);
+  const bytes = new Uint8Array(await request.arrayBuffer());
+  if (!bytes.byteLength) return json({ ok: false, error: "Send a Letterboxd export ZIP." }, 400);
+  if (bytes.byteLength > APP_ZIP_MAX) return json({ ok: false, error: "That ZIP is too large." }, 413);
+  if (!isZipBytes(bytes)) return json({ ok: false, error: "Send a Letterboxd export ZIP." }, 400);
+  await env.BOT_KV.put(appZipKey(verified.userId), bytes);
+  await env.BOT_KV.put(appZipFlagKey(verified.userId), "1");
+  const started = await startAppRun(env, verified.userId, deps);
+  return json(started, started.ok ? 200 : 503);
+}
+
+async function handleRun(request, env, deps) {
+  const body = await readJson(request);
+  const initData = body && typeof body.initData === "string" ? body.initData : "";
+  const verified = await verifiedUser(initData, env, deps);
+  if (!verified) return json({ ok: false, error: "Could not verify this Telegram session." }, 401);
+  const jobId = body && typeof body.jobId === "string" ? body.jobId : "";
+  if (!JOB_ID.test(jobId)) return json({ ok: false, error: "That chart run was not found." }, 404);
+  const run = await readRun(env.BOT_KV, jobId);
+  if (!run || String(run.userId) !== String(verified.userId)) {
+    return json({ ok: false, error: "That chart run was not found." }, 404);
+  }
+  return json({
+    ok: true,
+    status: run.status || "building",
+    jobId,
+    needZip: Boolean(run.needZip),
+    error: run.error || "",
+    files: Array.isArray(run.files) ? run.files : [],
+  });
+}
+
+async function handleMedia(request, env, deps, pathname) {
+  const initData = request.headers.get("X-Telegram-Init-Data") || "";
+  const verified = await verifiedUser(initData, env, deps);
+  if (!verified) return json({ ok: false, error: "Could not verify this Telegram session." }, 401);
+  const rest = pathname.slice(MEDIA_PREFIX.length);
+  const slash = rest.indexOf("/");
+  const jobId = slash === -1 ? "" : rest.slice(0, slash);
+  const name = slash === -1 ? "" : rest.slice(slash + 1);
+  if (!JOB_ID.test(jobId) || !MEDIA_NAME.test(name)) {
+    return json({ ok: false, error: "That chart was not found." }, 404);
+  }
+  const run = await readRun(env.BOT_KV, jobId);
+  if (!run || String(run.userId) !== String(verified.userId) || run.status !== "done") {
+    return json({ ok: false, error: "That chart was not found." }, 404);
+  }
+  const allowed = Array.isArray(run.files) && run.files.some((file) => file && file.name === name);
+  if (!allowed) return json({ ok: false, error: "That chart was not found." }, 404);
+  const bytes = await kvBytes(env.BOT_KV, appMediaKey(jobId, name));
+  if (!bytes) return json({ ok: false, error: "That chart was not found." }, 404);
+  return new Response(bytes, {
+    headers: {
+      "content-type": name.endsWith(".mp4") ? "video/mp4" : "image/png",
+      "cache-control": "no-store",
+    },
+  });
+}
+
+export async function handleMiniAppCharts(request, env, deps = {}) {
+  const url = new URL(request.url);
+  if (url.pathname === START_PATH) {
+    if (request.method !== "POST") return json({ ok: false, error: "Could not start the charts." }, 405);
+    return handleStart(request, env, deps);
+  }
+  if (url.pathname === ZIP_PATH) {
+    if (request.method !== "POST") return json({ ok: false, error: "Send a Letterboxd export ZIP." }, 405);
+    return handleZip(request, env, deps);
+  }
+  if (url.pathname === RUN_PATH) {
+    if (request.method !== "POST") return json({ ok: false, error: "That chart run was not found." }, 405);
+    return handleRun(request, env, deps);
+  }
+  if (url.pathname.startsWith(MEDIA_PREFIX)) {
+    if (request.method !== "GET" && request.method !== "HEAD") {
+      return json({ ok: false, error: "That chart was not found." }, 405);
+    }
+    return handleMedia(request, env, deps, url.pathname);
+  }
+  return null;
+}
+
