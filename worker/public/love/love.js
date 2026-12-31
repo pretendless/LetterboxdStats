@@ -10,7 +10,8 @@
   let sessionOk = false;
   let painting = false;
   const frameCanvas = document.createElement("canvas");
-  const edgeCanvas = document.createElement("canvas");
+  const keyedCanvas = document.createElement("canvas");
+  const backCanvas = document.createElement("canvas");
 
   if (reduceMotion && heartSrc) heartSrc.src = "/love/love-heart.jpg";
 
@@ -30,83 +31,122 @@
     statusEl.textContent = text || "";
   }
 
-  function sampleEdge(frame, side) {
-    const w = frame.width;
-    const h = frame.height;
-    const data = frame.data;
-    const length = side === "top" || side === "bottom" ? w : h;
-    const colors = new Array(length);
-    for (let i = 0; i < length; i++) {
-      let x = 0;
-      let y = 0;
-      if (side === "top") {
-        x = i;
-        y = 0;
-      } else if (side === "bottom") {
-        x = i;
-        y = h - 1;
-      } else if (side === "left") {
-        x = 0;
-        y = i;
-      } else {
-        x = w - 1;
-        y = i;
-      }
-      const idx = (y * w + x) * 4;
-      colors[i] = [data[idx], data[idx + 1], data[idx + 2]];
-    }
-    const brightness = colors.map((c) => c[0] + c[1] + c[2]);
-    const sorted = brightness.slice().sort((a, b) => a - b);
-    const median = sorted[Math.floor(sorted.length / 2)] || 0;
-    for (let i = 0; i < length; i++) {
-      if (brightness[i] > median + 36) {
-        const from = Math.max(0, i - 10);
-        const to = Math.min(length - 1, i + 10);
-        let pick = i;
-        let best = brightness[i];
-        for (let j = from; j <= to; j++) {
-          if (brightness[j] < best) {
-            best = brightness[j];
-            pick = j;
-          }
-        }
-        colors[i] = colors[pick];
-      }
-    }
-    return colors;
+  function clamp(value, lo, hi) {
+    return value < lo ? lo : value > hi ? hi : value;
   }
 
-  function paintEdgeBand(ctx, colors, x, y, width, height, vertical, joinAtEnd) {
-    if (width <= 0 || height <= 0) return;
-    const band = edgeCanvas;
-    if (vertical) {
-      band.width = 1;
-      band.height = colors.length;
-    } else {
-      band.width = colors.length;
-      band.height = 1;
+  const plateCanvas = document.createElement("canvas");
+  const blurCanvas = document.createElement("canvas");
+  const padCanvas = document.createElement("canvas");
+
+  function blurPlate(radius) {
+    const width = plateCanvas.width;
+    const height = plateCanvas.height;
+    const pad = Math.ceil(radius * 2);
+    padCanvas.width = width + pad * 2;
+    padCanvas.height = height + pad * 2;
+    const padCtx = padCanvas.getContext("2d");
+    padCtx.drawImage(plateCanvas, pad, pad);
+    padCtx.drawImage(plateCanvas, 0, 0, width, 1, pad, 0, width, pad);
+    padCtx.drawImage(plateCanvas, 0, height - 1, width, 1, pad, pad + height, width, pad);
+    padCtx.drawImage(plateCanvas, 0, 0, 1, height, 0, pad, pad, height);
+    padCtx.drawImage(plateCanvas, width - 1, 0, 1, height, pad + width, pad, pad, height);
+    padCtx.drawImage(plateCanvas, 0, 0, 1, 1, 0, 0, pad, pad);
+    padCtx.drawImage(plateCanvas, width - 1, 0, 1, 1, pad + width, 0, pad, pad);
+    padCtx.drawImage(plateCanvas, 0, height - 1, 1, 1, 0, pad + height, pad, pad);
+    padCtx.drawImage(plateCanvas, width - 1, height - 1, 1, 1, pad + width, pad + height, pad, pad);
+
+    blurCanvas.width = width;
+    blurCanvas.height = height;
+    const blurCtx = blurCanvas.getContext("2d", { willReadFrequently: true });
+    blurCtx.filter = `blur(${radius}px)`;
+    blurCtx.drawImage(padCanvas, -pad, -pad);
+    blurCtx.filter = "none";
+    return blurCtx.getImageData(0, 0, width, height).data;
+  }
+
+  function backgroundPlate(src, width, height) {
+    plateCanvas.width = width;
+    plateCanvas.height = height;
+    const plateCtx = plateCanvas.getContext("2d", { willReadFrequently: true });
+    const plateImage = plateCtx.createImageData(width, height);
+    plateImage.data.set(src);
+    plateCtx.putImageData(plateImage, 0, 0);
+
+    const rounds = [
+      [6, 10, 16],
+      [8, 12, 18],
+      [10, 14, 22],
+      [12, 16, 26],
+      [14, 18, 30],
+      [10, 22, 36],
+    ];
+    for (let round = 0; round < rounds.length; round++) {
+      const radius = rounds[round][0];
+      const dr = rounds[round][1];
+      const ds = rounds[round][2];
+      const blurred = blurPlate(radius);
+      const plate = plateCtx.getImageData(0, 0, width, height);
+      for (let i = 0; i < src.length; i += 4) {
+        const r = src[i];
+        const g = src[i + 1];
+        const b = src[i + 2];
+        const br = blurred[i];
+        const bg = blurred[i + 1];
+        const bb = blurred[i + 2];
+        if (r > br + dr || r + g + b > br + bg + bb + ds) {
+          plate.data[i] = br;
+          plate.data[i + 1] = bg;
+          plate.data[i + 2] = bb;
+        } else {
+          plate.data[i] = r;
+          plate.data[i + 1] = g;
+          plate.data[i + 2] = b;
+        }
+        plate.data[i + 3] = 255;
+      }
+      plateCtx.putImageData(plate, 0, 0);
     }
-    const bctx = band.getContext("2d");
-    const image = bctx.createImageData(band.width, band.height);
-    for (let i = 0; i < colors.length; i++) {
-      const idx = i * 4;
-      image.data[idx] = colors[i][0];
-      image.data[idx + 1] = colors[i][1];
-      image.data[idx + 2] = colors[i][2];
-      image.data[idx + 3] = 255;
+    return blurPlate(5);
+  }
+
+  function heartMask(src, plate, width, height) {
+    const mask = new Uint8ClampedArray(width * height);
+    for (let y = 0; y < height; y++) {
+      for (let x = 0; x < width; x++) {
+        const i = (y * width + x) * 4;
+        const diff = src[i] - plate[i] + 0.35 * (src[i + 1] - plate[i + 1]) + 0.35 * (src[i + 2] - plate[i + 2]);
+        let alpha = 0;
+        if (diff >= 42) alpha = 255;
+        else if (diff > 8) {
+          let t = (diff - 8) / 34;
+          t = t * t * (3 - 2 * t);
+          alpha = Math.round(255 * t);
+        }
+        const edge = Math.min(x, y, width - 1 - x, height - 1 - y);
+        if (edge < 16 && alpha < 220) {
+          let t = edge / 16;
+          t = t * t * (3 - 2 * t);
+          alpha = Math.round(alpha * t);
+        }
+        mask[y * width + x] = alpha;
+      }
     }
-    bctx.putImageData(image, 0, 0);
-    ctx.save();
-    ctx.filter = "blur(18px)";
-    ctx.drawImage(band, x, y, width, height);
-    ctx.restore();
-    if (vertical) {
-      const joinX = joinAtEnd ? x + width - 1 : x;
-      ctx.drawImage(band, joinX, y, 1, height);
-    } else {
-      const joinY = joinAtEnd ? y + height - 1 : y;
-      ctx.drawImage(band, x, joinY, width, 1);
+    const soft = new Uint8ClampedArray(mask.length);
+    for (let y = 0; y < height; y++) {
+      for (let x = 0; x < width; x++) {
+        let sum = 0;
+        let count = 0;
+        for (let oy = -1; oy <= 1; oy++) {
+          for (let ox = -1; ox <= 1; ox++) {
+            sum += mask[clamp(y + oy, 0, height - 1) * width + clamp(x + ox, 0, width - 1)];
+            count++;
+          }
+        }
+        soft[y * width + x] = sum / count;
+      }
     }
+    return soft;
   }
 
   function paintHeart() {
@@ -125,30 +165,53 @@
     }
     const ctx = heartCanvas.getContext("2d");
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.fillStyle = "#3c0514";
-    ctx.fillRect(0, 0, cssW, cssH);
 
-    const frame = frameCanvas;
-    frame.width = heartSrc.naturalWidth;
-    frame.height = heartSrc.naturalHeight;
-    const frameCtx = frame.getContext("2d", { willReadFrequently: true });
-    frameCtx.drawImage(heartSrc, 0, 0);
-    const pixels = frameCtx.getImageData(0, 0, frame.width, frame.height);
+    const sidePad = Math.max(24, Math.round(Math.min(cssW, cssH) * 0.07));
+    const size = Math.max(1, Math.floor(Math.min(cssW - sidePad * 2, cssH - sidePad * 2)));
+    const x0 = Math.round((cssW - size) / 2);
+    const y0 = Math.round((cssH - size) / 2);
 
-    const size = Math.min(cssW, cssH);
-    const x = (cssW - size) / 2;
-    const y = (cssH - size) / 2;
+    frameCanvas.width = size;
+    frameCanvas.height = size;
+    const frameCtx = frameCanvas.getContext("2d", { willReadFrequently: true });
+    frameCtx.drawImage(heartSrc, 0, 0, size, size);
+    const src = frameCtx.getImageData(0, 0, size, size).data;
+    const plate = backgroundPlate(src, size, size);
+    const mask = heartMask(src, plate, size, size);
 
-    if (y > 0) paintEdgeBand(ctx, sampleEdge(pixels, "top"), 0, 0, cssW, y, false, true);
-    if (y + size < cssH) {
-      paintEdgeBand(ctx, sampleEdge(pixels, "bottom"), 0, y + size, cssW, cssH - (y + size), false, false);
+    backCanvas.width = cssW;
+    backCanvas.height = cssH;
+    const backCtx = backCanvas.getContext("2d");
+    const back = backCtx.createImageData(cssW, cssH);
+    for (let y = 0; y < cssH; y++) {
+      const sy = clamp(y - y0, 0, size - 1);
+      for (let x = 0; x < cssW; x++) {
+        const sx = clamp(x - x0, 0, size - 1);
+        const srcIdx = (sy * size + sx) * 4;
+        const dstIdx = (y * cssW + x) * 4;
+        back.data[dstIdx] = plate[srcIdx];
+        back.data[dstIdx + 1] = plate[srcIdx + 1];
+        back.data[dstIdx + 2] = plate[srcIdx + 2];
+        back.data[dstIdx + 3] = 255;
+      }
     }
-    if (x > 0) paintEdgeBand(ctx, sampleEdge(pixels, "left"), 0, 0, x, cssH, true, true);
-    if (x + size < cssW) {
-      paintEdgeBand(ctx, sampleEdge(pixels, "right"), x + size, 0, cssW - (x + size), cssH, true, false);
-    }
+    backCtx.putImageData(back, 0, 0);
 
-    ctx.drawImage(heartSrc, x, y, size, size);
+    const keyed = keyedCanvas;
+    keyed.width = size;
+    keyed.height = size;
+    const keyedCtx = keyed.getContext("2d");
+    const keyedImage = keyedCtx.createImageData(size, size);
+    for (let i = 0, p = 0; i < src.length; i += 4, p++) {
+      keyedImage.data[i] = src[i];
+      keyedImage.data[i + 1] = src[i + 1];
+      keyedImage.data[i + 2] = src[i + 2];
+      keyedImage.data[i + 3] = mask[p];
+    }
+    keyedCtx.putImageData(keyedImage, 0, 0);
+
+    ctx.drawImage(backCanvas, 0, 0, cssW, cssH);
+    ctx.drawImage(keyedCanvas, x0, y0, size, size);
     if (painting) requestAnimationFrame(paintHeart);
   }
 

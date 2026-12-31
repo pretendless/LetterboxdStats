@@ -265,7 +265,9 @@ test("love page keeps the emblem, a script Love button, and the user heart anima
   assert.match(js, /\/lebxd\/app\/session/);
   assert.match(js, /Open this page from Telegram/);
   assert.match(js, /\/love\/love-heart\.jpg/);
-  assert.match(js, /sampleEdge/);
+  assert.match(js, /backgroundPlate/);
+  assert.match(js, /heartMask/);
+  assert.match(js, /sidePad/);
   assert.match(js, /drawImage/);
   assert.doesNotMatch(js, /lottie|heart-on-fire|tenor/i);
   assert.match(css, /safe-area-inset/);
