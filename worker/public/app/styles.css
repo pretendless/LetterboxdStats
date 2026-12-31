@@ -114,13 +114,13 @@ body {
 .stats-button {
   position: absolute;
   left: 50%;
-  top: 64.2%;
+  top: 67.6%;
   width: 73.62cqw;
-  height: 36cqw;
+  height: 40cqw;
   border: 0;
   border-radius: 3.6cqw;
   background: linear-gradient(180deg, #2C3440, #14181C);
-  padding: 4.2cqw 3cqw 2.2cqw;
+  padding: 2.6cqw 1.8cqw 2cqw;
   color: #ffffff;
   display: grid;
   place-items: center;
@@ -132,11 +132,11 @@ body {
 .stats-word {
   display: block;
   font-family: "Great Vibes", "Segoe Script", "Snell Roundhand", "Apple Chancery", cursive;
-  font-size: 33.2cqw;
+  font-size: 34.8cqw;
   font-weight: 400;
   line-height: 1;
   color: #ffffff;
-  transform: translateY(0.08em);
+  transform: translate(-0.055em, 0.12em);
 }
 
 .charts-panel {

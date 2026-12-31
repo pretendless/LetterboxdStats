@@ -202,13 +202,13 @@ test("static shell is English, with the emblem, a stats button, and a settings g
   assert.match(css, /color: #ffffff/);
   assert.doesNotMatch(css, /background: #ffffff/);
   assert.match(css, /73\.62cqw/);
-  assert.match(css, /33\.2cqw/);
-  assert.match(css, /height: 36cqw/);
+  assert.match(css, /34\.8cqw/);
+  assert.match(css, /height: 40cqw/);
   assert.match(css, /44\.67cqw/);
   assert.match(css, /73\.62cqw/);
   assert.match(css, /top: 43\.11%/);
   assert.match(css, /top: 55\.7%/);
-  assert.match(css, /top: 64\.2%/);
+  assert.match(css, /top: 67\.6%/);
   assert.match(css, /drop-shadow/);
   assert.doesNotMatch(css, /hero-pink|pink-filter|mix-blend-mode|255, 92, 148/);
   assert.doesNotMatch(css, /top: 68%/);
