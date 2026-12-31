@@ -2,6 +2,22 @@
 // API: POST /lebxd/app/session. The bot token never leaves the Worker.
 const MAX_AUTH_AGE_SEC = 86400;
 const SESSION_PATH = "/lebxd/app/session";
+export const MINI_APP_URL = "https://t2t-box.prtndz.workers.dev/app";
+export const MINI_APP_BUTTON_TEXT = "Open app";
+
+/** Inline keyboard for /start. web_app buttons work only in a private chat. */
+export function miniAppStartKeyboard() {
+  return {
+    inline_keyboard: [[{ text: MINI_APP_BUTTON_TEXT, web_app: { url: MINI_APP_URL } }]],
+  };
+}
+
+/** Extra sendMessage fields for /start. Groups keep the ZIP prompt with no button. */
+export function miniAppStartExtra(message) {
+  const type = message && message.chat && message.chat.type;
+  if (type && type !== "private") return undefined;
+  return { reply_markup: miniAppStartKeyboard() };
+}
 
 function json(data, status = 200) {
   return new Response(JSON.stringify(data), {

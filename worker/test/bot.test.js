@@ -9,6 +9,7 @@ import {
   uploadZipCaption,
 } from "../src/letterboxd.js";
 import { letterboxdActiveKey, letterboxdPromptText } from "../../vm/letterboxd_genres.js";
+import { MINI_APP_BUTTON_TEXT, MINI_APP_URL } from "../src/mini_app.js";
 
 function memoryKv() {
   const store = new Map();
@@ -38,12 +39,18 @@ function envWith() {
   };
 }
 
-function telegramRequest(chatId, text) {
+function telegramRequest(chatId, text, chat = {}) {
   return new Request("https://t2t-box.example/lebxd", {
     method: "POST",
     headers: { "X-Telegram-Bot-Api-Secret-Token": "webhook-secret", "content-type": "application/json" },
-    body: JSON.stringify({ message: { chat: { id: chatId }, text } }),
+    body: JSON.stringify({ message: { chat: { id: chatId, ...chat }, text } }),
   });
+}
+
+function miniAppButton(extra) {
+  return extra && extra.reply_markup && extra.reply_markup.inline_keyboard
+    && extra.reply_markup.inline_keyboard[0]
+    && extra.reply_markup.inline_keyboard[0][0];
 }
 
 function documentRequest(chatId, document, from) {
@@ -114,26 +121,74 @@ test("webhook rejects a missing secret and serves health", async () => {
 test("/start asks for a ZIP and /letterboxd does not", async () => {
   const env = envWith();
   const sent = [];
-  const sendMessage = async (_env, chatId, text) => {
-    sent.push({ chatId, text });
+  const sendMessage = async (_env, chatId, text, extra) => {
+    sent.push({ chatId, text, extra });
     return { message_id: sent.length };
   };
   await handle(telegramRequest(7, "/start"), env, { sendMessage });
   assert.match(sent[0].text, /Letterboxd export ZIP/);
+  assert.equal(miniAppButton(sent[0].extra).text, MINI_APP_BUTTON_TEXT);
+  assert.equal(miniAppButton(sent[0].extra).web_app.url, MINI_APP_URL);
+  assert.equal(MINI_APP_URL, "https://t2t-box.prtndz.workers.dev/app");
+  assert.doesNotMatch(MINI_APP_BUTTON_TEXT, /Telegram2Telemost|tg2tm/i);
   assert.ok(env.BOT_KV.store.get("lebxd:await:7"));
 
   sent.length = 0;
   await handle(telegramRequest(7, "/start letterboxd"), env, { sendMessage });
   assert.match(sent[0].text, /Letterboxd export ZIP/);
+  assert.equal(miniAppButton(sent[0].extra).web_app.url, MINI_APP_URL);
 
   sent.length = 0;
   await handle(telegramRequest(7, "/start other"), env, { sendMessage });
   assert.match(sent[0].text, /\/start letterboxd/);
+  assert.equal(sent[0].extra, undefined);
 
   sent.length = 0;
   await handle(telegramRequest(8, "/letterboxd"), env, { sendMessage });
   assert.equal(sent.length, 0);
   assert.equal(env.BOT_KV.store.get("lebxd:await:8"), undefined);
+});
+
+test("/start keeps the ZIP prompt in a group and omits the Mini App button", async () => {
+  const env = envWith();
+  const sent = [];
+  const sendMessage = async (_env, chatId, text, extra) => {
+    sent.push({ chatId, text, extra });
+    return { message_id: sent.length };
+  };
+  await handle(telegramRequest(17, "/start", { type: "group" }), env, { sendMessage });
+  assert.match(sent[0].text, /Letterboxd export ZIP/);
+  assert.equal(sent[0].extra, undefined);
+  assert.ok(env.BOT_KV.store.get("lebxd:await:17"));
+
+  sent.length = 0;
+  await handle(telegramRequest(18, "/start", { type: "private" }), env, { sendMessage });
+  assert.equal(miniAppButton(sent[0].extra).text, "Open app");
+  assert.equal(miniAppButton(sent[0].extra).web_app.url, "https://t2t-box.prtndz.workers.dev/app");
+});
+
+test("/start sendMessage payload includes the Mini App web_app button", async () => {
+  const env = envWith();
+  const telegramCalls = [];
+  const previousFetch = globalThis.fetch;
+  globalThis.fetch = async (url, init = {}) => {
+    telegramCalls.push({ url: String(url), body: init.body ? JSON.parse(init.body) : null });
+    return { ok: true, status: 200, json: async () => ({ ok: true, result: { message_id: 1 } }) };
+  };
+  try {
+    await handle(telegramRequest(7, "/start", { type: "private" }), env, {});
+    const send = telegramCalls.find((call) => call.url.endsWith("/sendMessage"));
+    assert.ok(send);
+    assert.match(send.body.text, /Letterboxd export ZIP/);
+    assert.equal(send.body.reply_markup.inline_keyboard[0][0].text, "Open app");
+    assert.equal(
+      send.body.reply_markup.inline_keyboard[0][0].web_app.url,
+      "https://t2t-box.prtndz.workers.dev/app",
+    );
+    assert.equal(send.body.reply_markup.inline_keyboard[0][0].url, undefined);
+  } finally {
+    globalThis.fetch = previousFetch;
+  }
 });
 
 test("/stop clears the wizard and says when there is nothing to cancel", async () => {
@@ -727,12 +782,13 @@ test("tg2tm and lebxd use separate tokens, paths, and KV prefixes", async () => 
 
   const env = envWith();
   const sent = [];
-  const sendMessage = async (_env, chatId, text) => {
-    sent.push({ chatId, text });
+  const sendMessage = async (_env, chatId, text, extra) => {
+    sent.push({ chatId, text, extra });
     return { message_id: sent.length };
   };
   await handle(post("/tg2tm", "/start"), env, { sendMessage });
   assert.match(sent[0].text, /\/create/);
+  assert.equal(miniAppButton(sent[0].extra), undefined);
   assert.equal(env.BOT_KV.store.get("lebxd:await:7"), undefined);
 
   sent.length = 0;
@@ -744,6 +800,7 @@ test("tg2tm and lebxd use separate tokens, paths, and KV prefixes", async () => 
   sent.length = 0;
   await handle(post("/lebxd", "/start", 9), env, { sendMessage });
   assert.match(sent[0].text, /Letterboxd export ZIP/);
+  assert.equal(miniAppButton(sent[0].extra).web_app.url, MINI_APP_URL);
   assert.ok(env.BOT_KV.store.get("lebxd:await:9"));
   assert.equal(env.BOT_KV.store.get("await:letterboxd:9"), undefined);
 
