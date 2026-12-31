@@ -208,11 +208,9 @@ body.revealed {
 }
 
 .proposal-name,
-.proposal-rest {
+.proposal-ask,
+.proposal-madame {
   display: block;
-}
-
-.proposal-name {
   white-space: nowrap;
 }
 

@@ -164,13 +164,21 @@
 
   function fitProposal() {
     const proposal = document.getElementById("proposal");
-    const name = proposal && proposal.querySelector(".proposal-name");
-    if (!proposal || !name) return;
+    const lines = proposal
+      ? proposal.querySelectorAll(".proposal-name, .proposal-ask, .proposal-madame")
+      : [];
+    if (!proposal || !lines.length) return;
     const maxPx = 29.6;
     const minPx = 16;
     let size = maxPx;
     proposal.style.fontSize = size + "px";
-    while (size > minPx && name.scrollWidth > name.clientWidth + 0.5) {
+    function overflowing() {
+      for (let i = 0; i < lines.length; i += 1) {
+        if (lines[i].scrollWidth > lines[i].clientWidth + 0.5) return true;
+      }
+      return false;
+    }
+    while (size > minPx && overflowing()) {
       size -= 0.5;
       proposal.style.fontSize = size + "px";
     }
