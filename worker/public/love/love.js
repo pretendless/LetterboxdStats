@@ -162,11 +162,26 @@
       });
   }
 
+  function fitProposal() {
+    const proposal = document.getElementById("proposal");
+    const name = proposal && proposal.querySelector(".proposal-name");
+    if (!proposal || !name) return;
+    const maxPx = 29.6;
+    const minPx = 16;
+    let size = maxPx;
+    proposal.style.fontSize = size + "px";
+    while (size > minPx && name.scrollWidth > name.clientWidth + 0.5) {
+      size -= 0.5;
+      proposal.style.fontSize = size + "px";
+    }
+  }
+
   function showReveal() {
     emblemEl.hidden = true;
     statusEl.hidden = true;
     revealEl.hidden = false;
     document.body.classList.add("revealed");
+    fitProposal();
     loadGifFrames().then(startHeart);
   }
 
@@ -182,7 +197,14 @@
 
   window.addEventListener("resize", function () {
     if (painting) paintHeart();
+    if (!revealEl.hidden) fitProposal();
   });
+
+  if (document.fonts && document.fonts.ready) {
+    document.fonts.ready.then(function () {
+      if (!revealEl.hidden) fitProposal();
+    });
+  }
 
   loadGifFrames();
 

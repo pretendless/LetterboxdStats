@@ -276,8 +276,9 @@ test("love page keeps the /app wordmark, a script Love button, and a playing ful
   assert.equal(word[1], 0x50);
   assert.ok(circles.length > 1000);
   assert.ok(word.length > 1000);
-  assert.match(html, /Арсения-Филадельф Гонзалез, будешь ли ты моей Madame ❤️/);
-  assert.doesNotMatch(html, /Арсениа-Филадельф Гонзалез, будешь ли ты моей Madame ❤️/);
+  assert.match(html, /<span class="proposal-name">Арсения-Филадельф Гонзалез,<\/span>/);
+  assert.match(html, /<span class="proposal-rest">будешь ли ты моей Madame ❤️<\/span>/);
+  assert.doesNotMatch(html, /Арсениа-Филадельф/);
   assert.match(html, /id="heart"/);
   assert.match(html, /<canvas class="heart"/);
   assert.match(html, /\/love\/love-heart\.gif/);
@@ -298,6 +299,7 @@ test("love page keeps the /app wordmark, a script Love button, and a playing ful
   assert.match(js, /\/love\/love-heart\.jpg/);
   assert.match(js, /decodeLoveGif/);
   assert.match(js, /scheduleNextFrame/);
+  assert.match(js, /fitProposal/);
   assert.match(js, /drawStacked/);
   assert.match(js, /drawCover/);
   assert.match(js, /drawImage/);
@@ -316,7 +318,8 @@ test("love page keeps the /app wordmark, a script Love button, and a playing ful
   assert.match(css, /drop-shadow/);
   assert.match(css, /top: 50%/);
   assert.match(css, /left: 50%/);
-  assert.match(css, /width: min\(22rem, calc\(100% - 32px\)\)/);
+  assert.match(css, /width: calc\(100% - 16px\)/);
+  assert.match(css, /\.proposal-name[\s\S]*white-space:\s*nowrap/);
   assert.doesNotMatch(css, /object-fit:\s*cover/);
   assert.match(css, /Great Vibes/);
   assert.match(css, /\/love\/fonts\/great-vibes-love\.woff/);

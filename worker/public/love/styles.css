@@ -195,8 +195,8 @@ body.revealed {
   top: 50%;
   z-index: 1;
   margin: 0;
-  padding: 12px 16px;
-  width: min(22rem, calc(100% - 32px));
+  padding: 12px 8px;
+  width: calc(100% - 16px);
   color: #ffffff;
   font-family: "Marck Script", cursive;
   font-size: 1.85rem;
@@ -205,6 +205,15 @@ body.revealed {
   text-align: center;
   text-shadow: 0 2px 16px rgba(0, 0, 0, 0.9);
   transform: translate(-50%, -50%);
+}
+
+.proposal-name,
+.proposal-rest {
+  display: block;
+}
+
+.proposal-name {
+  white-space: nowrap;
 }
 
 .hero[hidden],
