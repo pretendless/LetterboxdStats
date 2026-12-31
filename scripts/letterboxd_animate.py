@@ -2,7 +2,7 @@
 
     dates BEFORE_ZIP AFTER_ZIP saved|sent     the two dates to show, or null: nothing to compare
     record SCRIPT ZIP PICTURES [again]        run a chart script and keep a Picture of every chart
-    make BEFORE AFTER OUT SECONDS SINCE NOW   the MP4 of every chart that changed
+    make BEFORE AFTER OUT SECONDS SINCE NOW   the MP4 of every chart that should be animated
 
 dates and make print JSON. Everything else that goes wrong is one error type on stderr: the run
 log is public, and a Picture holds film titles. No failure here may cost a chart: record runs
