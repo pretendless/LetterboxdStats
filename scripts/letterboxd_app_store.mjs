@@ -181,7 +181,7 @@ export async function publish(env = process.env) {
     return true;
   }
   if (run.status !== "failed") {
-    const needZip = run.source === "library";
+    const needZip = run.source === "library" || run.source === "test";
     await writeRun(env, jobId, {
       ...run,
       status: "failed",

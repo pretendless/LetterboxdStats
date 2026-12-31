@@ -3,7 +3,9 @@ import {
   DEFAULT_REF,
   DEFAULT_REPO,
   LIBRARY_SOURCE,
+  TEST_SOURCE,
   dispatchLetterboxdWorkflow,
+  isSavedLibrarySource,
   encodeActiveLetterboxd,
   findLetterboxdRun,
   letterboxdActiveKey,
@@ -106,7 +108,8 @@ async function readRun(kv, jobId) {
   }
 }
 
-function sourceFor({ owner, library, zip }) {
+function sourceFor({ owner, library, zip, noRss }) {
+  if (owner && noRss) return TEST_SOURCE;
   if (owner && library) return LIBRARY_SOURCE;
   if (zip) return "zip";
   if (owner) return LIBRARY_SOURCE;
@@ -132,7 +135,8 @@ async function startAppRun(env, userId, deps) {
   const owner = isOwner(userId, env.LETTERBOXD_OWNER_IDS);
   const library = Boolean(await kvText(kv, appLibraryKey(userId)));
   const zip = Boolean(await kvText(kv, appZipFlagKey(userId)));
-  const source = sourceFor({ owner, library, zip });
+  const options = await loadAppPrefs(kv, userId, { admin: owner });
+  const source = sourceFor({ owner, library, zip, noRss: owner && options.noRss });
   if (!source) return { ok: true, needZip: true };
 
   if (!env.GHLEBXD_DISPATCH_TOKEN) {
@@ -142,7 +146,6 @@ async function startAppRun(env, userId, deps) {
   const jobId = newLetterboxdJobId(typeof deps.now === "function" ? deps.now : () => new Date());
   const createdAt = typeof deps.now === "function" ? deps.now().toISOString() : new Date().toISOString();
   const startedAt = typeof deps.now === "function" ? deps.now().getTime() : Date.now();
-  const options = await loadAppPrefs(kv, userId);
   const chatId = String(userId);
   const run = {
     userId: chatId,
@@ -192,9 +195,9 @@ async function startAppRun(env, userId, deps) {
         jobId,
         chatId,
         fileId: "",
-        source: source === LIBRARY_SOURCE ? LIBRARY_SOURCE : undefined,
+        source: isSavedLibrarySource(source) ? source : undefined,
         options,
-        appZip: source !== LIBRARY_SOURCE,
+        appZip: !isSavedLibrarySource(source),
       });
     } catch (err) {
       console.error("mini app dispatch failed", err && err.message);

@@ -14,6 +14,7 @@
   let sessionOk = false;
   let busy = false;
   let options = defaultOptions();
+  let admin = false;
   let settingsView = "";
   let periodCustom = false;
 
@@ -30,6 +31,7 @@
     { id: "pace", label: "Pace" },
     { id: "period", label: "Period" },
     { id: "undated", label: "No diary date" },
+    { id: "norss", label: "NoRSS" },
   ];
 
   function defaultOptions() {
@@ -51,6 +53,7 @@
       dateFrom: "",
       dateTo: "",
       includeUndated: false,
+      noRss: false,
     };
   }
 
@@ -436,6 +439,7 @@
     if (id === "pace") return String(options.pace);
     if (id === "period") return periodSummary(options);
     if (id === "undated") return options.dateFrom ? yesNo(options.includeUndated) : "Full period";
+    if (id === "norss") return yesNo(options.noRss);
     return "";
   }
 
@@ -443,6 +447,7 @@
     return SETTINGS.filter((item) => {
       if (item.id === "top-review") return options.showReviews;
       if (item.id === "undated") return Boolean(options.dateFrom && options.dateTo);
+      if (item.id === "norss") return admin;
       return true;
     });
   }
@@ -491,7 +496,9 @@
   async function loadPrefs() {
     const { response, payload } = await postJson("/lebxd/app/prefs", { initData });
     if (response.ok && payload && payload.ok && payload.options) {
+      admin = Boolean(payload.admin);
       options = { ...defaultOptions(), ...payload.options };
+      if (!admin) options.noRss = false;
     }
   }
 
@@ -503,9 +510,12 @@
       options.dateTo = "";
       options.includeUndated = false;
     }
+    if (!admin) options.noRss = false;
     const { response, payload } = await postJson("/lebxd/app/prefs", { initData, options });
     if (response.ok && payload && payload.ok && payload.options) {
+      admin = Boolean(payload.admin);
       options = { ...defaultOptions(), ...payload.options };
+      if (!admin) options.noRss = false;
       return true;
     }
     return false;
@@ -834,6 +844,18 @@
           ],
           options.includeUndated,
           (value) => applyAndStay({ includeUndated: value }, id),
+        ),
+      );
+    } else if (id === "norss") {
+      nodes.push(help("Off: STATS uses the usual charts. On: STATS runs the same charts as /test."));
+      nodes.push(
+        choiceRow(
+          [
+            { label: "No", value: false },
+            { label: "Yes", value: true },
+          ],
+          options.noRss,
+          (value) => applyAndStay({ noRss: value }, id),
         ),
       );
     }

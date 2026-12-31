@@ -141,6 +141,7 @@ export function defaultLetterboxdOptions() {
     dateFrom: "",
     dateTo: "",
     includeUndated: false,
+    noRss: false,
   };
 }
 
@@ -236,6 +237,7 @@ export function normalizeLetterboxdOptions(options) {
     dateFrom: windowOk ? dateFrom : "",
     dateTo: windowOk ? dateTo : "",
     includeUndated: windowOk ? Boolean(src.includeUndated) : false,
+    noRss: src.noRss == null ? false : Boolean(src.noRss),
   };
 }
 
@@ -274,6 +276,7 @@ export function encodeAwaitLetterboxd(state = {}) {
   if (state.dateFrom) out.dateFrom = String(state.dateFrom);
   if (state.dateTo) out.dateTo = String(state.dateTo);
   if (state.includeUndated != null) out.includeUndated = Boolean(state.includeUndated);
+  if (state.noRss != null) out.noRss = Boolean(state.noRss);
   return JSON.stringify(out);
 }
 
@@ -316,6 +319,7 @@ export function decodeAwaitLetterboxd(raw) {
       dateFrom: String(parsed.dateFrom || ""),
       dateTo: String(parsed.dateTo || ""),
       includeUndated: parsed.includeUndated == null ? null : Boolean(parsed.includeUndated),
+      noRss: parsed.noRss == null ? null : Boolean(parsed.noRss),
     };
   } catch {
     return null;
@@ -452,7 +456,8 @@ export function formatLetterboxdSettingsBody(options) {
     `Search: ${formatKeywordSummaryList(opts.searchKeywords)}. ` +
     `Pace: ${opts.pace}. ` +
     `Period: ${period}.` +
-    undated
+    undated +
+    (opts.noRss ? "\nNoRSS: yes." : "")
   );
 }
 
@@ -566,6 +571,18 @@ const SETTINGS_SUMMARY_LEGACY_RE = new RegExp(
 );
 
 const NO_DIARY_DATE_RE = /No diary date:\s*(yes|no)\./i;
+const NORSS_SUMMARY_RE = /NoRSS:\s*(yes|no)\./i;
+
+/** Missing NoRSS means off. Only an explicit yes turns it on. */
+function noRssFromSummary(src) {
+  const match = String(src || "").match(NORSS_SUMMARY_RE);
+  return Boolean(match && String(match[1]).toLowerCase() === "yes");
+}
+
+function withNoRss(options, src) {
+  if (!options) return null;
+  return { ...options, noRss: noRssFromSummary(src) };
+}
 
 function parseQuotedKeywordList(raw) {
   const value = String(raw || "").trim();
@@ -642,6 +659,11 @@ function parsePaceAndPeriod(src, match, periodGroupIndex, yesNo) {
 export function parseLetterboxdSettingsSummary(text) {
   const src = plainTextForSettingsPaste(text);
   const yesNo = (value) => String(value).toLowerCase() === "yes";
+  const parsed = parseLetterboxdSettingsSummaryBody(src, yesNo);
+  return withNoRss(parsed, src);
+}
+
+function parseLetterboxdSettingsSummaryBody(src, yesNo) {
 
   // Current: Tops + Scale + Threshold … Top review: yes.
   // Groups: 1 topN 2 scale 3 minRated 4 rewatch 5 likes 6 tenPoint? 7 exclude 8 search 9 period
@@ -1544,6 +1566,15 @@ function promptFor(step, state, now = new Date()) {
       reply_markup: letterboxdUndatedKeyboard(),
     };
   }
+  if (step === "norss") {
+    return {
+      text: choicePrompt(
+        "NoRSS?",
+        "On: this run uses the same charts as /test. The feed is read and not saved, and animations compare with the last export. Off: the usual charts. Default is off.",
+      ),
+      reply_markup: letterboxdYesNoKeyboard("lb:norss", "no"),
+    };
+  }
   return letterboxdModePrompt();
 }
 
@@ -1587,6 +1618,7 @@ export function parseLetterboxdCallback(data) {
   if (raw === "lb:full") return { step: "range_start", choice: "full" };
   if (raw === "lb:endfull") return { step: "range_end", choice: "full" };
   if (raw === "lb:und:1" || raw === "lb:und:0") return { step: "undated", value: raw.endsWith("1") };
+  if (raw === "lb:norss:1" || raw === "lb:norss:0") return { step: "norss", value: raw.endsWith("1") };
   return null;
 }
 
@@ -1641,24 +1673,32 @@ function retry(state, text, now = new Date()) {
   return { state, messages: [withText(state.step, state, text, now)] };
 }
 
-function finish(state, patch) {
+function finish(state, patch, admin = false) {
   const merged = { ...state, ...patch };
+  const options = normalizeLetterboxdOptions(merged);
+  if (!admin) options.noRss = false;
   return {
     clear: true,
     dispatch: {
       fileId: merged.fileId,
       ...(merged.source ? { source: merged.source } : {}),
-      options: normalizeLetterboxdOptions(merged),
+      options,
     },
     messages: [],
   };
+}
+
+function finishOrNoRss(state, patch, now, admin) {
+  if (admin) return go({ ...state, ...patch }, "norss", now);
+  return finish(state, patch, false);
 }
 
 /**
  * One wizard step. Returns { state, messages, clear?, dispatch?, stale? }.
  * Invalid input stays on the step and does not dispatch.
  */
-export function advanceLetterboxdWizard(state, input, now = new Date()) {
+export function advanceLetterboxdWizard(state, input, now = new Date(), extra = {}) {
+  const admin = Boolean(extra && extra.admin);
   const step = state.step || "zip";
   const kind = input && input.kind;
   if (kind === "callback" && input.step !== step) {
@@ -1666,7 +1706,7 @@ export function advanceLetterboxdWizard(state, input, now = new Date()) {
   }
   if (step === "mode") {
     const choice = kind === "callback" ? input.choice : parseModeText(input.text);
-    if (choice === "defaults") return finish(state, defaultLetterboxdOptions());
+    if (choice === "defaults") return finish(state, defaultLetterboxdOptions(), admin);
     if (choice === "custom") return go(state, "top_n", now);
     if (choice === "paste") return go(state, "paste_settings", now);
     return retry(state, 'Need "default", "customize", or "paste settings". The report has not started.');
@@ -1683,7 +1723,7 @@ export function advanceLetterboxdWizard(state, input, now = new Date()) {
     }
     const parsed = parseLetterboxdSettingsSummary(input.text);
     if (!parsed) return retry(state, LETTERBOXD_PASTE_SETTINGS_RETRY, now);
-    return finish(state, parsed);
+    return finish(state, parsed, admin);
   }
   if (step === "top_n") {
     const value = kind === "callback" ? input.value : parseBounded(input.text, LETTERBOXD_TOP_N_MIN, LETTERBOXD_TOP_N_MAX);
@@ -1869,14 +1909,14 @@ export function advanceLetterboxdWizard(state, input, now = new Date()) {
   if (step === "period") {
     const choice = kind === "callback" ? input.choice : parsePeriodText(input.text);
     if (choice === "full") {
-      return finish(state, { dateFrom: "", dateTo: "", includeUndated: false });
+      return finishOrNoRss(state, { dateFrom: "", dateTo: "", includeUndated: false }, now, admin);
     }
     if (choice === "custom") return go(state, "range_start", now);
     return retry(state, "Need \"full period\" or \"custom range\". The report has not started.");
   }
   if (step === "range_start") {
     const full = kind === "callback" ? input.choice === "full" : parsePeriodText(input.text) === "full";
-    if (full) return finish(state, { dateFrom: "", dateTo: "", includeUndated: false });
+    if (full) return finishOrNoRss(state, { dateFrom: "", dateTo: "", includeUndated: false }, now, admin);
     if (kind === "callback" && input.year) {
       const year = input.year;
       return go({ ...state, dateFrom: `${year}-01-01`, dateTo: `${year}-12-31` }, "undated", now);
@@ -1896,7 +1936,7 @@ export function advanceLetterboxdWizard(state, input, now = new Date()) {
   }
   if (step === "range_end") {
     if (kind === "callback" && input.choice === "full") {
-      return finish(state, { dateFrom: "", dateTo: "", includeUndated: false });
+      return finishOrNoRss(state, { dateFrom: "", dateTo: "", includeUndated: false }, now, admin);
     }
     if (kind === "callback") return retry(state, LETTERBOXD_DATE_RETRY, now);
     const interval = parseWatchInterval(input.text);
@@ -1909,7 +1949,13 @@ export function advanceLetterboxdWizard(state, input, now = new Date()) {
   if (step === "undated") {
     const value = kind === "callback" ? input.value : parseYesNoText(input.text);
     if (value == null) return retry(state, "Need yes or no. The report has not started.");
-    return finish(state, { includeUndated: value });
+    return finishOrNoRss(state, { includeUndated: value }, now, admin);
+  }
+  if (step === "norss") {
+    if (!admin) return finish(state, { noRss: false }, false);
+    const value = kind === "callback" ? input.value : parseYesNoText(input.text);
+    if (value == null) return retry(state, "Need yes or no. The report has not started.");
+    return finish(state, { noRss: value }, true);
   }
   return { state, messages: [] };
 }

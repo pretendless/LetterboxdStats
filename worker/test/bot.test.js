@@ -302,7 +302,7 @@ test("/charts and a ZIP give the same questions and the same settings", async ()
     await open(say);
     sent.length = 0;
     const steps = [];
-    for (const answer of ["customize", "7", "10", "3", "yes", "yes", "no", "no", "no", "all", "custom range", "2021-06.2022", "yes"]) {
+    for (const answer of ["customize", "7", "10", "3", "yes", "yes", "no", "no", "no", "all", "custom range", "2021-06.2022", "yes", "no"]) {
       steps.push(JSON.parse(env.BOT_KV.store.get("lebxd:await:1001") || "{}").step);
       await say(answer);
     }
@@ -384,6 +384,44 @@ test("/test stays an unknown command for everyone else", async () => {
   }
   assert.deepEqual(BOT_COMMANDS.map(({ command }) => command), ["start", "stop"]);
   assert.doesNotMatch(DESCRIPTION + ABOUT, /\/test/);
+});
+
+test("NoRSS is offered only to owners, and a pasted line cannot turn it on for others", async () => {
+  const summary =
+    "Tops: 20. Scale: 5. Threshold: 4. Rewatches: no. Likes: yes. Top review: yes. " +
+    "Exclude: none. Search: none. Pace: 12. Period: full.\nNoRSS: yes.";
+
+  const ownerCalls = [];
+  const owner = chat(ownerEnv(), { fetch: githubFetch(ownerCalls) });
+  await owner.say("/charts");
+  await owner.say("customize");
+  for (const answer of ["20", "5", "4", "no", "yes", "yes", "yes", "no", "no", "12", "full period"]) {
+    await owner.say(answer);
+  }
+  assert.match(owner.sent.at(-1).text, /NoRSS/);
+  await owner.say("yes");
+  assert.equal(dispatches(ownerCalls)[0].source, "test");
+
+  const guestCalls = [];
+  const guest = chat(envWith(), { id: 7, fetch: githubFetch(guestCalls) });
+  await guest.say("/start");
+  await guest.say({ document: ZIP });
+  await guest.say("paste settings");
+  await guest.say(summary);
+  const [guestInputs] = dispatches(guestCalls);
+  assert.equal(guestInputs.source, undefined);
+  assert.equal(guest.sent.map((row) => row.text).join("\n").includes("NoRSS"), false);
+
+  const loginCalls = [];
+  const login = chat({ ...envWith(), LOGIN_CHAT_IDS: "5" }, { id: 5, fetch: githubFetch(loginCalls) });
+  await login.say("/start");
+  await login.say({ document: ZIP });
+  await login.say("customize");
+  for (const answer of ["20", "5", "4", "no", "yes", "yes", "yes", "no", "no", "12", "full period"]) {
+    await login.say(answer);
+  }
+  assert.equal(login.sent.map((row) => row.text).join("\n").includes("NoRSS"), false);
+  assert.equal(dispatches(loginCalls)[0].source, undefined);
 });
 
 test("inline default button answers the callback before dispatch", async () => {
