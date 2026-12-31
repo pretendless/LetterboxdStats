@@ -55,6 +55,38 @@ test("compare refuses a non-owner even if the step runs", async () => {
   assert.deepEqual(await step("compare", { chatId: "7", telegram }), { ok: true, sent: [], output: "" });
 });
 
+test("compare of an app ZIP uses that file, and a first export is not marked compared", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "app-compare-"));
+  const zip = join(dir, "export.zip");
+  writeFileSync(zip, "PK invented");
+  const seen = join(dir, "seen");
+  const telegram = async () => assert.fail("must not call Telegram");
+  try {
+    const comparedPath = fakePython(dir, `echo "$4" > "${seen}"; echo '{"status":"compared","messages":["Library comparison"]}' > "$3"`);
+    const compared = await step("compare", {
+      telegram,
+      env: { PATH: comparedPath, APP_ZIP: zip, LETTERBOXD_APP: "true", LEBXDBOT_TOKEN: "t" },
+    });
+    assert.equal(compared.ok, true);
+    assert.equal(readFileSync(seen, "utf8").trim(), zip);
+    assert.equal(compared.output, "compared=true\n");
+    assert.deepEqual(compared.sent, []);
+
+    const baselineDir = join(dir, "baseline");
+    mkdirSync(baselineDir);
+    const baselinePath = fakePython(baselineDir, `echo "$4" > "${seen}"; echo '{"status":"baseline","messages":["Your next export will be compared"]}' > "$3"`);
+    const baseline = await step("compare", {
+      telegram,
+      env: { PATH: baselinePath, APP_ZIP: zip, LETTERBOXD_APP: "true", LEBXDBOT_TOKEN: "t" },
+    });
+    assert.equal(baseline.ok, true);
+    assert.equal(baseline.output, "");
+    assert.deepEqual(baseline.sent, []);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("compare tells the owner when the export could not be read", async () => {
   const calls = [];
   const { ok } = await step("compare", {

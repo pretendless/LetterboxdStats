@@ -1,7 +1,6 @@
 (function () {
   const statusEl = document.getElementById("status");
   const chartsEl = document.getElementById("charts");
-  const zipPrompt = document.getElementById("zip-prompt");
   const zipInput = document.getElementById("zip");
   const buildButton = document.getElementById("build");
   const gearButton = document.getElementById("settings");
@@ -74,13 +73,10 @@
     statusEl.textContent = text || "";
   }
 
-  function showZipPrompt(show) {
-    zipPrompt.hidden = !show;
-  }
-
   function setBusy(next) {
     busy = next;
     buildButton.disabled = next;
+    zipInput.disabled = next;
   }
 
   async function readJson(response) {
@@ -361,8 +357,7 @@
       }
       if (payload.status === "failed") {
         if (payload.needZip) {
-          showStatus("");
-          showZipPrompt(true);
+          showStatus("Choose your Letterboxd export ZIP.");
           return;
         }
         showStatus(payload.error || "Charts were not created.");
@@ -403,7 +398,7 @@
       await showCharts(payload.last.jobId, payload.last.files, payload.last.animationReason, generation);
     }
     if (payload.failed && payload.failed.needZip && !(payload.last && payload.last.jobId)) {
-      showZipPrompt(true);
+      showStatus("Choose your Letterboxd export ZIP.");
       return;
     }
     if (payload.failed && payload.failed.error && !(payload.last && payload.last.jobId)) {
@@ -414,7 +409,6 @@
   async function startCharts() {
     if (!sessionOk || busy) return;
     setBusy(true);
-    showZipPrompt(false);
     beginGeneration("");
     try {
       const { response, payload } = await postJson("/lebxd/app/start", { initData });
@@ -424,8 +418,7 @@
         return;
       }
       if (payload.needZip) {
-        showStatus("");
-        showZipPrompt(true);
+        showStatus("Choose your Letterboxd export ZIP.");
         await restoreCharts();
         return;
       }
@@ -452,20 +445,16 @@
       const payload = await readJson(response);
       if (!response.ok || !payload || !payload.ok) {
         showStatus((payload && payload.error) || "Could not save the export.");
-        showZipPrompt(true);
         return;
       }
-      showZipPrompt(false);
       if (payload.needZip) {
-        showStatus("");
-        showZipPrompt(true);
+        showStatus("Choose your Letterboxd export ZIP.");
         return;
       }
       beginGeneration(payload.jobId);
       await pollRun(payload.jobId);
     } catch {
       showStatus("Could not save the export.");
-      showZipPrompt(true);
     } finally {
       setBusy(false);
       zipInput.value = "";

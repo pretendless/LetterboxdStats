@@ -163,7 +163,16 @@ export async function publish(env = process.env) {
   else if (!animationReason) animationReason = "The animation files were not created, so the still charts are shown.";
   if (kept.length) {
     const userId = String(run.userId || "").trim();
+    let latest = true;
     if (/^[1-9][0-9]{0,15}$/.test(userId)) {
+      try {
+        const current = await kvGet(env, `lebxd:app:${userId}`);
+        latest = !current || current === jobId;
+      } catch {
+        latest = true;
+      }
+    }
+    if (latest && /^[1-9][0-9]{0,15}$/.test(userId)) {
       try {
         await kvPut(env, `lebxd:library:${userId}`, "1");
       } catch {
@@ -171,7 +180,7 @@ export async function publish(env = process.env) {
       }
     }
     await writeRun(env, jobId, { ...run, status: "done", files: kept, error: "", animationReason });
-    if (/^[1-9][0-9]{0,15}$/.test(userId)) {
+    if (latest && /^[1-9][0-9]{0,15}$/.test(userId)) {
       try {
         await kvPut(env, `lebxd:applast:${userId}`, jobId);
       } catch {

@@ -1,9 +1,11 @@
 // Mini App STATS: ZIP upload, chart run, and media. Identity comes from verified initData.
+import { cancelRunUrl, githubHeaders } from "../../vm/dispatch.js";
 import {
   DEFAULT_REF,
   DEFAULT_REPO,
   LIBRARY_SOURCE,
   TEST_SOURCE,
+  decodeActiveLetterboxd,
   dispatchLetterboxdWorkflow,
   isSavedLibrarySource,
   encodeActiveLetterboxd,
@@ -121,22 +123,57 @@ async function rememberDoneRun(kv, userId, jobId, run) {
   await kv.put(appLastDoneKey(userId), jobId);
 }
 
-async function startAppRun(env, userId, deps) {
+async function cancelBuildingRun(env, userId, jobId, run, deps) {
+  const kv = env.BOT_KV;
+  const chatId = String(userId);
+  await kv.put(letterboxdCancelKey(jobId), "1");
+  const active = decodeActiveLetterboxd(await kvText(kv, letterboxdActiveKey(chatId)));
+  if (active && active.jobId === jobId) {
+    await kv.put(
+      letterboxdActiveKey(chatId),
+      encodeActiveLetterboxd({ ...active, status: "cancelled" }),
+    );
+  }
+  if (run && run.status === "building") {
+    await kv.put(
+      appRunKey(jobId),
+      JSON.stringify({ ...run, status: "failed", error: "A new export was uploaded." }),
+    );
+  }
+  const runId = active && active.jobId === jobId ? active.runId : "";
+  if (!runId || !env.GHLEBXD_DISPATCH_TOKEN) return;
+  const fetchImpl = deps.fetch || fetch;
+  const repo = env.GH_REPO || DEFAULT_REPO;
+  try {
+    await fetchImpl(cancelRunUrl(repo, runId), {
+      method: "POST",
+      headers: githubHeaders(env.GHLEBXD_DISPATCH_TOKEN),
+    });
+  } catch (err) {
+    console.error("mini app cancel failed", err && err.message);
+  }
+}
+
+async function startAppRun(env, userId, deps, { fromZip = false } = {}) {
   const kv = env.BOT_KV;
   const latestId = await kvText(kv, appLatestKey(userId));
   if (latestId && JOB_ID.test(latestId)) {
     const current = await readRun(kv, latestId);
     if (current && String(current.userId) === String(userId) && current.status === "building") {
-      return { ok: true, status: "building", jobId: latestId };
+      if (!fromZip) return { ok: true, status: "building", jobId: latestId };
+      await cancelBuildingRun(env, userId, latestId, current, deps);
+    } else {
+      await rememberDoneRun(kv, userId, latestId, current);
     }
-    await rememberDoneRun(kv, userId, latestId, current);
   }
 
   const owner = isOwner(userId, env.LETTERBOXD_OWNER_IDS);
   const library = Boolean(await kvText(kv, appLibraryKey(userId)));
   const zip = Boolean(await kvText(kv, appZipFlagKey(userId)));
   const options = await loadAppPrefs(kv, userId, { admin: owner });
-  const source = sourceFor({ owner, library, zip, noRss: owner && options.noRss });
+  // A newly uploaded ZIP is always charted as that export, even when a library
+  // already exists or NoRSS would send STATS down the /test path.
+  const source = fromZip ? "zip" : sourceFor({ owner, library, zip, noRss: owner && options.noRss });
   if (!source) return { ok: true, needZip: true };
 
   if (!env.GHLEBXD_DISPATCH_TOKEN) {
@@ -260,7 +297,7 @@ async function handleZip(request, env, deps) {
   if (!isZipBytes(bytes)) return json({ ok: false, error: "Send a Letterboxd export ZIP." }, 400);
   await env.BOT_KV.put(appZipKey(verified.userId), bytes);
   await env.BOT_KV.put(appZipFlagKey(verified.userId), "1");
-  const started = await startAppRun(env, verified.userId, deps);
+  const started = await startAppRun(env, verified.userId, deps, { fromZip: true });
   return json(started, started.ok ? 200 : 503);
 }
 
