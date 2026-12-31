@@ -163,9 +163,9 @@ test("static shell is English, with the emblem, a stats button, and a settings g
   assert.match(html, /lang="en"/);
   assert.match(html, /alt="Letterboxd"/);
   assert.match(html, /\/app\/letterboxd-lockup\.svg/);
-  assert.match(html, /class="stats-word">stats</);
+  assert.match(html, /class="stats-word">Stats</);
   assert.match(html, /id="build"/);
-  assert.match(html, /aria-label="stats"/);
+  assert.match(html, /aria-label="Stats"/);
   assert.match(html, /id="settings"/);
   assert.match(html, /aria-label="Settings"/);
   assert.match(word, /#FF7F00/);
@@ -195,7 +195,7 @@ test("static shell is English, with the emblem, a stats button, and a settings g
   assert.match(css, /20 \/ 449/);
   assert.match(css, /background: #ffffff/);
   assert.match(css, /color: #000000/);
-  assert.match(css, /122 \/ 449/);
+  assert.match(css, /108 \/ 449/);
   assert.ok(font.length > 1000);
   assert.match(word, /<path /);
   assert.match(word, /fill="#ffffff"/);
