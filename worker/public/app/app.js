@@ -10,6 +10,7 @@
   const settingsTitle = document.getElementById("settings-title");
   const settingsBody = document.getElementById("settings-body");
   const chartsNote = document.getElementById("charts-note");
+  const chartsPanel = document.getElementById("charts-panel");
   const tg = window.Telegram && window.Telegram.WebApp ? window.Telegram.WebApp : null;
   let sessionOk = false;
   let busy = false;
@@ -102,6 +103,10 @@
   let galleryToken = 0;
   let galleryObserver = null;
   const galleryUrls = [];
+  let viewGeneration = 0;
+  let activeJobId = "";
+  let shownJobId = "";
+  let shownStems = [];
 
   function showChartsNote(text) {
     if (!chartsNote) return;
@@ -119,6 +124,16 @@
     galleryUrls.length = 0;
     chartsEl.replaceChildren();
     showChartsNote("");
+    shownJobId = "";
+    shownStems = [];
+  }
+
+  function beginGeneration(jobId) {
+    viewGeneration += 1;
+    activeJobId = jobId || "";
+    clearCharts();
+    showStatus("Building charts…");
+    if (chartsPanel) chartsPanel.scrollIntoView({ block: "start" });
   }
 
   function chartEntries(files) {
@@ -251,30 +266,18 @@
     figure.dataset.loading = "0";
   }
 
-  async function showCharts(jobId, files, animationReason) {
-    const token = ++galleryToken;
+  function observeGallery(jobId, entries, figures, token) {
+    const loadVisible = (figure, entry) => {
+      loadChart(jobId, entry, figure, token);
+    };
     if (galleryObserver) {
       galleryObserver.disconnect();
       galleryObserver = null;
     }
-    for (const url of galleryUrls) URL.revokeObjectURL(url);
-    galleryUrls.length = 0;
-    const entries = chartEntries(files);
-    const figures = entries.map((entry) => {
-      const figure = document.createElement("figure");
-      figure.dataset.stem = entry.stem;
-      return figure;
-    });
-    chartsEl.replaceChildren(...figures);
-    const hasVideo = entries.some((entry) => entry.video);
-    showChartsNote(!hasVideo && animationReason ? animationReason : "");
-    if (chartsEl.firstElementChild) chartsEl.firstElementChild.scrollIntoView({ block: "start" });
-    const loadVisible = (figure, entry) => {
-      loadChart(jobId, entry, figure, token);
-    };
     if (typeof IntersectionObserver === "function") {
       galleryObserver = new IntersectionObserver(
         (records) => {
+          if (token !== galleryToken) return;
           for (const record of records) {
             if (!record.isIntersecting) continue;
             const figure = record.target;
@@ -295,16 +298,65 @@
     }
   }
 
+  async function showCharts(jobId, files, animationReason, generation = viewGeneration) {
+    if (generation !== viewGeneration) return;
+    const entries = chartEntries(files);
+    const stems = entries.map((entry) => entry.stem);
+    const sameRun = shownJobId === jobId && shownStems.length > 0 && shownStems.every((stem, index) => stems[index] === stem);
+    if (sameRun && stems.length === shownStems.length) {
+      const hasVideo = entries.some((entry) => entry.video);
+      showChartsNote(!hasVideo && animationReason ? animationReason : "");
+      return;
+    }
+    const appending = sameRun && stems.length > shownStems.length;
+    const token = appending ? galleryToken : ++galleryToken;
+    if (!appending) {
+      if (galleryObserver) {
+        galleryObserver.disconnect();
+        galleryObserver = null;
+      }
+      for (const url of galleryUrls) URL.revokeObjectURL(url);
+      galleryUrls.length = 0;
+    }
+    if (generation !== viewGeneration) return;
+    const figures = appending
+      ? [...chartsEl.querySelectorAll("figure")]
+      : entries.map((entry) => {
+          const figure = document.createElement("figure");
+          figure.dataset.stem = entry.stem;
+          return figure;
+        });
+    if (appending) {
+      for (let index = shownStems.length; index < entries.length; index++) {
+        const figure = document.createElement("figure");
+        figure.dataset.stem = entries[index].stem;
+        chartsEl.appendChild(figure);
+        figures.push(figure);
+      }
+    } else {
+      chartsEl.replaceChildren(...figures);
+    }
+    shownJobId = jobId;
+    shownStems = stems;
+    const hasVideo = entries.some((entry) => entry.video);
+    showChartsNote(!hasVideo && animationReason ? animationReason : "");
+    if (!appending && chartsEl.firstElementChild) chartsEl.firstElementChild.scrollIntoView({ block: "start" });
+    observeGallery(jobId, entries, figures, token);
+  }
+
   async function pollRun(jobId) {
+    const generation = viewGeneration;
     for (let attempt = 0; attempt < 450; attempt++) {
+      if (generation !== viewGeneration || jobId !== activeJobId) return;
       const { response, payload } = await postJson("/lebxd/app/run", { initData, jobId });
+      if (generation !== viewGeneration || jobId !== activeJobId) return;
       if (!response.ok || !payload || !payload.ok) {
         showStatus((payload && payload.error) || "Could not read the chart run.");
         return;
       }
       if (payload.status === "done") {
         showStatus("");
-        await showCharts(jobId, payload.files, payload.animationReason);
+        await showCharts(jobId, payload.files, payload.animationReason, generation);
         return;
       }
       if (payload.status === "failed") {
@@ -316,27 +368,39 @@
         showStatus(payload.error || "Charts were not created.");
         return;
       }
+      if (Array.isArray(payload.files) && payload.files.length) {
+        await showCharts(jobId, payload.files, "", generation);
+      }
       showStatus("Building charts…");
       await new Promise((resolve) => setTimeout(resolve, 2000));
     }
-    showStatus("Charts are taking longer than usual. Tap STATS again later.");
+    if (generation === viewGeneration && jobId === activeJobId) {
+      showStatus("Charts are taking longer than usual. Tap STATS again later.");
+    }
   }
 
   async function restoreCharts() {
+    const generation = viewGeneration;
     const { response, payload } = await postJson("/lebxd/app/state", { initData });
+    if (generation !== viewGeneration) return;
     if (!response.ok || !payload || !payload.ok) return;
-    if (payload.last && payload.last.jobId) {
-      await showCharts(payload.last.jobId, payload.last.files, payload.last.animationReason);
-    }
     if (payload.building && payload.building.jobId) {
+      beginGeneration(payload.building.jobId);
       setBusy(true);
-      showStatus("Building charts…");
       try {
+        if (Array.isArray(payload.building.files) && payload.building.files.length) {
+          await showCharts(payload.building.jobId, payload.building.files, "", viewGeneration);
+        }
         await pollRun(payload.building.jobId);
       } finally {
         setBusy(false);
       }
       return;
+    }
+    if (generation !== viewGeneration) return;
+    if (payload.last && payload.last.jobId) {
+      activeJobId = payload.last.jobId;
+      await showCharts(payload.last.jobId, payload.last.files, payload.last.animationReason, generation);
     }
     if (payload.failed && payload.failed.needZip && !(payload.last && payload.last.jobId)) {
       showZipPrompt(true);
@@ -351,21 +415,25 @@
     if (!sessionOk || busy) return;
     setBusy(true);
     showZipPrompt(false);
-    showStatus("Building charts…");
+    beginGeneration("");
     try {
       const { response, payload } = await postJson("/lebxd/app/start", { initData });
       if (!response.ok || !payload || !payload.ok) {
         showStatus((payload && payload.error) || "Could not start the charts.");
+        await restoreCharts();
         return;
       }
       if (payload.needZip) {
         showStatus("");
         showZipPrompt(true);
+        await restoreCharts();
         return;
       }
+      activeJobId = payload.jobId;
       await pollRun(payload.jobId);
     } catch {
       showStatus("Could not start the charts.");
+      await restoreCharts();
     } finally {
       setBusy(false);
     }
@@ -393,7 +461,7 @@
         showZipPrompt(true);
         return;
       }
-      showStatus("Building charts…");
+      beginGeneration(payload.jobId);
       await pollRun(payload.jobId);
     } catch {
       showStatus("Could not save the export.");
