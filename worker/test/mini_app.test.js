@@ -159,10 +159,17 @@ test("static shell is English, with the emblem, a stats button, and a settings g
   const wrangler = readFileSync(join(ROOT, "wrangler.toml"), "utf8");
   const font = readFileSync(join(ROOT, "public", "app", "fonts", "great-vibes-stats.woff"));
   const word = readFileSync(join(ROOT, "public", "app", "letterboxd-lockup.svg"), "utf8");
+  const photo = readFileSync(join(ROOT, "public", "app", "truffaut-bg.jpg"));
 
   assert.match(html, /lang="en"/);
   assert.match(html, /alt="Letterboxd"/);
   assert.match(html, /\/app\/letterboxd-lockup\.svg/);
+  assert.match(html, /\/app\/truffaut-bg\.jpg/);
+  assert.match(html, /class="hero-photo"/);
+  assert.match(html, /Scroll down for the charts\./);
+  assert.match(html, /id="charts"/);
+  assert.match(html, /class="charts-panel"/);
+  assert.doesNotMatch(html, /love-heart|heart\.gif|class="heart"/);
   assert.match(html, /class="stats-word">Stats</);
   assert.match(html, /id="build"/);
   assert.match(html, /aria-label="Stats"/);
@@ -197,6 +204,9 @@ test("static shell is English, with the emblem, a stats button, and a settings g
   assert.match(css, /color: #000000/);
   assert.match(css, /108 \/ 449/);
   assert.ok(font.length > 1000);
+  assert.equal(photo[0], 0xff);
+  assert.equal(photo[1], 0xd8);
+  assert.ok(photo.length > 1000);
   assert.match(word, /<path /);
   assert.match(word, /fill="#ffffff"/);
   assert.match(wrangler, /\[assets\]/);

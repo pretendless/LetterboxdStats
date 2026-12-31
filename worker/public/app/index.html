@@ -16,13 +16,20 @@
         />
       </svg>
     </button>
-    <div class="lockup">
-      <img class="mark" src="/app/letterboxd-lockup.svg" alt="Letterboxd" />
-      <button type="button" class="stats-button" id="build" aria-label="Stats">
-        <span class="stats-word">Stats</span>
-      </button>
-    </div>
-    <p class="status" id="status" hidden></p>
+    <section class="hero">
+      <img class="hero-photo" src="/app/truffaut-bg.jpg" alt="" />
+      <div class="lockup">
+        <img class="mark" src="/app/letterboxd-lockup.svg" alt="Letterboxd" />
+        <button type="button" class="stats-button" id="build" aria-label="Stats">
+          <span class="stats-word">Stats</span>
+        </button>
+      </div>
+    </section>
+    <section class="charts-panel">
+      <p class="charts-caption">Scroll down for the charts.</p>
+      <p class="status" id="status" hidden></p>
+    </section>
+    <section class="charts" id="charts" aria-label="Charts"></section>
     <script src="/app/app.js"></script>
   </body>
 </html>
