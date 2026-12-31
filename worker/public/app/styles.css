@@ -76,24 +76,26 @@ body {
 
 .stats-button {
   width: calc(var(--lockup) * 245 / 449);
-  height: calc(var(--lockup) * 58 / 449);
-  margin-top: calc(var(--lockup) * 18 / 449);
-  border: 2px solid #ffffff;
-  border-radius: calc(var(--lockup) * 10 / 449);
-  background: transparent;
+  height: calc(var(--lockup) * 96 / 449);
+  margin-top: calc(var(--lockup) * 20 / 449);
+  border: 0;
+  border-radius: calc(var(--lockup) * 14 / 449);
+  background: #ffffff;
   padding: 0;
-  color: #ffffff;
+  color: #000000;
   display: grid;
   place-items: center;
+  overflow: hidden;
 }
 
 .stats-word {
   display: block;
   font-family: "Great Vibes", "Segoe Script", "Snell Roundhand", "Apple Chancery", cursive;
-  font-size: calc(var(--lockup) * 52 / 449);
+  font-size: calc(var(--lockup) * 122 / 449);
   font-weight: 400;
-  line-height: 1;
-  transform: translateY(0.04em);
+  line-height: 0.78;
+  color: #000000;
+  transform: translateY(0.05em);
 }
 
 .status {
