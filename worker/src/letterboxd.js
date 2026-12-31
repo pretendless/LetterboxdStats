@@ -32,6 +32,7 @@ import {
   parseStartCommand,
 } from "../../vm/letterboxd_genres.js";
 import { ownerOfMessage } from "../../vm/letterboxd_owners.mjs";
+import { miniAppStartExtra } from "./mini_app.js";
 
 const NO_DISPATCH_TOKEN = "Run is not configured: missing secret GHLEBXD_DISPATCH_TOKEN.";
 
@@ -222,7 +223,7 @@ export async function handleLetterboxdCommand(env, message, deps = {}) {
     return true;
   }
   await kv.put(awaitLetterboxdKey(chatId), encodeAwaitLetterboxd({ since: new Date().toISOString() }));
-  await send(env, chatId, letterboxdPromptText());
+  await send(env, chatId, letterboxdPromptText(), miniAppStartExtra(message));
   return true;
 }
 
