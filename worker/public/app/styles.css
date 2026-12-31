@@ -1,6 +1,6 @@
 @font-face {
-  font-family: "Great Vibes";
-  src: url("/app/fonts/great-vibes-stats.woff") format("woff");
+  font-family: "Archivo Black";
+  src: url("/app/fonts/archivo-black-stats.woff") format("woff");
   font-weight: 400;
   font-style: normal;
   font-display: swap;
@@ -114,29 +114,28 @@ body {
 .stats-button {
   position: absolute;
   left: 50%;
-  top: 67.6%;
-  width: 73.62cqw;
-  height: 40cqw;
+  top: 66.2%;
+  width: max-content;
+  height: max-content;
   border: 0;
-  border-radius: 3.6cqw;
+  border-radius: 2.2cqw;
   background: linear-gradient(180deg, #2C3440, #14181C);
-  padding: 2.6cqw 1.8cqw 2cqw;
+  padding: 2.15cqw 2.8cqw 2.15cqw;
   color: #ffffff;
   display: grid;
   place-items: center;
-  overflow: hidden;
   transform: translateX(-50%);
   pointer-events: auto;
 }
 
 .stats-word {
   display: block;
-  font-family: "Great Vibes", "Segoe Script", "Snell Roundhand", "Apple Chancery", cursive;
-  font-size: 34.8cqw;
+  font-family: "Archivo Black", "Arial Black", sans-serif;
+  font-size: 10.3cqw;
   font-weight: 400;
   line-height: 1;
+  letter-spacing: 0.02em;
   color: #ffffff;
-  transform: translate(-0.055em, 0.12em);
 }
 
 .charts-panel {
