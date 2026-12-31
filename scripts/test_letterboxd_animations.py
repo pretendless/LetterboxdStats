@@ -135,10 +135,10 @@ def test_owner_gets_animations_without_still_copies():
     charts = {r["photo"][0]: r for r in usual.sent("sendPhoto")}
     assert len(charts) >= 32 and not usual.sent("sendAnimation", "sendMediaGroup")
 
-    # Each chart keeps its place in the chat. A chart that is animated is only the animation.
+    # Each chart keeps its place in the chat. A chart that changed is only the animation.
     places = [r for r in job.sent() if r["method"] in ("sendPhoto", "sendAnimation")]
     clips = [r for r in places if r["method"] == "sendAnimation"]
-    assert len(places) == len(charts) and len(clips) >= 15
+    assert len(places) == len(charts) and len(clips) > 20
     changed = []
     for chart, got in zip(charts.values(), places, strict=True):
         if got["method"] == "sendPhoto":
@@ -150,14 +150,8 @@ def test_owner_gets_animations_without_still_copies():
         assert re.fullmatch(SINCE + r"(\d+ (changed|new|left)(, |$))+", line) or line == SINCE + "only details changed", line
         assert got["animation"][:2] == ["chart.mp4", "video/mp4"] and got["disable_notification"] == "true"
         assert int(got["width"]) <= 1280 and int(got["height"]) <= 2160 and 9 <= int(got["duration"]) <= 11
-    by_name = dict(zip(charts, places, strict=True))
-    # Same years, taller 2026 bar: the still chart. Pace gained weeks, so it is animated.
-    assert by_name["views_by_year.png"]["method"] == "sendPhoto"
-    assert by_name["viewing_pace.png"]["method"] == "sendAnimation"
-    assert by_name["viewing_pace_ratings.png"]["method"] == "sendAnimation"
-    assert by_name["viewing_pace_decades.png"]["method"] == "sendAnimation"
-    assert by_name["viewing_pace_genres.png"]["method"] == "sendAnimation"
-    assert by_name["viewing_pace_countries.png"]["method"] == "sendAnimation"
+    years = clips[changed.index("views_by_year.png")]["caption"]
+    assert years == f"<i>Film watches by year</i>\n{SINCE}1 changed", years
 
     stills = [name for name, _ in pictures(job.sent("sendPhoto"))]
     assert stills == [name for name in charts if name not in changed]
@@ -198,7 +192,7 @@ def test_everything_else_is_pictures_as_for_everyone():
     # Telegram refuses every animation: each picture comes at its place, and no album follows.
     job = Job(before, TEST_REFUSE="sendAnimation")
     assert job.sent() == plain().sent() and "sendAnimation HTTP 400" in job.log
-    assert [r["method"] for r in job.requests].count("sendAnimation") >= 15
+    assert [r["method"] for r in job.requests].count("sendAnimation") > 20
 
 
 def test_telegram_asks_to_wait():
