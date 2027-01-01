@@ -215,6 +215,9 @@ test("static shell is English, with the emblem, a stats button, and a settings g
   assert.match(js, /video\.play/);
   assert.match(js, /still chart is shown/);
   assert.match(css, /\.charts figure \{[\s\S]*background: #000000/);
+  assert.match(css, /\.charts figure \{[\s\S]*min-height: 280px/);
+  assert.doesNotMatch(css, /content-visibility:\s*auto/);
+  assert.match(js, /figure\.dataset\.loading = "0"/);
   assert.match(css, /\.charts img,\s*\.charts video \{[\s\S]*background: #000000/);
   assert.match(css, /margin: 0 calc\(-16px - var\(--safe-right\)\) 16px calc\(-16px - var\(--safe-left\)\)/);
   assert.match(html, /id="charts-note"/);
@@ -568,6 +571,43 @@ test("STATS and ZIP ask before a new build, and opening still restores the last 
   assert.match(js, /closeConfirm\(false\)/);
   assert.match(js, /await restoreCharts\(\)/);
   assert.doesNotMatch(js, /uploadZip\(zipInput\.files && zipInput\.files\[0\]\)/);
+});
+
+test("chart run status is read with the minimum KV cache", async () => {
+  const env = envWith();
+  const seen = [];
+  const inner = env.BOT_KV.get.bind(env.BOT_KV);
+  env.BOT_KV.get = async (key, type) => {
+    seen.push([key, type]);
+    return inner(key, type === "arrayBuffer" ? "arrayBuffer" : undefined);
+  };
+  const initData = signInitData(inventedFields());
+  await env.BOT_KV.put(
+    "lebxd:run:lb-done",
+    JSON.stringify({
+      userId: "424242",
+      delivery: "app",
+      status: "done",
+      files: [{ name: "views_by_year.png", kind: "image" }],
+      animationReason: "The animation files were not created, so the still charts are shown.",
+    }),
+  );
+  const response = await handle(
+    new Request("https://t2t-box.example/lebxd/app/run", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ initData, jobId: "lb-done" }),
+    }),
+    env,
+    { now: () => NOW_MS },
+  );
+  assert.equal(response.status, 200);
+  const payload = await response.json();
+  assert.equal(payload.status, "done");
+  assert.equal(payload.files[0].name, "views_by_year.png");
+  const runReads = seen.filter(([key]) => key === "lebxd:run:lb-done");
+  assert.ok(runReads.length >= 1);
+  assert.ok(runReads.every(([, type]) => type && type.cacheTtl === 30));
 });
 
 test("opening the app restores a running generation and the last completed charts", async () => {

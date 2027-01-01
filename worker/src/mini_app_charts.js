@@ -99,7 +99,9 @@ async function verifiedUser(initData, env, deps) {
 
 async function kvText(kv, key) {
   if (!kv) return null;
-  const value = await kv.get(key);
+  // Run status changes while the Mini App polls. The default KV cache can keep
+  // "building" for a minute after publish, so read these keys at the minimum TTL.
+  const value = await kv.get(key, { cacheTtl: 30 });
   return value == null || value === "" ? null : String(value);
 }
 
