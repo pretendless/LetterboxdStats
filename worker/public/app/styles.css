@@ -40,7 +40,7 @@ body {
 }
 
 .start {
-  min-height: calc(var(--tg-viewport-stable-height, 100dvh) - var(--safe-top) - var(--safe-bottom));
+  min-height: calc(var(--tg-viewport-stable-height, 100dvh) - var(--safe-top));
   display: flex;
   flex-direction: column;
 }
