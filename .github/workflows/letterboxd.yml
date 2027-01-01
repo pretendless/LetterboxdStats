@@ -143,6 +143,8 @@ jobs:
         continue-on-error: true
         env:
           LETTERBOXD_OWNER_IDS: ${{ secrets.LETTERBOXD_OWNER_IDS }}
+          JOB_ID: ${{ inputs.job_id }}
+          LEBXDBOT_TOKEN: ${{ secrets.LEBXDBOT_TOKEN }}
         run: node scripts/letterboxd_history.mjs is-owner
       # /charts: the library as the owner's last /charts or full ZIP left it, including stored RSS.
       # A ZIP upload and /test write the last full export instead, without later RSS entries.
@@ -200,6 +202,7 @@ jobs:
         timeout-minutes: 5
         env:
           LEBXDBOT_TOKEN: ${{ secrets.LEBXDBOT_TOKEN }}
+          JOB_ID: ${{ inputs.job_id }}
           LETTERBOXD_OWNER_IDS: ${{ secrets.LETTERBOXD_OWNER_IDS }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
@@ -250,6 +253,7 @@ jobs:
         timeout-minutes: 5
         env:
           LEBXDBOT_TOKEN: ${{ secrets.LEBXDBOT_TOKEN }}
+          JOB_ID: ${{ inputs.job_id }}
           LETTERBOXD_OWNER_IDS: ${{ secrets.LETTERBOXD_OWNER_IDS }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
@@ -263,6 +267,10 @@ jobs:
         if: (inputs.source == 'library' || inputs.source == 'test' || steps.compare.outputs.compared == 'true') && steps.previous.outputs.zip != ''
         continue-on-error: true
         timeout-minutes: 4
+        env:
+          JOB_ID: ${{ inputs.job_id }}
+          LEBXDBOT_TOKEN: ${{ secrets.LEBXDBOT_TOKEN }}
+          LETTERBOXD_APP: ${{ steps.appzip.outputs.app }}
         run: bash scripts/install_ffmpeg.sh
       # Every run, for everyone: the films TMDB already described, as a file for the chart step.
       # Without it the charts ask TMDB for every film. It never opens a ZIP.

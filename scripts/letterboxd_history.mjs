@@ -9,7 +9,16 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isOwner } from "../vm/letterboxd_owners.mjs";
+import { reportAppProgress } from "./letterboxd_app_progress.mjs";
 import { downloadTelegramFile, sendTelegramHtml } from "./letterboxd_genres_run.mjs";
+
+const APP_STEP = {
+  "is-owner": "start",
+  previous: "export",
+  compare: "export",
+  remember: "export",
+  rebuild: "library",
+};
 
 const SCRIPT = join(dirname(fileURLToPath(import.meta.url)), "letterboxd_history.py");
 const FAILED =
@@ -48,6 +57,7 @@ function runHistory(action, chatId, env, dir, zipPath) {
 export async function main(action, env = process.env) {
   const { chatId, fileId } = eventInputs(env);
   const owner = isOwner(chatId, env.LETTERBOXD_OWNER_IDS);
+  if (APP_STEP[action]) await reportAppProgress(APP_STEP[action], 0, 1, env);
   if (action === "is-owner") {
     if (owner) appendFileSync(env.GITHUB_OUTPUT, "owner=true\n");
     return true;

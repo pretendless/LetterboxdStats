@@ -197,6 +197,7 @@ def _save(db, folder: Path, today: date) -> None:
 
 def run(action: str, env, db=None, today: date | None = None) -> bool:
     today = today or datetime.now(timezone.utc).date()
+    history.report_app_progress("cache" if action == "load" else "save", 0, 1, env)
     try:
         if db is None:
             db = history.D1.from_env(env)

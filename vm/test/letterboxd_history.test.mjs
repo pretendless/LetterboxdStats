@@ -31,6 +31,7 @@ async function step(action, { chatId = "1001", owners = "1001,1002", telegram, e
     if (telegram) return telegram(url);
     if (url.endsWith("/getFile")) return Response.json({ ok: true, result: { file_path: "documents/f.zip" } });
     if (url.includes("/file/")) return new Response("not a zip");
+    if (String(url).includes("/lebxd/app/progress")) return Response.json({ ok: true });
     sent.push(JSON.parse(init.body));
     return Response.json({ ok: true, result: {} });
   };

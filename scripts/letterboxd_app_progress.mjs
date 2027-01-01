@@ -4,14 +4,27 @@ import { createHmac } from "node:crypto";
 import { fileURLToPath } from "node:url";
 
 const ORIGIN = "https://t2t-box.prtndz.workers.dev";
-const STEPS = new Set(["calendar", "tmdb", "genres", "animations"]);
+const STEPS = new Set([
+  "start",
+  "export",
+  "feed",
+  "library",
+  "ffmpeg",
+  "cache",
+  "calendar",
+  "tmdb",
+  "genres",
+  "animations",
+  "save",
+  "publish",
+]);
 
 function mac(token, jobId, step, done, total) {
   return createHmac("sha256", String(token || "")).update(`${jobId}\n${step}\n${done}\n${total}`).digest("hex");
 }
 
 export async function reportAppProgress(step, done = 0, total = 0, env = process.env) {
-  if (String(env.LETTERBOXD_APP || "") !== "true") return false;
+  if (String(env.LETTERBOXD_APP || "") !== "true" && String(env.GITHUB_ACTIONS || "") !== "true") return false;
   const jobId = String(env.JOB_ID || env.INPUT_JOB_ID || "").trim();
   const token = String(env.LEBXDBOT_TOKEN || "").trim();
   if (!/^lb-[0-9A-Za-z._-]{1,76}$/.test(jobId) || !token || !STEPS.has(step)) return false;

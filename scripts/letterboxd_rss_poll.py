@@ -330,6 +330,7 @@ def run(action: str, env, db=None) -> None:
     folder = _folder(env)
     target_file, result_file = folder / "target.json", folder / "result.json"
     if action == "targets":
+        history.report_app_progress("feed", 0, 1, env)
         owner = chosen_owner(env)
         target = find_target(db or history.D1.from_env(env), owner) if owner else None
         if target:
