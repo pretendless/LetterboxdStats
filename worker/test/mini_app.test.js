@@ -215,7 +215,8 @@ test("static shell is English, with the emblem, a stats button, and a settings g
   assert.match(js, /video\.play/);
   assert.match(js, /still chart is shown/);
   assert.match(css, /\.charts figure \{[\s\S]*background: #000000/);
-  assert.match(css, /\.charts figure \{[\s\S]*min-height: 280px/);
+  assert.match(css, /\.charts figure:empty \{[\s\S]*min-height: 280px/);
+  assert.doesNotMatch(css, /\.charts figure \{[^}]*min-height:\s*280px/);
   assert.doesNotMatch(css, /content-visibility:\s*auto/);
   assert.match(js, /figure\.dataset\.loading = "0"/);
   assert.match(css, /\.charts img,\s*\.charts video \{[\s\S]*background: #000000/);

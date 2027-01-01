@@ -243,6 +243,9 @@ body {
 .charts figure {
   margin: 0 calc(-16px - var(--safe-right)) 16px calc(-16px - var(--safe-left));
   background: #000000;
+}
+
+.charts figure:empty {
   min-height: 280px;
 }
 
