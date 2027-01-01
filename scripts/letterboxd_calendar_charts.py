@@ -309,12 +309,7 @@ def build_diary_summary(
                 avg=("Rating", "mean"),
                 rated=("_film_key", "nunique"),
             )
-            keys_by_year = (
-                latest_release.groupby("release_year")["_film_key"]
-                .apply(lambda s: set(str(k) for k in s.tolist()))
-                .to_dict()
-            )
-            # Catalog film keys per release year (for Top review pick).
+            # Catalog film keys per release year (likes, reviews, Top review).
             all_keys_by_year = (
                 with_release.assign(_fk=film_name_year_key(with_release))
                 .groupby("release_year")["_fk"]
@@ -332,10 +327,10 @@ def build_diary_summary(
                         "films": int(film_counts.get(year, 0)),
                         "rated": rated_n,
                         "liked_count": count_liked_among_keys(
-                            keys_by_year.get(year) or (), liked
+                            all_keys_by_year.get(year) or (), liked
                         ),
                         "reviewed_count": count_reviewed_among_keys(
-                            keys_by_year.get(year) or (), reviewed
+                            all_keys_by_year.get(year) or (), reviewed
                         ),
                         "film_keys": tuple(
                             sorted(all_keys_by_year.get(year) or ())

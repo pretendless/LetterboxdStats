@@ -517,16 +517,22 @@ def _rank_named(
             continue
         avg = _mean_from_stats(st)
         liked_count = int(st.get("liked") or 0)
-        if not liked_count and st.get("_keys") is not None and st.get("_liked_keys") is not None:
-            liked_count = count_liked_among_keys(st.get("_keys") or (), st.get("_liked_keys") or ())
+        like_src = st.get("_all_keys")
+        if like_src is None:
+            like_src = st.get("_keys")
+        if not liked_count and like_src is not None and st.get("_liked_keys") is not None:
+            liked_count = count_liked_among_keys(like_src, st.get("_liked_keys") or ())
         reviewed_count = int(st.get("reviewed") or 0)
+        review_src = st.get("_all_keys")
+        if review_src is None:
+            review_src = st.get("_keys")
         if (
             not reviewed_count
-            and st.get("_keys") is not None
+            and review_src is not None
             and st.get("_reviewed_keys") is not None
         ):
             reviewed_count = count_reviewed_among_keys(
-                st.get("_keys") or (), st.get("_reviewed_keys") or ()
+                review_src, st.get("_reviewed_keys") or ()
             )
         key_src = st.get("_all_keys") or st.get("_keys") or ()
         film_keys = tuple(str(k) for k in key_src if k is not None and str(k))
@@ -624,6 +630,18 @@ def _cache_key(row):
     return f"{row['Name']}|||{int(row['Year']) if pd.notna(row['Year']) else ''}"
 
 
+def _assign_engagement_from_catalog_keys(stats, liked, reviewed) -> None:
+    """Count unique likes and reviews among every catalog film, rated or not."""
+    liked_set = set(liked or ())
+    reviewed_set = set(reviewed or ())
+    for st in stats.values():
+        keys = st.get("_all_keys")
+        if keys is None:
+            continue
+        st["liked"] = count_liked_among_keys(keys, liked_set)
+        st["reviewed"] = count_reviewed_among_keys(keys, reviewed_set)
+
+
 def aggregate_person_stats(
     catalog,
     cache,
@@ -676,10 +694,6 @@ def aggregate_person_stats(
         if key not in keys:
             keys.add(key)
             st["rated"] += 1
-            if key in liked:
-                st["liked"] = int(st.get("liked") or 0) + 1
-            if key in reviewed:
-                st["reviewed"] = int(st.get("reviewed") or 0) + 1
 
     def apply_meta(buckets_fn, row, meta):
         for c in meta.get("countries") or []:
@@ -721,6 +735,9 @@ def aggregate_person_stats(
             bump_rating(bucket, name, rating, film_key)
 
         apply_meta(rating_only, row, meta)
+
+    for bucket in (countries, directors, actors, languages, companies):
+        _assign_engagement_from_catalog_keys(bucket, liked, reviewed)
 
     # Catalog hits (diary rows plus one watched-only film) ≥ T for a person or
     # studio count list. Countries and languages stay at one hit. Rating lists
@@ -849,10 +866,7 @@ def rank_genres(
             if film_key not in keys:
                 keys.add(film_key)
                 st["rated"] += 1
-                if film_key in liked:
-                    st["liked"] = int(st.get("liked") or 0) + 1
-                if film_key in reviewed:
-                    st["reviewed"] = int(st.get("reviewed") or 0) + 1
+    _assign_engagement_from_catalog_keys(stats, liked, reviewed)
     by_count, by_rating, by_rating_worst = _paired_ranks(
         stats,
         min_count=1,
