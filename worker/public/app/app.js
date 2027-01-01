@@ -1,5 +1,9 @@
 (function () {
   const statusEl = document.getElementById("status");
+  const progressEl = document.getElementById("progress");
+  const progressTrack = document.getElementById("progress-track");
+  const progressFill = document.getElementById("progress-fill");
+  const progressStep = document.getElementById("progress-step");
   const chartsEl = document.getElementById("charts");
   const zipInput = document.getElementById("zip");
   const buildButton = document.getElementById("build");
@@ -68,7 +72,32 @@
     root.style.setProperty("--safe-left", `${Math.max(inset.left || 0, content.left || 0)}px`);
   }
 
+  function hideProgress() {
+    if (!progressEl) return;
+    progressEl.hidden = true;
+    if (progressFill) progressFill.style.width = "0%";
+    if (progressTrack) progressTrack.setAttribute("aria-valuenow", "0");
+    if (progressStep) progressStep.textContent = "";
+  }
+
+  function showProgress(progress) {
+    const percent = Math.max(0, Math.min(99, Math.round(Number(progress && progress.percent) || 0)));
+    const label = String((progress && progress.label) || "Starting the chart run");
+    statusEl.hidden = true;
+    statusEl.textContent = "";
+    if (!progressEl) {
+      statusEl.hidden = false;
+      statusEl.textContent = label;
+      return;
+    }
+    progressEl.hidden = false;
+    if (progressFill) progressFill.style.width = `${percent}%`;
+    if (progressTrack) progressTrack.setAttribute("aria-valuenow", String(percent));
+    if (progressStep) progressStep.textContent = label;
+  }
+
   function showStatus(text) {
+    hideProgress();
     statusEl.hidden = !text;
     statusEl.textContent = text || "";
   }
@@ -128,7 +157,7 @@
     viewGeneration += 1;
     activeJobId = jobId || "";
     clearCharts();
-    showStatus("Building charts…");
+    showProgress({ percent: 4, label: "Starting the chart run" });
     if (chartsPanel) chartsPanel.scrollIntoView({ block: "start" });
   }
 
@@ -351,6 +380,7 @@
         return;
       }
       if (payload.status === "done") {
+        hideProgress();
         showStatus("");
         await showCharts(jobId, payload.files, payload.animationReason, generation);
         return;
@@ -366,7 +396,7 @@
       if (Array.isArray(payload.files) && payload.files.length) {
         await showCharts(jobId, payload.files, "", generation);
       }
-      showStatus("Building charts…");
+      showProgress(payload.progress || { percent: 4, label: "Starting the chart run" });
       await new Promise((resolve) => setTimeout(resolve, 2000));
     }
     if (generation === viewGeneration && jobId === activeJobId) {
@@ -383,6 +413,7 @@
       beginGeneration(payload.building.jobId);
       setBusy(true);
       try {
+        if (payload.building.progress) showProgress(payload.building.progress);
         if (Array.isArray(payload.building.files) && payload.building.files.length) {
           await showCharts(payload.building.jobId, payload.building.files, "", viewGeneration);
         }
