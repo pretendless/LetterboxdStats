@@ -251,6 +251,21 @@
     shownStems = [];
   }
 
+  function scrollWaitPastStartPhoto() {
+    const photo = document.querySelector(".hero-photo");
+    const hero = document.querySelector(".hero");
+    const target = photo && photo.getBoundingClientRect().height >= 8 ? photo : hero;
+    if (target) {
+      const bottom = target.getBoundingClientRect().bottom + window.scrollY;
+      const top = Math.max(0, Math.ceil(bottom + 8));
+      window.scrollTo(0, top);
+      const root = document.scrollingElement || document.documentElement;
+      if (root) root.scrollTop = top;
+      return;
+    }
+    if (chartsPanel) chartsPanel.scrollIntoView({ block: "start" });
+  }
+
   function beginGeneration(jobId) {
     viewGeneration += 1;
     activeJobId = jobId || "";
@@ -262,7 +277,7 @@
       paceMs: 176000,
       label: "Starting the chart run",
     });
-    if (chartsPanel) chartsPanel.scrollIntoView({ block: "center" });
+    scrollWaitPastStartPhoto();
   }
 
   function chartEntries(files) {

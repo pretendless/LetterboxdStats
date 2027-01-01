@@ -907,7 +907,7 @@ async function sendCharts(token, chatId, zipPath, workdir, animations, appDir = 
   // 1) Light charts first (no TMDB) — summary + photos.
   const pictures = appDir ? join(appDir, "pictures") : "";
   if (pictures) mkdirSync(pictures, { recursive: true });
-  if (app) await reportAppProgress("calendar", 0, 1);
+  if (app) await reportAppProgress("calendar", 0, CALENDAR_PNGS.length);
   const calendarOut = pictures && !animations ? join(pictures, `${basename(CALENDAR_SCRIPT)}.after`) : "";
   const calendar = runPython(chartCommand(animations, CALENDAR_SCRIPT, zipPath, calendarOut), workdir);
   logScript("calendar", calendar);
@@ -924,8 +924,8 @@ async function sendCharts(token, chatId, zipPath, workdir, animations, appDir = 
   const diarySummary = readJsonFile(join(workdir, "diary_summary.json"));
   const captions = { ...calendarCaptions(diarySummary || {}), ...GENRE_CAPTIONS };
   if (!app) await sendTelegramHtml(token, chatId, buildCalendarReportHtml(diarySummary || {}));
-  if (app) await reportAppProgress("calendar", 1, 1);
-  if (app && animations) await reportAppProgress("animations", 0, 1);
+  if (app) await reportAppProgress("calendar", calendarPngs.length, CALENDAR_PNGS.length);
+  if (app && animations) await reportAppProgress("animations", 0, Math.max(calendarPngs.length, 1));
   const calendarClips = makeAnimations(animations, CALENDAR_SCRIPT, workdir);
   if (app) {
     for (const name of calendarPngs) kept.push(...keepAppChart(appDir, workdir, name, calendarClips[name]));
@@ -973,10 +973,10 @@ async function sendCharts(token, chatId, zipPath, workdir, animations, appDir = 
     }
   }
   Object.assign(captions, genreSummary && genreSummary.pace_titles);
-  if (app) await reportAppProgress("genres", 1, 1);
-  if (app && animations) await reportAppProgress("animations", 0, 1);
+  if (app) await reportAppProgress("genres", genrePngs.length, GENRE_PNGS.length);
+  if (app && animations) await reportAppProgress("animations", 0, Math.max(genrePngs.length, 1));
   const genreClips = makeAnimations(animations, GENRE_SCRIPT, workdir);
-  if (app && animations) await reportAppProgress("animations", 1, 1);
+  if (app && animations) await reportAppProgress("animations", genrePngs.length, Math.max(genrePngs.length, 1));
   if (app) {
     for (const name of genrePngs) kept.push(...keepAppChart(appDir, workdir, name, genreClips[name]));
     writeAppManifest(appDir, kept);

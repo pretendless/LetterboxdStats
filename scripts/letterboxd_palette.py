@@ -966,3 +966,9 @@ def save_dark_figure(fig, path, **kwargs) -> None:
         opts["dpi"] = _TG_PHOTO_PX_BUDGET / (w_in + h_in)
     fig.savefig(path, **opts)
     picture_saved(fig, path, opts)
+    try:
+        from letterboxd_app_progress import note_chart_saved
+
+        note_chart_saved()
+    except Exception:
+        return

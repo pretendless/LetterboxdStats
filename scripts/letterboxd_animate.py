@@ -98,6 +98,12 @@ def record(script: str, zip_path: str, out: str, again: bool) -> None:
     """
     if again:
         urllib.request.urlopen = _offline
+        try:
+            from letterboxd_app_progress import pause_chart_progress
+
+            pause_chart_progress()
+        except Exception as err:  # noqa: BLE001
+            note(err)
     pictures, watch = {}, nullcontext()
     try:
         from letterboxd_animation import Recorder
@@ -137,11 +143,25 @@ def make(before: str, after: str, out: str, seconds: float, shown: tuple[str, st
     (Path(out) / "unfinished").mkdir(parents=True, exist_ok=True)
     jobs = [(name, old[name], new[name], shown, out) for name in new if name in old]
     clips, late = {}, False
+    seen = 0
+    try:
+        from letterboxd_app_progress import report_app_progress
+
+        report_app_progress("animations", 0, max(len(jobs), 1))
+    except Exception as err:  # noqa: BLE001
+        note(err)
+        report_app_progress = None
     with get_context("fork").Pool() as pool:  # leaving this block stops the workers
         results = pool.imap_unordered(_clip, jobs)
         try:
             for _ in jobs:
                 name, clip = results.next(timeout=max(0.01, deadline - time.monotonic()))
+                seen += 1
+                if report_app_progress:
+                    try:
+                        report_app_progress("animations", seen, max(len(jobs), 1))
+                    except Exception as err:  # noqa: BLE001
+                        note(err)
                 if not clip:
                     continue
                 try:

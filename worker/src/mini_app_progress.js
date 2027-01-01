@@ -133,36 +133,40 @@ export function cleanChartProgress(raw) {
   return { step, done, total: total < done ? done : total };
 }
 
+const STEP_LABELS_POSTED = {
+  start: "Starting the chart run",
+  export: "Reading the export",
+  feed: "Checking the feed",
+  library: "Rebuilding the library",
+  ffmpeg: "Preparing animations",
+  cache: "Loading saved film details",
+  calendar: "Building calendar charts",
+  tmdb: "Loading TMDB details",
+  genres: "Building genre charts",
+  animations: "Making animations",
+  save: "Saving film details",
+  publish: "Publishing the charts",
+};
+
+function withPostedCount(label, clean) {
+  if (!label) return "";
+  return clean.total > 1 ? `${label}: ${clean.done}/${clean.total}` : label;
+}
+
 export function chartProgressLabel(progress) {
   const clean = cleanChartProgress(progress);
   if (!clean) return "";
-  if (clean.step === "start") return "Starting the chart run";
-  if (clean.step === "export") return "Reading the export";
-  if (clean.step === "feed") return "Checking the feed";
-  if (clean.step === "library") return "Rebuilding the library";
-  if (clean.step === "ffmpeg") return "Preparing animations";
-  if (clean.step === "cache") return "Loading saved film details";
-  if (clean.step === "calendar") return "Building calendar charts";
-  if (clean.step === "tmdb") {
-    return clean.total > 1 ? `Loading TMDB details: ${clean.done}/${clean.total}` : "Loading TMDB details";
-  }
-  if (clean.step === "genres") return "Building genre charts";
-  if (clean.step === "animations") return "Making animations";
-  if (clean.step === "save") return "Saving film details";
-  if (clean.step === "publish") return "Publishing the charts";
-  return "";
+  return withPostedCount(STEP_LABELS_POSTED[clean.step] || "", clean);
 }
 
 function chartFraction(progress) {
   const clean = cleanChartProgress(progress);
   if (!clean) return 0;
-  if (clean.step === "calendar") return clean.total > 0 && clean.done >= clean.total ? 0.15 : 0;
-  if (clean.step === "tmdb") {
-    const inner = clean.total > 0 ? clean.done / clean.total : 0;
-    return 0.15 + inner * 0.6;
-  }
-  if (clean.step === "genres") return 0.8;
-  if (clean.step === "animations") return 0.92;
+  const inner = clean.total > 1 ? clean.done / clean.total : clean.total > 0 && clean.done >= clean.total ? 1 : 0;
+  if (clean.step === "calendar") return inner * 0.15;
+  if (clean.step === "tmdb") return 0.15 + inner * 0.6;
+  if (clean.step === "genres") return 0.75 + inner * 0.1;
+  if (clean.step === "animations") return 0.85 + inner * 0.1;
   return 0;
 }
 
@@ -216,13 +220,18 @@ function runMs(weightSum) {
 }
 
 function publicProgress(progress, weightSum) {
-  return {
+  const view = {
     percent: progress.percent,
     ceiling: Math.max(progress.percent, Math.min(99, progress.ceiling || progress.percent)),
     paceMs: runMs(weightSum),
     label: progress.label,
     step: progress.step,
   };
+  if (progress.total > 1) {
+    view.done = progress.done;
+    view.total = progress.total;
+  }
+  return view;
 }
 
 export function startingProgress() {
@@ -236,6 +245,9 @@ function furtherProgress(left, right) {
   if (right.percent === left.percent && right.step !== left.step) {
     const order = [...APP_PROGRESS_STEPS];
     return order.indexOf(right.step) > order.indexOf(left.step) ? right : left;
+  }
+  if (right.percent === left.percent && right.step === left.step && (right.done || 0) > (left.done || 0)) {
+    return right;
   }
   return left;
 }
@@ -273,6 +285,8 @@ export function progressFromPosted(progress) {
       ceiling: Math.max(percent, ceiling),
       label,
       step: clean.step,
+      done: clean.done,
+      total: clean.total,
     },
     weightSum,
   );
@@ -318,15 +332,19 @@ export function progressFromSteps(steps, chartProgress) {
   const live = liveGithubStep(steps);
   const liveLabel = labelForGithubStep(live);
   if (liveLabel) label = liveLabel;
+  const postedClean = cleanChartProgress(chartProgress);
+  const chartLabel = chartProgressLabel(chartProgress);
   if (current.stage.id === "charts") {
-    const chartLabel = chartProgressLabel(chartProgress);
     if (chartLabel) {
       label = chartLabel;
-      step = cleanChartProgress(chartProgress).step;
+      step = postedClean.step;
     } else if (current.state === "active") {
       label = "Building calendar charts";
       step = "calendar";
     }
+  } else if (chartLabel && postedClean && postedStageId(postedClean.step) === current.stage.id) {
+    label = chartLabel;
+    step = postedClean.step;
   }
   if (!live && current.state === "queued" && current.stage.id === "start") {
     label = "Waiting for a runner";
@@ -338,6 +356,8 @@ export function progressFromSteps(steps, chartProgress) {
       ceiling: Math.max(percent, stageEnd),
       label,
       step,
+      done: postedClean && postedClean.step === step ? postedClean.done : 0,
+      total: postedClean && postedClean.step === step ? postedClean.total : 0,
     },
     weightSum,
   );

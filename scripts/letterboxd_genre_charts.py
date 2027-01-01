@@ -41,6 +41,7 @@ import pandas as pd
 import matplotlib.pyplot as plt
 import numpy as np
 
+from letterboxd_app_progress import begin_chart_progress, finish_chart_progress  # noqa: E402
 from letterboxd_calendar_charts import chart_viewing_pace_stack, resolve_watch_bounds  # noqa: E402
 from letterboxd_capture import tag, tag_each  # noqa: E402
 from letterboxd_film_cache import CAST_TOP_BILLED, keep_new, saved_films  # noqa: E402
@@ -138,11 +139,8 @@ class AppProgress:
             return
         if not force and self.last_done >= 0:
             elapsed = now - self.last_sent_at
-            on_step = (d % PROGRESS_EVERY == 0) or (t > 0 and d >= t)
-            on_timer = elapsed >= PROGRESS_MIN_SEC
-            if not on_step and not on_timer:
-                return
-            if on_step and not on_timer and elapsed < 5:
+            # Mini App: post often enough that the count on screen keeps moving.
+            if elapsed < 2 and not (t > 0 and d >= t):
                 return
         message = f"{self.job_id}\ntmdb\n{d}\n{t}"
         mac = hmac.new(self.token.encode("utf-8"), message.encode("utf-8"), hashlib.sha256).hexdigest()
@@ -1550,7 +1548,7 @@ def main():
 
     progress.finish(f"TMDB: {resolved}/{total}. Building charts…")
     app_progress.update(done, total, force=True)
-    report_app_step("genres", 0, 1)
+    begin_chart_progress("genres", 19)
 
     # Dark theme already applied via apply_dark_chart_theme().
     footer = "Source: Letterboxd diary/watched + TMDB metadata"
@@ -2061,7 +2059,7 @@ def main():
     print(f"Watched-only (not in diary): {len(watched_only)}")
     print("TMDB data attribution: https://www.themoviedb.org/")
     progress.finish("Done. Sending charts.")
-    report_app_step("genres", 1, 1)
+    finish_chart_progress()
 
 if __name__ == "__main__":
     main()
