@@ -1,10 +1,18 @@
 // GitHub Actions: download Letterboxd ZIP, rich HTML report + photos, then TMDB genres.
 import { spawnSync } from "node:child_process";
 import { copyFileSync, mkdirSync, readFileSync, writeFileSync, existsSync, readdirSync } from "node:fs";
-import { join, dirname } from "node:path";
+import { basename, join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { tmpdir } from "node:os";
-import { changeText, chartCommand, endAnimations, makeAnimations, startAnimations } from "./letterboxd_animations.mjs";
+import {
+  changeText,
+  chartCommand,
+  endAnimations,
+  libraryStamp,
+  makeAnimations,
+  settingsStamp,
+  startAnimations,
+} from "./letterboxd_animations.mjs";
 
 // Genre PNGs: viewing pace (it needs TMDB, so it cannot go with the other pace charts) → watches → higher rating → (lower rating) → release decade → watch year.
 export const GENRE_PNGS = [
@@ -778,6 +786,32 @@ export function appChartsDir(env = process.env) {
   return join(root, "letterboxd-app-charts");
 }
 
+/** Last Mini App pictures, with the same lifetime as the published chart files. */
+function keepAppPictures(appDir, zipPath, animations) {
+  const pictures = join(appDir, "pictures");
+  mkdirSync(pictures, { recursive: true });
+  const sources = animations
+    ? [
+        join(animations.dir, `${basename(CALENDAR_SCRIPT)}.after`),
+        join(animations.dir, `${basename(GENRE_SCRIPT)}.after`),
+      ]
+    : [
+        join(pictures, `${basename(CALENDAR_SCRIPT)}.after`),
+        join(pictures, `${basename(GENRE_SCRIPT)}.after`),
+      ];
+  if (animations) {
+    for (const path of sources) {
+      if (existsSync(path)) copyFileSync(path, join(pictures, basename(path)));
+    }
+  }
+  const stamp = libraryStamp(zipPath);
+  if (!stamp) return;
+  writeFileSync(
+    join(pictures, "meta.json"),
+    JSON.stringify({ settings: settingsStamp(), library: stamp.library, as_of: stamp.as_of || "" }),
+  );
+}
+
 function keepAppChart(appDir, workdir, name, clip) {
   const files = [];
   if (clip && clip.path && existsSync(clip.path)) {
@@ -853,11 +887,13 @@ export async function main() {
     saved: Boolean(libraryZip) && env("LETTERBOXD_APP_ZIP") !== "1",
     workdir,
     setting: env("LETTERBOXD_ANIMATIONS"),
+    earlier: env("PREVIOUS_CHART_PICTURES"),
   });
   flood.wait = Boolean(animations);
   try {
     await sendCharts(token, chatId, zipPath, workdir, animations, appDir);
   } finally {
+    if (appDir) keepAppPictures(appDir, zipPath, animations);
     endAnimations(animations);
   }
 }
@@ -868,7 +904,10 @@ async function sendCharts(token, chatId, zipPath, workdir, animations, appDir = 
   const kept = [];
 
   // 1) Light charts first (no TMDB) — summary + photos.
-  const calendar = runPython(chartCommand(animations, CALENDAR_SCRIPT, zipPath), workdir);
+  const pictures = appDir ? join(appDir, "pictures") : "";
+  if (pictures) mkdirSync(pictures, { recursive: true });
+  const calendarOut = pictures && !animations ? join(pictures, `${basename(CALENDAR_SCRIPT)}.after`) : "";
+  const calendar = runPython(chartCommand(animations, CALENDAR_SCRIPT, zipPath, calendarOut), workdir);
   logScript("calendar", calendar);
 
   const calendarPngs = existingPngs(workdir, CALENDAR_PNGS);
@@ -894,7 +933,8 @@ async function sendCharts(token, chatId, zipPath, workdir, animations, appDir = 
   }
 
   // 2) Slow TMDB genre enrichment — script edits one progress message, then genre report + PNGs.
-  const genres = runPython(chartCommand(animations, GENRE_SCRIPT, zipPath), workdir);
+  const genreOut = pictures && !animations ? join(pictures, `${basename(GENRE_SCRIPT)}.after`) : "";
+  const genres = runPython(chartCommand(animations, GENRE_SCRIPT, zipPath, genreOut), workdir);
   logScript("genre", genres);
 
   const genrePngs = existingPngs(workdir, GENRE_PNGS);

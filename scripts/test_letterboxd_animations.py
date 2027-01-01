@@ -224,6 +224,52 @@ def test_no_genre_charts_keeps_the_calendar_animations():
     assert job.sent()[-1]["method"] == "sendMessage"
 
 
+def recorded_pictures(zip_path, folder):
+    """Pictures of one library, as a Mini App run keeps them for the next animation."""
+    folder.mkdir()
+    env = {
+        **os.environ, "MPLBACKEND": "Agg", "PYTHONPATH": str(TMP / "site"), "PYTHONHASHSEED": "0",
+        "TMDB_BEARER_TOKEN": "tmdb-secret", "LETTERBOXD_MIN_RATED": "1",
+        "PATH": f"{Path(sys.executable).parent}:{os.environ['PATH']}",
+    }
+    for script in ("letterboxd_calendar_charts.py", "letterboxd_genre_charts.py"):
+        done = subprocess.run(
+            ["python3", str(SCRIPTS / "letterboxd_animate.py"), "record", str(SCRIPTS / script), str(zip_path),
+             str(folder / f"{script}.after")],
+            env=env, capture_output=True, text=True,
+        )
+        assert done.returncode == 0, done.stderr
+    stamp = json.loads(subprocess.run(
+        ["python3", str(SCRIPTS / "letterboxd_animate.py"), "stamp", str(zip_path)],
+        env=env, capture_output=True, text=True, check=True,
+    ).stdout)
+    names = (
+        "LETTERBOXD_TOP_N", "LETTERBOXD_MIN_RATED", "LETTERBOXD_INCLUDE_REWATCH_IN_AVERAGES",
+        "LETTERBOXD_SHOW_LIKES", "LETTERBOXD_SHOW_REVIEWS", "LETTERBOXD_SHOW_TOP_REVIEW",
+        "LETTERBOXD_RATING_SCALE", "LETTERBOXD_PACE", "LETTERBOXD_INCLUDE_USA",
+        "LETTERBOXD_INCLUDE_ENGLISH", "LETTERBOXD_INCLUDE_DRAMA", "LETTERBOXD_INCLUDE_COMEDY",
+        "LETTERBOXD_EXCLUDE_KEYWORDS", "LETTERBOXD_SEARCH_KEYWORDS", "LETTERBOXD_DATE_FROM",
+        "LETTERBOXD_DATE_TO", "LETTERBOXD_INCLUDE_UNDATED",
+    )
+    settings = "\n".join(f"{name}={'1' if name == 'LETTERBOXD_MIN_RATED' else ''}" for name in names)
+    (folder / "meta.json").write_text(json.dumps({
+        "settings": settings, "library": stamp["library"], "as_of": stamp["as_of"],
+    }))
+    return folder
+
+
+def test_last_pictures_are_reused_when_they_match():
+    old, new = exports()
+    pictures = recorded_pictures(old, TMP / "kept-pictures")
+    job = Job(saved_before(old), after=new, PREVIOUS_CHART_PICTURES=str(pictures))
+    assert job.said() == ["[letterboxd] animations: reused"], job.log
+    assert job.sent("sendAnimation")
+    # Other settings: the earlier library is drawn again, as before.
+    again = Job(saved_before(old), after=new, PREVIOUS_CHART_PICTURES=str(pictures), LETTERBOXD_TOP_N="5")
+    assert again.said() == [], again.log
+    assert again.sent("sendAnimation")
+
+
 def test_the_dates_and_what_may_be_compared():
     old, new = exports()
     now = datetime(2026, 12, 30, 18, 17, tzinfo=timezone.utc)

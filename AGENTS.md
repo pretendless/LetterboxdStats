@@ -171,7 +171,7 @@ Watch-year stacks: dated years alone feed `categorical_positions` via `watch_yea
 - A line chart, or a chart of vertical `segment` columns whose keys are months, weeks or days, slides when steps left at its start and came at its end. The window is read from the two pictures: never put a number of months there. Two charts with different steps (days, weeks, months) are not compared and give no animation. The step comes from the keys, which must be `YYYY-MM` or `YYYY-MM-DD`, in order, with no gaps.
 - A group that joins or leaves a top 10 changes pieces of old columns. The animation treats them as changed, although their totals stay. `Change.changed`, and so the caption, counts only the columns over time whose total changed.
 - A chart with the same rows, points and lists gives no animation, even when its colors differ.
-- A `Picture` holds film titles and review text. Never print it, put it in an artifact, or keep it after the run.
+- A `Picture` holds film titles and review text. Never print it or put it in an artifact. The run deletes its temp copies. A Mini App run may keep the last pictures in KV with the published chart files, and only for as long as those files: the next Mini App animation reuses them instead of drawing the earlier library again.
 - Rows with equal values need an order of their own, such as by name. The row order of an export is not one: it changes between exports.
 
 ## Animations for owners
@@ -181,7 +181,7 @@ Watch-year stacks: dated years alone feed `categorical_positions` via `watch_yea
 - Nothing here knows how many charts there are. A new chart is animated and falls back to its picture once its parts are named and its file is in `CALENDAR_PNGS` or `GENRE_PNGS`.
 - Pictures only: `LETTERBOXD_ANIMATIONS: "off"` in `letterboxd.yml`, no ffmpeg, no `info.json`, the same library twice, or a sent ZIP that was exported before `as_of`. In that ZIP the films that the feed added are missing, and they would seem to leave.
 - All animations of a run share 240 seconds. What is not ready by then is a picture. Drawing the earlier charts has its own limit, 180 seconds for each script.
-- The earlier charts are drawn with the settings of this run, after the later ones, from the same TMDB answers and without a request. They get no bot token, or the genre script would write its progress twice.
+- The earlier charts are drawn with the settings of this run, after the later ones, from the same TMDB answers and without a request. They get no bot token, or the genre script would write its progress twice. A Mini App run reuses the last published pictures when they are of that earlier library and the same settings: `restore` in `letterboxd_app_store.mjs` fetches them, the chart step never sees the Cloudflare token. Chat runs still redraw. `/test` reuses only when those pictures are of the last full export.
 - Only a run with animations waits after HTTP 429, as long as `retry_after` says (up to 300 seconds) and once per message.
 - `scripts/install_ffmpeg.sh` installs ffmpeg on the runner: the images of ubuntu-24.04 and ubuntu-26.04 do not have it. The step is skipped when there is nothing to animate.
 

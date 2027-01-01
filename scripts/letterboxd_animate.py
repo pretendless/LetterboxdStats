@@ -3,6 +3,7 @@
     dates BEFORE_ZIP AFTER_ZIP saved|sent     the two dates to show, or null: nothing to compare
     record SCRIPT ZIP PICTURES [again]        run a chart script and keep a Picture of every chart
     make BEFORE AFTER OUT SECONDS SINCE NOW   the MP4 of every chart that changed
+    stamp ZIP                                 library fingerprint and export date, for reuse
 
 dates and make print JSON. Everything else that goes wrong is one error type on stderr: the run
 log is public, and a Picture holds film titles. No failure here may cost a chart: record runs
@@ -54,6 +55,39 @@ def dates(before_zip, after_zip, kind: str, now: datetime | None = None) -> list
 def _files(path) -> dict[str, bytes]:
     with zipfile.ZipFile(path) as zf:
         return {name: zf.read(name) for name in zf.namelist()}
+
+
+def stamp(zip_path: str) -> dict:
+    """CSV fingerprint of a library ZIP, plus the export date when the ZIP is a Letterboxd export.
+
+    A rebuilt library has no profile.csv, so as_of is empty and the next run matches on the
+    fingerprint. Zip metadata is ignored: write_chart_zip stamps the current time.
+    """
+    import hashlib
+
+    from letterboxd_history import FILES, _export_root, read_snapshot
+
+    digest = hashlib.sha256()
+    with zipfile.ZipFile(zip_path) as zf:
+        names = zf.namelist()
+        root = _export_root(names) or ""
+        for rel in FILES.values():
+            member = root + rel
+            if member in names:
+                digest.update(rel.encode())
+                digest.update(zf.read(member))
+    as_of = ""
+    try:
+        as_of = read_snapshot(zip_path).exported_at
+    except Exception:  # noqa: BLE001 - a rebuilt ZIP is not a Letterboxd export
+        as_of = ""
+    info = Path(zip_path).with_name("info.json")
+    if not as_of and info.exists():
+        try:
+            as_of = str(json.loads(info.read_text(encoding="utf-8")).get("as_of") or "")
+        except Exception:  # noqa: BLE001
+            as_of = ""
+    return {"library": digest.hexdigest(), "as_of": as_of}
 
 
 def record(script: str, zip_path: str, out: str, again: bool) -> None:
@@ -149,7 +183,10 @@ def main(argv: list[str]) -> int:
         record(*args[:3], again=args[3:] == ["again"])
         return 0
     try:
-        print(json.dumps(dates(*args) if command == "dates" else make(*args[:3], float(args[3]), tuple(args[4:]))))
+        if command == "stamp":
+            print(json.dumps(stamp(args[0])))
+        else:
+            print(json.dumps(dates(*args) if command == "dates" else make(*args[:3], float(args[3]), tuple(args[4:]))))
     except Exception as err:  # noqa: BLE001 - a traceback could print library data
         note(err)
         return 1

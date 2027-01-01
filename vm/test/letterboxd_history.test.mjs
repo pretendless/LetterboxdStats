@@ -254,15 +254,20 @@ test("letterboxd.yml gives the Cloudflare token to owner steps and the film cach
   assert.doesNotMatch(code(head), /CLOUDFLARE|OWNER_IDS/);
   const holders = steps.filter(({ body }) => /CLOUDFLARE_API_TOKEN/.test(code(body)));
   assert.deepEqual(holders.map(({ name }) => name), [
-    "Keep the previous library", "Fetch the app export", "Compare the export with the previous one",
+    "Keep the previous library", "Fetch the app export", "Fetch the last app charts",
+    "Compare the export with the previous one",
     "Find the feed to read", "Save the entries",
     "Rebuild the saved library",
     "Load the film cache", "Save new films to the cache",
     "Publish the app charts",
   ]);
-  const [previous, appzip, compare, find, save, rebuild] = holders.map(({ body }) => code(body));
+  const [previous, appzip, prevcharts, compare, find, save, rebuild] = holders.map(({ body }) => code(body));
   assert.match(appzip, /run: node scripts\/letterboxd_app_store\.mjs prepare\n/);
   assert.doesNotMatch(appzip, /LEBXDBOT_TOKEN/);
+  assert.match(prevcharts, /run: node scripts\/letterboxd_app_store\.mjs restore\n/);
+  assert.match(prevcharts, /^ +if: steps\.appzip\.outputs\.app == 'true'$/m);
+  assert.match(prevcharts, /^ +continue-on-error: true$/m);
+  assert.doesNotMatch(prevcharts, /LEBXDBOT_TOKEN/);
   // First of all, for both kinds of runs: later steps save something new. It cannot stop the charts or write to a chat.
   assert.match(previous, /^ +if: steps\.owner\.outputs\.owner == 'true'$/m);
   assert.match(previous, /^ +continue-on-error: true$/m);
@@ -280,11 +285,12 @@ test("letterboxd.yml gives the Cloudflare token to owner steps and the film cach
   assert.match(rebuild, /run: node scripts\/letterboxd_history\.mjs rebuild\n/);
 
   const charts = steps.findIndex(({ body }) => body.includes("letterboxd_genres_run.mjs"));
-  assert.equal(charts, steps.indexOf(holders[6]) + 1);
-  assert.equal(charts, steps.indexOf(holders[7]) - 1);
+  assert.equal(charts, steps.indexOf(holders[7]) + 1);
+  assert.equal(charts, steps.indexOf(holders[8]) - 1);
   assert.doesNotMatch(code(steps[charts].body), /CLOUDFLARE|OWNER_IDS|D1/);
   assert.match(steps[charts].body, /LIBRARY_ZIP: \$\{\{ steps\.library\.outputs\.zip \|\| steps\.appzip\.outputs\.zip \}\}/);
-  const publish = code(holders[8].body);
+  assert.match(steps[charts].body, /PREVIOUS_CHART_PICTURES: \$\{\{ steps\.prevcharts\.outputs\.dir \}\}/);
+  const publish = code(holders[9].body);
   assert.match(publish, /^ +if: always\(\)$/m);
   assert.match(publish, /run: node scripts\/letterboxd_app_store\.mjs publish\n/);
   assert.doesNotMatch(publish, /LEBXDBOT_TOKEN/);
