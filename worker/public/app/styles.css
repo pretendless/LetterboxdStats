@@ -139,27 +139,23 @@ body {
 }
 
 .zip-bar {
-  padding: 20px calc(16px + var(--safe-right)) 4px calc(16px + var(--safe-left));
+  padding: 16px calc(16px + var(--safe-right)) 0 calc(16px + var(--safe-left));
   text-align: center;
 }
 
 .charts-panel {
-  padding: 20px calc(16px + var(--safe-right)) 20px calc(16px + var(--safe-left));
+  padding: 8px calc(16px + var(--safe-right)) 8px calc(16px + var(--safe-left));
   text-align: center;
 }
 
-.charts-caption {
-  margin: 0;
-  color: var(--fg);
-  font-size: 1rem;
-  line-height: 1.4;
+.charts-panel:not(:has(#progress:not([hidden]))):not(:has(#status:not([hidden]))) {
+  padding-top: 0;
+  padding-bottom: 0;
 }
 
 .status {
-  margin: 12px 0 0;
+  margin: 0 auto;
   max-width: 18rem;
-  margin-left: auto;
-  margin-right: auto;
   color: var(--muted);
   font-size: 0.95rem;
   line-height: 1.4;
@@ -167,7 +163,7 @@ body {
 }
 
 .progress {
-  margin: 16px auto 0;
+  margin: 8px auto 0;
   max-width: 18rem;
 }
 
@@ -207,12 +203,13 @@ body {
 }
 
 .zip-hint {
+  margin: 8px 0 0;
   color: var(--muted);
 }
 
 .zip-pick {
   display: inline-block;
-  margin-top: 8px;
+  margin-top: 0;
   padding: 10px 16px;
   border-radius: 8px;
   background: linear-gradient(180deg, #2c3440, #14181c);
