@@ -29,7 +29,7 @@ Creates:
 
 TMDB attribution is included in chart footers. Use of TMDB data is subject to its terms.
 """
-import os, sys, json, time, urllib.parse, urllib.request, urllib.error
+import hashlib, hmac, os, sys, json, time, urllib.parse, urllib.request, urllib.error
 from pathlib import Path
 from collections import Counter, defaultdict
 
@@ -111,6 +111,76 @@ def format_genre_progress(done, total):
     d = max(0, int(done))
     t = max(0, int(total))
     return f"Loading TMDB details: {d}/{t}…"
+
+
+APP_PROGRESS_ORIGIN = os.getenv("LETTERBOXD_APP_ORIGIN", "https://t2t-box.prtndz.workers.dev").rstrip("/")
+APP_PROGRESS_JOB = (os.getenv("JOB_ID") or os.getenv("INPUT_JOB_ID") or "").strip()
+APP_PROGRESS_ON = os.getenv("LETTERBOXD_APP", "").strip() == "true"
+
+
+class AppProgress:
+    """Mini App bar: the same TMDB counts, posted to the Worker. Chat copy stays on TelegramProgress."""
+
+    def __init__(self):
+        self.token = TG_TOKEN
+        self.job_id = APP_PROGRESS_JOB
+        self.enabled = bool(APP_PROGRESS_ON and self.token and self.job_id)
+        self.last_sent_at = 0.0
+        self.last_done = -1
+
+    def update(self, done, total, force=False):
+        if not self.enabled:
+            return
+        d = max(0, int(done))
+        t = max(0, int(total))
+        now = time.time()
+        if not force and d == self.last_done:
+            return
+        if not force and self.last_done >= 0:
+            elapsed = now - self.last_sent_at
+            on_step = (d % PROGRESS_EVERY == 0) or (t > 0 and d >= t)
+            on_timer = elapsed >= PROGRESS_MIN_SEC
+            if not on_step and not on_timer:
+                return
+            if on_step and not on_timer and elapsed < 5:
+                return
+        message = f"{self.job_id}\ntmdb\n{d}\n{t}"
+        mac = hmac.new(self.token.encode("utf-8"), message.encode("utf-8"), hashlib.sha256).hexdigest()
+        body = json.dumps({"jobId": self.job_id, "step": "tmdb", "done": d, "total": t, "mac": mac}).encode("utf-8")
+        req = urllib.request.Request(
+            f"{APP_PROGRESS_ORIGIN}/lebxd/app/progress",
+            data=body,
+            headers={"content-type": "application/json", "User-Agent": "LetterboxdGenreCharts/1.0"},
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=10) as resp:
+                resp.read()
+            self.last_sent_at = now
+            self.last_done = d
+        except (urllib.error.HTTPError, urllib.error.URLError, TimeoutError, json.JSONDecodeError):
+            return
+
+
+def report_app_step(step, done=0, total=0):
+    if not APP_PROGRESS_ON or not TG_TOKEN or not APP_PROGRESS_JOB:
+        return
+    d = max(0, int(done))
+    t = max(d, int(total))
+    message = f"{APP_PROGRESS_JOB}\n{step}\n{d}\n{t}"
+    mac = hmac.new(TG_TOKEN.encode("utf-8"), message.encode("utf-8"), hashlib.sha256).hexdigest()
+    body = json.dumps({"jobId": APP_PROGRESS_JOB, "step": step, "done": d, "total": t, "mac": mac}).encode("utf-8")
+    req = urllib.request.Request(
+        f"{APP_PROGRESS_ORIGIN}/lebxd/app/progress",
+        data=body,
+        headers={"content-type": "application/json", "User-Agent": "LetterboxdGenreCharts/1.0"},
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            resp.read()
+    except (urllib.error.HTTPError, urllib.error.URLError, TimeoutError, json.JSONDecodeError):
+        return
 
 
 class TelegramProgress:
@@ -1408,11 +1478,13 @@ def main():
     films = catalog[["Name", "Year"]].drop_duplicates().reset_index(drop=True)
     total = len(films)
     progress = TelegramProgress(TG_TOKEN, TG_CHAT)
+    app_progress = AppProgress()
     print(
         f"Enriching {total} unique title and year pairs on TMDB…"
         f" (watched-only: {len(watched_only)}, rated films: {unique_rated_film_count(film_ratings)})"
     )
     progress.update(0, total, force=True)
+    app_progress.update(0, total, force=True)
     done = 0
     resolved = 0
     from_cache = failed = 0
@@ -1438,6 +1510,7 @@ def main():
             resolved += 1
         # Progress: unique titles looked up so far / total (Telegram edits one message).
         progress.update(done, total, force=(done >= total))
+        app_progress.update(done, total, force=(done >= total))
         if done % 25 == 0:
             if unsaved:
                 save_cache(cache)
@@ -1445,6 +1518,7 @@ def main():
             print(f"  {done}/{total} (with genres {resolved})")
     save_cache(cache)
     progress.update(done, total, force=True)
+    app_progress.update(done, total, force=True)
     # ::notice:: also puts the line on the run page. Counts only: the log is public.
     print(
         f"{'::notice::' if os.getenv('GITHUB_ACTIONS') else ''}TMDB cache: {from_cache} of {done} films from the cache, "
@@ -1461,6 +1535,8 @@ def main():
     unmatched.to_csv("tmdb_unmatched.csv", index=False)
 
     progress.finish(f"TMDB: {resolved}/{total}. Building charts…")
+    app_progress.update(done, total, force=True)
+    report_app_step("genres", 0, 1)
 
     # Dark theme already applied via apply_dark_chart_theme().
     footer = "Source: Letterboxd diary/watched + TMDB metadata"
@@ -1971,6 +2047,7 @@ def main():
     print(f"Watched-only (not in diary): {len(watched_only)}")
     print("TMDB data attribution: https://www.themoviedb.org/")
     progress.finish("Done. Sending charts.")
+    report_app_step("genres", 1, 1)
 
 if __name__ == "__main__":
     main()

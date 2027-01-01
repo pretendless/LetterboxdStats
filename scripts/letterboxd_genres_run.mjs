@@ -13,6 +13,7 @@ import {
   settingsStamp,
   startAnimations,
 } from "./letterboxd_animations.mjs";
+import { reportAppProgress } from "./letterboxd_app_progress.mjs";
 
 // Genre PNGs: viewing pace (it needs TMDB, so it cannot go with the other pace charts) → watches → higher rating → (lower rating) → release decade → watch year.
 export const GENRE_PNGS = [
@@ -906,6 +907,7 @@ async function sendCharts(token, chatId, zipPath, workdir, animations, appDir = 
   // 1) Light charts first (no TMDB) — summary + photos.
   const pictures = appDir ? join(appDir, "pictures") : "";
   if (pictures) mkdirSync(pictures, { recursive: true });
+  if (app) await reportAppProgress("calendar", 0, 1);
   const calendarOut = pictures && !animations ? join(pictures, `${basename(CALENDAR_SCRIPT)}.after`) : "";
   const calendar = runPython(chartCommand(animations, CALENDAR_SCRIPT, zipPath, calendarOut), workdir);
   logScript("calendar", calendar);
@@ -922,6 +924,8 @@ async function sendCharts(token, chatId, zipPath, workdir, animations, appDir = 
   const diarySummary = readJsonFile(join(workdir, "diary_summary.json"));
   const captions = { ...calendarCaptions(diarySummary || {}), ...GENRE_CAPTIONS };
   if (!app) await sendTelegramHtml(token, chatId, buildCalendarReportHtml(diarySummary || {}));
+  if (app) await reportAppProgress("calendar", 1, 1);
+  if (app && animations) await reportAppProgress("animations", 0, 1);
   const calendarClips = makeAnimations(animations, CALENDAR_SCRIPT, workdir);
   if (app) {
     for (const name of calendarPngs) kept.push(...keepAppChart(appDir, workdir, name, calendarClips[name]));
@@ -969,7 +973,10 @@ async function sendCharts(token, chatId, zipPath, workdir, animations, appDir = 
     }
   }
   Object.assign(captions, genreSummary && genreSummary.pace_titles);
+  if (app) await reportAppProgress("genres", 1, 1);
+  if (app && animations) await reportAppProgress("animations", 0, 1);
   const genreClips = makeAnimations(animations, GENRE_SCRIPT, workdir);
+  if (app && animations) await reportAppProgress("animations", 1, 1);
   if (app) {
     for (const name of genrePngs) kept.push(...keepAppChart(appDir, workdir, name, genreClips[name]));
     writeAppManifest(appDir, kept);

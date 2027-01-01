@@ -38,6 +38,20 @@
     </section>
     <section class="charts-panel" id="charts-panel">
       <p class="charts-caption">Scroll down for the charts.</p>
+      <div class="progress" id="progress" hidden>
+        <div
+          class="progress-track"
+          id="progress-track"
+          role="progressbar"
+          aria-valuemin="0"
+          aria-valuemax="100"
+          aria-valuenow="0"
+          aria-label="Chart progress"
+        >
+          <div class="progress-fill" id="progress-fill"></div>
+        </div>
+        <p class="progress-step" id="progress-step"></p>
+      </div>
       <p class="status" id="status" hidden></p>
     </section>
     <p class="charts-note" id="charts-note" hidden></p>

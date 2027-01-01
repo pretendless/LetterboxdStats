@@ -1,6 +1,16 @@
 // Mini App STATS: ZIP upload, chart run, and media. Identity comes from verified initData.
 import { cancelRunUrl, githubHeaders } from "../../vm/dispatch.js";
 import {
+  cleanChartProgress,
+  hmacHex,
+  macEqual,
+  progressFromSteps,
+  progressMacMessage,
+  startingProgress,
+  workflowJobsUrl,
+  APP_PROGRESS_STEPS,
+} from "./mini_app_progress.js";
+import {
   DEFAULT_REF,
   DEFAULT_REPO,
   LIBRARY_SOURCE,
@@ -30,6 +40,7 @@ const ZIP_PATH = "/lebxd/app/zip";
 const RUN_PATH = "/lebxd/app/run";
 const STATE_PATH = "/lebxd/app/state";
 const MEDIA_PREFIX = "/lebxd/app/media/";
+const PROGRESS_PATH = "/lebxd/app/progress";
 
 export function appZipKey(userId) {
   return `lebxd:zip:${userId}`;
@@ -260,6 +271,10 @@ async function startAppRun(env, userId, deps, { fromZip = false } = {}) {
           letterboxdActiveKey(chatId),
           encodeActiveLetterboxd({ jobId, chatId, status: "running", startedAt, runId: found.id }),
         );
+        const current = await readRun(kv, jobId);
+        if (current && current.status === "building") {
+          await kv.put(appRunKey(jobId), JSON.stringify({ ...current, githubRunId: found.id }));
+        }
       }
     } catch (err) {
       console.error("mini app run lookup failed", err && err.message);
@@ -301,8 +316,8 @@ async function handleZip(request, env, deps) {
   return json(started, started.ok ? 200 : 503);
 }
 
-function runView(jobId, run) {
-  return {
+function runView(jobId, run, progress = null) {
+  const view = {
     jobId,
     status: run.status || "building",
     needZip: Boolean(run.needZip),
@@ -310,6 +325,33 @@ function runView(jobId, run) {
     files: Array.isArray(run.files) ? run.files : [],
     animationReason: typeof run.animationReason === "string" ? run.animationReason : "",
   };
+  if (view.status === "building") view.progress = progress || startingProgress();
+  return view;
+}
+
+async function githubRunIdFor(kv, userId, jobId, run) {
+  if (run && /^[0-9]{1,12}$/.test(String(run.githubRunId || ""))) return String(run.githubRunId);
+  const active = decodeActiveLetterboxd(await kvText(kv, letterboxdActiveKey(userId)));
+  if (active && active.jobId === jobId && /^[0-9]{1,12}$/.test(active.runId)) return active.runId;
+  return "";
+}
+
+async function liveProgress(env, deps, userId, jobId, run) {
+  const chart = cleanChartProgress(run && run.chartProgress);
+  const runId = await githubRunIdFor(env.BOT_KV, userId, jobId, run);
+  if (!runId || !env.GHLEBXD_DISPATCH_TOKEN) return progressFromSteps([], chart);
+  const fetchImpl = deps.fetch || fetch;
+  const repo = env.GH_REPO || DEFAULT_REPO;
+  try {
+    const response = await fetchImpl(workflowJobsUrl(repo, runId), { headers: githubHeaders(env.GHLEBXD_DISPATCH_TOKEN) });
+    if (!response.ok) return progressFromSteps([], chart);
+    const body = await response.json();
+    const jobs = Array.isArray(body && body.jobs) ? body.jobs : [];
+    const job = jobs.find((entry) => entry && Array.isArray(entry.steps) && entry.steps.length) || jobs[0];
+    return progressFromSteps(job && job.steps, chart);
+  } catch {
+    return progressFromSteps([], chart);
+  }
 }
 
 async function ownedRun(kv, userId, jobId) {
@@ -332,9 +374,11 @@ async function handleState(request, env, deps) {
   let lastId = await kvText(kv, appLastDoneKey(userId));
   if (latest && latest.status === "done") lastId = latestId;
   const last = await ownedRun(kv, userId, lastId);
+  const buildingProgress =
+    latest && latest.status === "building" ? await liveProgress(env, deps, userId, latestId, latest) : null;
   return json({
     ok: true,
-    building: latest && latest.status === "building" ? runView(latestId, latest) : null,
+    building: latest && latest.status === "building" ? runView(latestId, latest, buildingProgress) : null,
     last: last && last.status === "done" ? runView(lastId, last) : null,
     failed: latest && latest.status === "failed" ? runView(latestId, latest) : null,
   });
@@ -351,6 +395,8 @@ async function handleRun(request, env, deps) {
   if (!run || String(run.userId) !== String(verified.userId)) {
     return json({ ok: false, error: "That chart run was not found." }, 404);
   }
+  const progress =
+    (run.status || "building") === "building" ? await liveProgress(env, deps, verified.userId, jobId, run) : null;
   return json({
     ok: true,
     status: run.status || "building",
@@ -359,7 +405,36 @@ async function handleRun(request, env, deps) {
     error: run.error || "",
     files: Array.isArray(run.files) ? run.files : [],
     animationReason: typeof run.animationReason === "string" ? run.animationReason : "",
+    ...(progress ? { progress } : {}),
   });
+}
+
+async function handleProgress(request, env) {
+  const body = await readJson(request);
+  const jobId = body && typeof body.jobId === "string" ? body.jobId : "";
+  const step = body && typeof body.step === "string" ? body.step : "";
+  const done = body && body.done;
+  const total = body && body.total;
+  const mac = body && typeof body.mac === "string" ? body.mac : "";
+  if (!JOB_ID.test(jobId) || !APP_PROGRESS_STEPS.has(step) || !env.LEBXDBOT_TOKEN) {
+    return json({ ok: false, error: "That chart run was not found." }, 404);
+  }
+  const doneN = Math.max(0, Math.floor(Number(done) || 0));
+  const totalN = Math.max(0, Math.floor(Number(total) || 0));
+  const clean = cleanChartProgress({ step, done: doneN, total: totalN });
+  if (!clean) return json({ ok: false, error: "That chart run was not found." }, 404);
+  const expect = await hmacHex(env.LEBXDBOT_TOKEN, progressMacMessage(jobId, step, doneN, totalN));
+  if (!macEqual(mac, expect)) return json({ ok: false, error: "That chart run was not found." }, 404);
+  const run = await readRun(env.BOT_KV, jobId);
+  if (!run || run.delivery !== "app" || run.status !== "building") {
+    return json({ ok: false, error: "That chart run was not found." }, 404);
+  }
+  const latest = await readRun(env.BOT_KV, jobId);
+  if (!latest || latest.status !== "building") {
+    return json({ ok: false, error: "That chart run was not found." }, 404);
+  }
+  await env.BOT_KV.put(appRunKey(jobId), JSON.stringify({ ...latest, chartProgress: clean }));
+  return json({ ok: true });
 }
 
 async function handleMedia(request, env, deps, pathname) {
@@ -402,6 +477,10 @@ export async function handleMiniAppCharts(request, env, deps = {}) {
   if (url.pathname === RUN_PATH) {
     if (request.method !== "POST") return json({ ok: false, error: "That chart run was not found." }, 405);
     return handleRun(request, env, deps);
+  }
+  if (url.pathname === PROGRESS_PATH) {
+    if (request.method !== "POST") return json({ ok: false, error: "That chart run was not found." }, 405);
+    return handleProgress(request, env);
   }
   if (url.pathname === STATE_PATH) {
     if (request.method !== "POST") return json({ ok: false, error: "That chart run was not found." }, 405);

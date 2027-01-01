@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import test from "node:test";
 import { handle } from "../src/index.js";
 import { validateInitData } from "../src/mini_app.js";
+import { progressFromSteps } from "../src/mini_app_progress.js";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const TOKEN = "invented-bot-token";
@@ -234,6 +235,13 @@ test("static shell is English, with the emblem, a stats button, and a settings g
   assert.ok(html.indexOf('id="zip-bar"') < html.indexOf('id="charts-panel"'));
   assert.doesNotMatch(js, /showZipPrompt/);
   assert.match(js, /beginGeneration\(payload\.jobId\)/);
+  assert.match(html, /id="progress"/);
+  assert.match(html, /role="progressbar"/);
+  assert.match(html, /id="progress-step"/);
+  assert.match(js, /showProgress/);
+  assert.match(js, /payload\.progress/);
+  assert.doesNotMatch(js, /Building charts/);
+  assert.match(css, /\.progress-fill/);
   assert.match(js, /Open this page from Telegram/);
   assert.match(css, /safe-area-inset/);
   assert.match(css, /Archivo Black/);
@@ -977,6 +985,132 @@ test("an owner with a saved library starts the library chart path", async () => 
   assert.equal(started.status, 200);
   assert.equal(dispatches[0].body.inputs.source, "library");
   assert.equal(dispatches[0].body.inputs.file_id, undefined);
+});
+
+test("chart progress follows GitHub steps and TMDB counts, and stays below 100 while building", () => {
+  const zipSteps = [
+    { name: "Mask chat and file ids", status: "completed", conclusion: "success" },
+    { name: "Run actions/checkout@v4", status: "completed", conclusion: "success" },
+    { name: "Install Python deps", status: "completed", conclusion: "success" },
+    { name: "Fetch the app export", status: "completed", conclusion: "success" },
+    { name: "Load the film cache", status: "completed", conclusion: "success" },
+    { name: "Build charts and send to Telegram", status: "in_progress", conclusion: null },
+    { name: "Save new films to the cache", status: "queued", conclusion: null },
+    { name: "Publish the app charts", status: "queued", conclusion: null },
+    { name: "Read the feed", status: "completed", conclusion: "skipped" },
+  ];
+  const start = progressFromSteps(zipSteps, null);
+  assert.equal(start.label, "Building calendar charts");
+  assert.ok(start.percent > 10 && start.percent < 50);
+
+  const half = progressFromSteps(zipSteps, { step: "tmdb", done: 60, total: 120 });
+  assert.equal(half.label, "Loading TMDB details: 60/120");
+  assert.ok(half.percent > start.percent);
+  assert.ok(half.percent < 99);
+
+  const later = progressFromSteps(zipSteps, { step: "tmdb", done: 120, total: 120 });
+  assert.ok(later.percent > half.percent);
+  assert.ok(later.percent < 99);
+
+  const publishing = progressFromSteps(
+    zipSteps.map((step) =>
+      step.name === "Build charts and send to Telegram" || step.name === "Save new films to the cache"
+        ? { ...step, status: "completed", conclusion: "success" }
+        : step.name === "Publish the app charts"
+          ? { ...step, status: "in_progress" }
+          : step,
+    ),
+    { step: "tmdb", done: 120, total: 120 },
+  );
+  assert.equal(publishing.label, "Publishing the charts");
+  assert.ok(publishing.percent > later.percent);
+  assert.ok(publishing.percent < 100);
+});
+
+test("a building STATS run reports live progress, and the chart step can store TMDB counts", async () => {
+  const env = envWith();
+  const initData = signInitData(inventedFields());
+  await env.BOT_KV.put("lebxd:app:424242", "lb-building");
+  await env.BOT_KV.put(
+    "lebxd:run:lb-building",
+    JSON.stringify({
+      userId: "424242",
+      delivery: "app",
+      status: "building",
+      files: [],
+      githubRunId: "4242",
+    }),
+  );
+  const jobs = {
+    jobs: [
+      {
+        steps: [
+          { name: "Fetch the app export", status: "completed", conclusion: "success" },
+          { name: "Load the film cache", status: "completed", conclusion: "success" },
+          { name: "Build charts and send to Telegram", status: "in_progress" },
+          { name: "Publish the app charts", status: "queued" },
+        ],
+      },
+    ],
+  };
+  const deps = {
+    now: () => NOW_MS,
+    fetch: async (url) => {
+      if (String(url).includes("/actions/runs/4242/jobs")) return Response.json(jobs);
+      return new Response("missing", { status: 404 });
+    },
+  };
+  const first = await handle(
+    new Request("https://t2t-box.example/lebxd/app/run", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ initData, jobId: "lb-building" }),
+    }),
+    env,
+    deps,
+  );
+  assert.equal(first.status, 200);
+  const building = await first.json();
+  assert.equal(building.status, "building");
+  assert.equal(building.progress.label, "Building calendar charts");
+  assert.ok(building.progress.percent < 100);
+
+  const mac = createHmac("sha256", TOKEN).update("lb-building\ntmdb\n40\n80").digest("hex");
+  const stored = await handle(
+    new Request("https://t2t-box.example/lebxd/app/progress", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ jobId: "lb-building", step: "tmdb", done: 40, total: 80, mac }),
+    }),
+    env,
+    deps,
+  );
+  assert.equal(stored.status, 200);
+
+  const second = await handle(
+    new Request("https://t2t-box.example/lebxd/app/run", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ initData, jobId: "lb-building" }),
+    }),
+    env,
+    deps,
+  );
+  const updated = await second.json();
+  assert.equal(updated.progress.label, "Loading TMDB details: 40/80");
+  assert.ok(updated.progress.percent > building.progress.percent);
+  assert.ok(updated.progress.percent < 100);
+
+  const denied = await handle(
+    new Request("https://t2t-box.example/lebxd/app/progress", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ jobId: "lb-building", step: "tmdb", done: 41, total: 80, mac }),
+    }),
+    env,
+    deps,
+  );
+  assert.equal(denied.status, 404);
 });
 
 test("existing webhook and health routes stay in place", async () => {
