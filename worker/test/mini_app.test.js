@@ -678,7 +678,7 @@ test("settings load defaults, save per user, and the next STATS run uses them", 
   assert.equal(defaults.options.topN, 20);
   assert.equal(defaults.options.ratingScale, 5);
   assert.equal(defaults.options.minRated, 4);
-  assert.equal(defaults.options.pace, 12);
+  assert.equal(defaults.options.pace, 6);
   assert.equal(defaults.admin, false);
   assert.equal(defaults.options.noRss, false);
 
@@ -731,6 +731,7 @@ test("settings load defaults, save per user, and the next STATS run uses them", 
   const otherPrefs = await hidden.json();
   assert.equal(otherPrefs.options.topN, 20);
   assert.equal(otherPrefs.options.includeUSA, true);
+  assert.equal(otherPrefs.options.pace, 6);
 
   await env.BOT_KV.put("lebxd:haszip:424242", "1");
   const dispatches = [];
@@ -764,6 +765,54 @@ test("settings load defaults, save per user, and the next STATS run uses them", 
   assert.equal(dispatches[0].body.inputs.date_from, "2021-01-01");
   assert.equal(dispatches[0].body.inputs.date_to, "2022-06-30");
   assert.equal(dispatches[0].body.inputs.include_undated, "true");
+});
+
+test("saved Pace 12 stays 12 after the default becomes 6", async () => {
+  const env = envWith();
+  const initData = signInitData(inventedFields());
+  const saved = await handle(
+    new Request("https://t2t-box.example/lebxd/app/prefs", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ initData, options: { pace: 12 } }),
+    }),
+    env,
+    { now: () => NOW_MS },
+  );
+  assert.equal(saved.status, 200);
+  assert.equal((await saved.json()).options.pace, 12);
+
+  const loaded = await handle(
+    new Request("https://t2t-box.example/lebxd/app/prefs", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ initData }),
+    }),
+    env,
+    { now: () => NOW_MS },
+  );
+  assert.equal((await loaded.json()).options.pace, 12);
+
+  await env.BOT_KV.put("lebxd:haszip:424242", "1");
+  const dispatches = [];
+  const started = await handle(
+    new Request("https://t2t-box.example/lebxd/app/start", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ initData }),
+    }),
+    env,
+    {
+      now: () => new Date(NOW_MS),
+      fetch: async (url, init) => {
+        dispatches.push({ url: String(url), body: init && init.body ? JSON.parse(init.body) : null });
+        if (String(url).includes("/dispatches")) return new Response(null, { status: 204 });
+        return Response.json({ workflow_runs: [] });
+      },
+    },
+  );
+  assert.equal(started.status, 200);
+  assert.equal(dispatches[0].body.inputs.pace, "12");
 });
 
 test("NoRSS is stored only for an owner, and STATS then uses the /test path", async () => {

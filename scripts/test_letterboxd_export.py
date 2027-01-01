@@ -331,6 +331,7 @@ def test_viewing_pace_week_likes_and_reviews(tmp: Path) -> None:
             "2025-02-20,A,2001,https://boxd.it/r2,4,,,2025-02-16,Two\n",
         )
     seen.clear()
+    os.environ["LETTERBOXD_PACE"] = "12"
     os.environ["LETTERBOXD_SHOW_LIKES"] = "false"
     os.environ["LETTERBOXD_SHOW_REVIEWS"] = "false"
     os.environ["LETTERBOXD_SHOW_TOP_REVIEW"] = "false"
@@ -343,10 +344,13 @@ def test_viewing_pace_week_likes_and_reviews(tmp: Path) -> None:
         os.environ.pop("LETTERBOXD_SHOW_REVIEWS", None)
         os.environ.pop("LETTERBOXD_SHOW_TOP_REVIEW", None)
     seen.clear()
-    with capturing(keep):
-        assert cal_main([str(export)]) == 0
-    assert seen["viewing_pace"]["liked"]["2025-02-17"] == "2"
-    assert seen["viewing_pace"]["reviewed"]["2025-02-17"] == "2"
+    try:
+        with capturing(keep):
+            assert cal_main([str(export)]) == 0
+        assert seen["viewing_pace"]["liked"]["2025-02-17"] == "2"
+        assert seen["viewing_pace"]["reviewed"]["2025-02-17"] == "2"
+    finally:
+        os.environ.pop("LETTERBOXD_PACE", None)
 
 
 def test_viewing_pace_by_day() -> None:
@@ -359,7 +363,7 @@ def test_viewing_pace_by_day() -> None:
     # One month back from the last day of a longer month than the one before.
     assert viewing_pace(_watches("2020-01-01", "2026-03-31"), 1)["keys"][0] == "2026-03-01"
 
-    # A short period, with the default 12: from the first watch to the last.
+    # A short period, with Pace 12: from the first watch to the last.
     period = viewing_pace(_watches("2026-01-10", "2026-01-13"), 12, "2026-01-01", "2026-01-31")
     assert (period["title"], period["counts"]) == ("Viewing pace by day", [1, 0, 0, 1])
 
@@ -546,15 +550,22 @@ def test_viewing_pace_picture_and_caption_follow_the_setting(tmp: Path) -> None:
         assert summary["films_per_month"] == 5.5  # the report's own number covers the whole period
         return seen
 
-    # The last watch is on 10 Jun 2026. The first week starts on Monday 9 Jun 2025.
+    # The last watch is on 10 Jun 2026. Six months back, the first week starts on Monday 8 Dec 2025.
+    six = {
+        "keys": ("2025-12-08", "2026-06-08", 27),
+        "text": ("Viewing pace by week — last 6 months", "Films per week", "mean 2.3/wk"),
+        "mean": round(63 / 27, 2),
+    }
     year = {
         "keys": ("2025-06-09", "2026-06-08", 53),
         "text": ("Viewing pace by week — last 12 months", "Films per week", "mean 2.3/wk"),
         "mean": round(122 / 53, 2),
     }
     # An older Worker sends no input: the workflow passes its default, a local run passes nothing.
-    for pace in (None, "", "12"):
-        assert run(pace) == year
+    for pace in (None, "", "6"):
+        assert run(pace) == six
+    # A saved Pace of 12 still draws the last 12 months.
+    assert run("12") == year
     assert run("1") == {
         "keys": ("2026-05-11", "2026-06-10", 31),
         "text": ("Viewing pace by day — last month", "Films per day", "mean 0.3/day"),
@@ -701,8 +712,9 @@ def test_rewatch_in_averages_mean_and_unique_threshold() -> None:
     scale_5 = read_chart_options({"LETTERBOXD_RATING_SCALE": "5"})
     assert scale_5.rating_scale == 5
     pace = {raw: read_chart_options({"LETTERBOXD_PACE": raw}).pace_months for raw in ("6", "24", "all", " ALL ", "", "x", "6.5", "1", "0", "9999")}
-    assert pace == {"6": 6, "24": 24, "all": None, " ALL ": None, "": 12, "x": 12, "6.5": 12, "1": 1, "0": 1, "9999": 120}
-    assert opts_off.pace_months == 12
+    assert pace == {"6": 6, "24": 24, "all": None, " ALL ": None, "": 6, "x": 6, "6.5": 6, "1": 1, "0": 1, "9999": 120}
+    assert opts_off.pace_months == 6
+    assert read_chart_options({"LETTERBOXD_PACE": "12"}).pace_months == 12
     # Legacy env: yes → 10, no → 5.
     ten_on = read_chart_options({"LETTERBOXD_TEN_POINT_DISPLAY": "true"})
     assert ten_on.rating_scale == 10
