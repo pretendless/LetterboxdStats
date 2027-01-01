@@ -8,7 +8,9 @@ CLOUDFLARE_API_TOKEN.
 
 `rebuild` goes the other way: it writes the saved library as a ZIP that the chart scripts
 read like an export, so the chart step needs neither the token nor the database.
-`previous` writes the same ZIP at the start of a run, before anything new is saved.
+`previous` writes the library this run animates from, at the start of a run, before
+anything new is saved. A ZIP run and `/test` get the last full export. `/charts` gets
+that export plus the RSS entries already stored.
 
 Storage: see db/migrations/0001_owner_export_history.sql. Every statement is keyed by
 owner_id. New rows are staged under a random export_id and stay invisible until one
@@ -984,11 +986,12 @@ def rebuild(env, owner: str, zip_path, db=None) -> tuple[str, list[str]]:
 
 
 def keep_previous(env, owner: str, zip_path, db=None) -> tuple[str, list[str]]:
-    """Write the library as the owner's last /charts or full ZIP left it. Never a message.
+    """Write the library this run animates from. Never a message.
 
     Runs before this run reads the feed or saves a ZIP. info.json next to the ZIP has
     as_of: when that library was current, in the form of owner_export.exported_at.
-    /test writes the last full export instead, without the RSS entries added after it.
+    A ZIP upload and /test write the last full export, without stored RSS entries.
+    /charts writes that export plus the RSS entries already stored.
     """
     from letterboxd_rss import export_moment, merged_library  # These modules import this one.
     from letterboxd_rss_store import load
@@ -1001,8 +1004,8 @@ def keep_previous(env, owner: str, zip_path, db=None) -> tuple[str, list[str]]:
         return f"failed (database: {err.reason})", []
     if saved is None:
         return "no previous library", []
-    # /test animates from the uploaded ZIP, before later RSS updates.
-    if event_source(env) == "test":
+    # ZIP charts and /test compare with the last full export. RSS stays on /charts.
+    if event_source(env) != "library":
         write_chart_zip(saved.library, zip_path)
         Path(zip_path).with_name("info.json").write_text(
             json.dumps({"as_of": saved.exported_at}), encoding="utf-8"

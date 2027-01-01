@@ -230,19 +230,67 @@ def test_every_case_of_an_owner():
         nothing_before(run)
         assert f"library history: {status}\n" in run.log and db.dump() == stored
 
-    # The next full ZIP is compared with the export and what the feed added to it.
+    # The next full ZIP is compared with the previous full export. Stored RSS stays out.
     lib.film("n", "Secret New Film", 2001, "5")
     lib.film("z", "Last", 2020, "1")
     del lib.watched["d"]
     last = Run(db, lib.zip(D3))
-    assert last.before == third.after
-    assert names(last.after) - names(last.before) == {"Last"} and names(last.before) - names(last.after) == {"Delta"}
+    assert last.before == second.after and last.before != third.after
+    assert last.as_of == "2026-12-20T09:00:00"
+    assert "Secret New Film" not in names(last.before) and "Secret New Film" in names(last.after)
+    assert names(last.after) - names(last.before) == {"Last", "Secret New Film"}
+    assert names(last.before) - names(last.after) == {"Delta"}
+    assert any("Secret New Film" in text for text in last.chat)
 
     # After /forget there is nothing: /charts ends without charts, as before, and a ZIP is the first one.
     assert h.forget(db, ANN)
     empty = Run(db)
     assert empty.failed and empty.charts is None and empty.results[KEEP]
     nothing_before(Run(db, lib.zip(D3)))
+
+
+def test_a_zip_run_ignores_stored_rss_and_compares_the_two_exports():
+    """A ZIP upload charts that ZIP and compares it with the previous full export.
+
+    Stored RSS rows stay in D1 for STATS and /charts. They are not merged into the ZIP
+    charts, the previous library, or the comparison. After the new ZIP is saved, a later
+    ZIP still sees only the exports. /charts still adds the feed.
+    """
+    db, lib = new_db(), ann()
+    first_zip = lib.zip(D1)
+    first = Run(db, first_zip)
+    nothing_before(first)
+    assert names(first.after) == names(h.read_snapshot(first_zip).state)
+
+    feed(NEW)
+    charts = Run(db)
+    assert names(charts.after) - names(charts.before) == {"Secret New Film"}
+    stored = db.dump()
+    assert stored
+
+    lib.ratings["b"]["Rating"] = "5"
+    second_zip = lib.zip(D2)
+    zip_run = Run(db, second_zip)
+    assert zip_run.before == first.after
+    assert zip_run.after == zip_run.read(second_zip)
+    assert "Secret New Film" not in names(zip_run.before)
+    assert "Secret New Film" not in names(zip_run.after)
+    assert zip_run.as_of == "2026-12-01T09:00:00"
+    assert any("Library comparison" in text for text in zip_run.chat)
+    assert not any("Secret New Film" in text for text in zip_run.chat)
+    assert not any("Added since" in text for text in zip_run.chat)
+    assert db.dump() != stored
+
+    later_zip = lib.zip(D3)
+    later = Run(db, later_zip)
+    assert later.before == zip_run.after
+    assert "Secret New Film" not in names(later.before)
+    assert "Secret New Film" not in names(later.after)
+    assert later.after == later.read(later_zip)
+
+    again = Run(db)
+    assert "Secret New Film" in names(again.after)
+    assert any("Added since the check:" in text for text in again.chat)
 
 
 def test_nobody_else_is_affected():
@@ -252,7 +300,9 @@ def test_nobody_else_is_affected():
     for chat, secrets in ((EVE, SECRETS), ("-1001", SECRETS), (ANN, {**SECRETS, "LETTERBOXD_OWNER_IDS": ""})):
         run = Run(db, ann().zip(D2), chat, secrets=secrets)
         nothing_before(run)
-        assert run.results.keys() == {"Check for an owner export", "Load the film cache"} and run.chat == []
+        assert run.results.keys() == {
+            "Check for an owner export", "Fetch the app export", "Load the film cache",
+        } and run.chat == []
     assert not [sql for sql in db.sent if "owner_" in sql]
     # The other owner gets a library of their own.
     bob = Library("bob")
