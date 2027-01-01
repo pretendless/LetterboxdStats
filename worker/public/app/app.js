@@ -359,14 +359,21 @@
     }
   }
 
-  async function showCharts(jobId, files, animationReason, generation = viewGeneration) {
+  function chartsNoteText(animationReason, note, hasVideo) {
+    const parts = [];
+    if (note) parts.push(note);
+    if (!hasVideo && animationReason) parts.push(animationReason);
+    return parts.join(" ");
+  }
+
+  async function showCharts(jobId, files, animationReason, generation = viewGeneration, note = "") {
     if (generation !== viewGeneration) return;
     const entries = chartEntries(files);
     const stems = entries.map((entry) => entry.stem);
     const sameRun = shownJobId === jobId && shownStems.length > 0 && shownStems.every((stem, index) => stems[index] === stem);
     if (sameRun && stems.length === shownStems.length) {
       const hasVideo = entries.some((entry) => entry.video);
-      showChartsNote(!hasVideo && animationReason ? animationReason : "");
+      showChartsNote(chartsNoteText(animationReason, note, hasVideo));
       return;
     }
     const appending = sameRun && stems.length > shownStems.length;
@@ -400,7 +407,7 @@
     shownJobId = jobId;
     shownStems = stems;
     const hasVideo = entries.some((entry) => entry.video);
-    showChartsNote(!hasVideo && animationReason ? animationReason : "");
+    showChartsNote(chartsNoteText(animationReason, note, hasVideo));
     if (!appending && chartsEl.firstElementChild) chartsEl.firstElementChild.scrollIntoView({ block: "start" });
     observeGallery(jobId, entries, figures, token);
   }
@@ -418,7 +425,7 @@
       if (payload.status === "done") {
         hideProgress();
         showStatus("");
-        await showCharts(jobId, payload.files, payload.animationReason, generation);
+        await showCharts(jobId, payload.files, payload.animationReason, generation, payload.note);
         return;
       }
       if (payload.status === "failed") {
@@ -451,7 +458,7 @@
       try {
         if (payload.building.progress) showProgress(payload.building.progress);
         if (Array.isArray(payload.building.files) && payload.building.files.length) {
-          await showCharts(payload.building.jobId, payload.building.files, "", viewGeneration);
+          await showCharts(payload.building.jobId, payload.building.files, "", viewGeneration, payload.building.note);
         }
         await pollRun(payload.building.jobId);
       } finally {
@@ -462,7 +469,7 @@
     if (generation !== viewGeneration) return;
     if (payload.last && payload.last.jobId) {
       activeJobId = payload.last.jobId;
-      await showCharts(payload.last.jobId, payload.last.files, payload.last.animationReason, generation);
+      await showCharts(payload.last.jobId, payload.last.files, payload.last.animationReason, generation, payload.last.note);
     }
     if (payload.failed && payload.failed.needZip && !(payload.last && payload.last.jobId)) {
       showStatus("Choose your Letterboxd export ZIP.");

@@ -55,6 +55,29 @@ test("compare refuses a non-owner even if the step runs", async () => {
   assert.deepEqual(await step("compare", { chatId: "7", telegram }), { ok: true, sent: [], output: "" });
 });
 
+test("remember saves a Mini App ZIP for a non-owner and skips owners", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "app-remember-"));
+  const zip = join(dir, "export.zip");
+  writeFileSync(zip, "PK invented");
+  const seen = join(dir, "seen");
+  const telegram = async () => assert.fail("must not call Telegram");
+  try {
+    const PATH = fakePython(dir, `echo "$4" > "${seen}"; echo '{"status":"saved","messages":[]}' > "$3"`);
+    const saved = await step("remember", {
+      chatId: "7",
+      telegram,
+      env: { PATH, APP_ZIP: zip, LETTERBOXD_APP: "true" },
+    });
+    assert.equal(saved.ok, true);
+    assert.equal(readFileSync(seen, "utf8").trim(), zip);
+    assert.deepEqual(saved.sent, []);
+    assert.deepEqual(await step("remember", { telegram, env: { LETTERBOXD_APP: "true" } }), { ok: true, sent: [], output: "" });
+    assert.deepEqual(await step("remember", { chatId: "7", telegram }), { ok: true, sent: [], output: "" });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("compare of an app ZIP uses that file, and a first export is not marked compared", async () => {
   const dir = mkdtempSync(join(tmpdir(), "app-compare-"));
   const zip = join(dir, "export.zip");
@@ -255,13 +278,14 @@ test("letterboxd.yml gives the Cloudflare token to owner steps and the film cach
   const holders = steps.filter(({ body }) => /CLOUDFLARE_API_TOKEN/.test(code(body)));
   assert.deepEqual(holders.map(({ name }) => name), [
     "Keep the previous library", "Fetch the app export", "Fetch the last app charts",
+    "Save the app library",
     "Compare the export with the previous one",
     "Find the feed to read", "Save the entries",
     "Rebuild the saved library",
     "Load the film cache", "Save new films to the cache",
     "Publish the app charts",
   ]);
-  const [previous, appzip, prevcharts, compare, find, save, rebuild] = holders.map(({ body }) => code(body));
+  const [previous, appzip, prevcharts, remember, compare, find, save, rebuild] = holders.map(({ body }) => code(body));
   assert.match(appzip, /run: node scripts\/letterboxd_app_store\.mjs prepare\n/);
   assert.doesNotMatch(appzip, /LEBXDBOT_TOKEN/);
   assert.match(prevcharts, /run: node scripts\/letterboxd_app_store\.mjs restore\n/);
@@ -274,23 +298,27 @@ test("letterboxd.yml gives the Cloudflare token to owner steps and the film cach
   assert.match(previous, /run: node scripts\/letterboxd_history\.mjs previous\n/);
   assert.doesNotMatch(previous, /LEBXDBOT_TOKEN/);
   // The check comes first, for /charts only, and cannot stop the charts.
-  assert.match(find, /^ +if: steps\.owner\.outputs\.owner == 'true' && \(inputs\.source == 'library' \|\| inputs\.source == 'test'\)$/m);
+  assert.match(remember, /^ +if: steps\.appzip\.outputs\.app == 'true' && steps\.appzip\.outputs\.zip != '' && steps\.owner\.outputs\.owner != 'true'$/m);
+  assert.match(remember, /^ +continue-on-error: true$/m);
+  assert.match(remember, /run: node scripts\/letterboxd_history\.mjs remember\n/);
+  assert.doesNotMatch(remember, /LEBXDBOT_TOKEN/);
+  assert.match(find, /^ +if: \(steps\.owner\.outputs\.owner == 'true' \|\| steps\.appzip\.outputs\.app == 'true'\) && \(inputs\.source == 'library' \|\| inputs\.source == 'test'\)$/m);
   for (const body of [find, save]) assert.match(body, /^ +continue-on-error: true$/m);
   assert.match(save, /^ +if: steps\.feed\.outcome == 'success' && inputs\.source == 'library'$/m);
   assert.match(compare, /^ +if: steps\.owner\.outputs\.owner == 'true' && inputs\.source != 'library' && inputs\.source != 'test'$/m);
   assert.match(compare, /^ +continue-on-error: true$/m);
   assert.match(compare, /run: node scripts\/letterboxd_history\.mjs compare\n/);
-  assert.match(rebuild, /^ +if: steps\.owner\.outputs\.owner == 'true' && \(inputs\.source == 'library' \|\| inputs\.source == 'test'\)$/m);
+  assert.match(rebuild, /^ +if: \(steps\.owner\.outputs\.owner == 'true' \|\| steps\.appzip\.outputs\.app == 'true'\) && \(inputs\.source == 'library' \|\| inputs\.source == 'test'\)$/m);
   assert.doesNotMatch(rebuild, /continue-on-error/);
   assert.match(rebuild, /run: node scripts\/letterboxd_history\.mjs rebuild\n/);
 
   const charts = steps.findIndex(({ body }) => body.includes("letterboxd_genres_run.mjs"));
-  assert.equal(charts, steps.indexOf(holders[7]) + 1);
-  assert.equal(charts, steps.indexOf(holders[8]) - 1);
+  assert.equal(charts, steps.indexOf(holders[8]) + 1);
+  assert.equal(charts, steps.indexOf(holders[9]) - 1);
   assert.doesNotMatch(code(steps[charts].body), /CLOUDFLARE|OWNER_IDS|D1/);
   assert.match(steps[charts].body, /LIBRARY_ZIP: \$\{\{ steps\.library\.outputs\.zip \|\| steps\.appzip\.outputs\.zip \}\}/);
   assert.match(steps[charts].body, /PREVIOUS_CHART_PICTURES: \$\{\{ steps\.prevcharts\.outputs\.dir \}\}/);
-  const publish = code(holders[9].body);
+  const publish = code(holders[10].body);
   assert.match(publish, /^ +if: always\(\)$/m);
   assert.match(publish, /run: node scripts\/letterboxd_app_store\.mjs publish\n/);
   assert.doesNotMatch(publish, /LEBXDBOT_TOKEN/);

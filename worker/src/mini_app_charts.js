@@ -124,7 +124,8 @@ async function readRun(kv, jobId) {
 function sourceFor({ owner, library, zip, noRss }) {
   if (owner && noRss) return TEST_SOURCE;
   if (owner && library) return LIBRARY_SOURCE;
-  if (zip) return "zip";
+  // STATS reads this account's saved library and public feed. A ZIP upload stays a ZIP run.
+  if (zip || library) return LIBRARY_SOURCE;
   if (owner) return LIBRARY_SOURCE;
   return "";
 }
@@ -324,6 +325,7 @@ function runView(jobId, run, progress = null) {
     error: run.error || "",
     files: Array.isArray(run.files) ? run.files : [],
     animationReason: typeof run.animationReason === "string" ? run.animationReason : "",
+    note: typeof run.note === "string" ? run.note : "",
   };
   if (view.status === "building") view.progress = progress || startingProgress();
   return view;
@@ -405,6 +407,7 @@ async function handleRun(request, env, deps) {
     error: run.error || "",
     files: Array.isArray(run.files) ? run.files : [],
     animationReason: typeof run.animationReason === "string" ? run.animationReason : "",
+    note: typeof run.note === "string" ? run.note : "",
     ...(progress ? { progress } : {}),
   });
 }

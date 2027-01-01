@@ -9,11 +9,11 @@ They are separate because the token can also deploy the worker, and only fetch h
 data from outside. They pass files in a folder under RUNNER_TEMP, never an artifact.
 freshness() then tells the owner how it went, in the message before the charts.
 
-The feed is read only when the owner sends /charts or /test. The bot reads only the owner's own
-public feed, says who it is, and asks once. A refusal ends the checks until that owner
-sends a new full export. Do not add a schedule, a retry, a proxy, a browser User-Agent
-or anything else that gets around a refusal. /test applies a successful read to this
-run's charts and does not store it.
+The feed is read only when the owner sends /charts or /test, or when a Mini App user taps
+STATS. The bot reads only that account's own public feed, says who it is, and asks once.
+A refusal ends the checks until that account sends a new full export. Do not add a
+schedule, a retry, a proxy, a browser User-Agent or anything else that gets around a
+refusal. /test applies a successful read to this run's charts and does not store it.
 
 The run logs are public: print fixed words and HTTP codes only.
 """
@@ -113,10 +113,23 @@ def freshness(
 
 
 def chosen_owner(env) -> str | None:
-    """The owner who sent /charts. None for everyone else."""
+    """Whose saved library this check belongs to. None for everyone else.
+
+    Owners: /charts and /test. Mini App STATS: any signed-in user, keyed by that Telegram id.
+    """
     event = json.loads(Path(env["GITHUB_EVENT_PATH"]).read_text(encoding="utf-8"))
-    chat_id = str((event.get("inputs") or {}).get("chat_id") or "").strip()
-    return chat_id if chat_id in history.owner_ids(env.get("LETTERBOXD_OWNER_IDS")) else None
+    inputs = event.get("inputs") or {}
+    chat_id = str(inputs.get("chat_id") or "").strip()
+    source = str(inputs.get("source") or "").strip()
+    if chat_id in history.owner_ids(env.get("LETTERBOXD_OWNER_IDS")):
+        return chat_id
+    if (
+        str(env.get("LETTERBOXD_APP") or "").strip() == "true"
+        and source in ("library", "test")
+        and history.is_owner_id(chat_id)
+    ):
+        return chat_id
+    return None
 
 
 def find_target(db, owner: str, now: datetime | None = None) -> dict | None:

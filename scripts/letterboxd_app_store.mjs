@@ -85,9 +85,10 @@ export async function prepare(env = process.env) {
   }
   if (!run) return true;
   if (env.GITHUB_OUTPUT) appendFileSync(env.GITHUB_OUTPUT, "app=true\n");
-  if (run.source === "library" || run.source === "test") return true;
+  const library = run.source === "library" || run.source === "test";
   const userId = String(run.userId || "").trim();
   if (!/^[1-9][0-9]{0,15}$/.test(userId)) {
+    if (library) return true;
     await writeRun(env, jobId, { ...run, status: "failed", needZip: true, error: "Could not read the export." });
     console.error("app store: export missing");
     return true;
@@ -97,10 +98,11 @@ export async function prepare(env = process.env) {
     bytes = await kvGet(env, `lebxd:zip:${userId}`, true);
   } catch {
     console.error("app store: could not read the export");
-    await writeRun(env, jobId, { ...run, status: "failed", error: "Could not read the export." });
+    if (!library) await writeRun(env, jobId, { ...run, status: "failed", error: "Could not read the export." });
     return true;
   }
   if (!bytes || bytes.length < 4 || bytes[0] !== 0x50 || bytes[1] !== 0x4b) {
+    if (library) return true;
     await writeRun(env, jobId, { ...run, status: "failed", needZip: true, error: "Send a Letterboxd export ZIP." });
     console.error("app store: export missing");
     return true;
@@ -216,6 +218,15 @@ export async function publish(env = process.env) {
       animationReason = "";
     }
   }
+  let libraryNote = "";
+  const appNote = join(String(env.RUNNER_TEMP || tmpdir()).trim() || tmpdir(), "letterboxd-app-note");
+  if (existsSync(appNote)) {
+    try {
+      libraryNote = String(readFileSync(appNote, "utf8") || "").trim();
+    } catch {
+      libraryNote = "";
+    }
+  }
   if (kept.some((file) => file.kind === "video")) animationReason = "";
   else if (skippedVideo) animationReason = "An animation file was not stored, so the still chart is shown.";
   else if (!animationReason) animationReason = "The animation files were not created, so the still charts are shown.";
@@ -237,7 +248,7 @@ export async function publish(env = process.env) {
         console.error("app store: could not store the library flag");
       }
     }
-    await writeRun(env, jobId, { ...run, status: "done", files: kept, error: "", animationReason });
+    await writeRun(env, jobId, { ...run, status: "done", files: kept, error: "", animationReason, note: libraryNote });
     if (latest && /^[1-9][0-9]{0,15}$/.test(userId)) {
       try {
         await kvPut(env, `lebxd:applast:${userId}`, jobId);

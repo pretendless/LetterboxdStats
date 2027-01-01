@@ -338,6 +338,79 @@ def test_nothing_happens_for_anyone_else():
     assert db.calls == 0 and db.dump() == []
 
 
+def test_mini_app_remember_keeps_each_telegram_account_apart():
+    db, lib = LocalDb(), ann()
+    path = lib.zip(D1)
+    note_dir = TMP / "app-note"
+    note_dir.mkdir(exist_ok=True)
+    env = {
+        **ENV, "CHAT_ID": EVE, "LETTERBOXD_APP": "true", "RUNNER_TEMP": str(note_dir),
+        "GITHUB_EVENT_PATH": str(note_dir / "event.json"),
+    }
+    (note_dir / "event.json").write_text('{"inputs":{"source":"zip"}}', encoding="utf-8")
+    assert h.run("remember", env, path, db) == ("saved", [])
+    assert h.load_library(db, EVE).account == "ann"
+    assert h.load_library(db, ANN) is None
+
+    # The same Letterboxd export can be stored for another Mini App user. Rows stay keyed by Telegram id.
+    other = {**env, "CHAT_ID": "1004"}
+    assert h.run("remember", other, path, db) == ("saved", [])
+    assert h.load_library(db, "1004").account == "ann"
+    assert {row[0] for row in db.dump(EVE)} == {EVE}
+    assert {row[0] for row in db.dump("1004")} == {"1004"}
+
+    # An owner can still save that Letterboxd account: Mini App rows are not owner chats.
+    assert send(db, path, ANN)[0] == "baseline"
+    assert h.load_library(db, ANN).account == "ann"
+    assert "another owner's chat" in note(db, path, BOB)
+
+    # STATS does not replace a library that is already saved.
+    lib.film("n", "New", 2026)
+    (note_dir / "event.json").write_text('{"inputs":{"source":"library"}}', encoding="utf-8")
+    before = db.dump(EVE)
+    assert h.run("remember", env, lib.zip(D2), db) == ("kept", [])
+    assert db.dump(EVE) == before
+
+    # A later ZIP of the same Letterboxd account becomes the new baseline.
+    (note_dir / "event.json").write_text('{"inputs":{"source":"zip"}}', encoding="utf-8")
+    assert h.run("remember", env, lib.zip(D2), db) == ("saved", [])
+    assert h.load_library(db, EVE).exported_at != h.load_library(db, "1004").exported_at
+
+
+def test_mini_app_without_a_login_keeps_the_zip_and_says_so():
+    db = LocalDb()
+    note_dir = TMP / "no-login"
+    note_dir.mkdir(exist_ok=True)
+    env = {
+        **ENV, "CHAT_ID": EVE, "LETTERBOXD_APP": "true", "RUNNER_TEMP": str(note_dir),
+        "GITHUB_EVENT_PATH": str(note_dir / "event.json"),
+    }
+    (note_dir / "event.json").write_text('{"inputs":{"source":"zip"}}', encoding="utf-8")
+    path = ann().zip(D1, profile=False)
+    assert h.run("remember", env, path, db) == ("no account", [])
+    assert db.dump() == []
+    assert (note_dir / "letterboxd-app-note").read_text(encoding="utf-8") == h.APP_NOTE_NO_LOGIN
+
+    zip_out = note_dir / "fallback.zip"
+    (note_dir / "event.json").write_text('{"inputs":{"source":"library"}}', encoding="utf-8")
+    status, messages = h.run("rebuild", {**env, "APP_ZIP": str(path)}, zip_out, db)
+    assert status == "zip fallback" and messages == []
+    assert zip_out.read_bytes() == path.read_bytes()
+    assert (note_dir / "letterboxd-app-note").read_text(encoding="utf-8") == h.APP_NOTE_NO_LOGIN
+
+
+def test_app_note_asks_for_a_zip_when_feed_entries_may_be_missing():
+    sync = type("Sync", (), {"gap_until": "2026-12-01T00:00:00"})()
+    saved = type("Saved", (), {"stopped": None, "sync": sync})()
+    assert h.APP_NOTE_GAP in h.app_library_note(saved, True)
+    assert h.APP_NOTE_UNREAD in h.app_library_note(saved, False)
+    saved.stopped = "refused"
+    assert h.app_library_note(saved, False).startswith(h.APP_NOTE_STOPPED)
+    saved.stopped = None
+    saved.sync.gap_until = None
+    assert h.app_library_note(saved, True) == ""
+
+
 def test_chart_filters_do_not_change_the_saved_state():
     db, path = LocalDb(), ann().zip(D1)
     env = {**ENV, "CHAT_ID": ANN, "LETTERBOXD_DATE_FROM": "2026-02-02", "LETTERBOXD_DATE_TO": "2026-02-02",

@@ -588,6 +588,47 @@ def test_steps_from_start_to_end():
     assert step("late", "rebuild", event) == (False, ["failed (database: no table)"])
 
 
+def test_mini_app_stats_reads_the_feed_of_that_telegram_account():
+    db = LocalDb(migrate=False)
+    db.con = sqlite3.connect(":memory:", isolation_level=None, check_same_thread=False)
+    db.con.row_factory = sqlite3.Row
+    h.migrate(db)
+    export(db, LIB, at(20), owner="1003")
+    Database.db = db
+    folder = TMP / "app-feed"
+    folder.mkdir(exist_ok=True)
+    event = folder / "event.json"
+    event.write_text(json.dumps({"inputs": {"chat_id": "1003", "source": "library"}}), encoding="utf-8")
+    env = {
+        "PATH": os.environ["PATH"], "RUNNER_TEMP": str(folder), "GITHUB_OUTPUT": str(folder / "output"),
+        "GITHUB_EVENT_PATH": str(event), "LETTERBOXD_OWNER_IDS": f"{ANN},{BOB}",
+        "CLOUDFLARE_API_TOKEN": "cf-secret", "CLOUDFLARE_ACCOUNT_ID": "acc",
+        "LETTERBOXD_D1_DATABASE_ID": "db", "LETTERBOXD_D1_API": f"http://127.0.0.1:{serve(Database)}",
+        "CHAT_ID": "1003",
+    }
+    (folder / "output").write_text("", encoding="utf-8")
+    assert p.chosen_owner(env) is None
+    env["LETTERBOXD_APP"] = "true"
+    assert p.chosen_owner(env) == "1003"
+    feed(BETA, ALPHA)
+    assert quiet(p.run, "targets", env) == (None, [])
+    assert (folder / "output").read_text(encoding="utf-8") == "ready=true\n"
+    target = json.loads((folder / "letterboxd-feed" / "target.json").read_text(encoding="utf-8"))
+    assert target == {"owner": "1003", "account": "ann"}
+    # A ZIP run of the same user does not read the feed.
+    event.write_text(json.dumps({"inputs": {"chat_id": "1003", "source": "zip"}}), encoding="utf-8")
+    assert p.chosen_owner(env) is None
+    # Another Telegram id looks up only its own library, which is empty here.
+    other = folder / "other"
+    other.mkdir(exist_ok=True)
+    event.write_text(json.dumps({"inputs": {"chat_id": "1004", "source": "library"}}), encoding="utf-8")
+    (other / "output").write_text("", encoding="utf-8")
+    assert quiet(p.run, "targets", {**env, "CHAT_ID": "1004", "RUNNER_TEMP": str(other), "GITHUB_OUTPUT": str(other / "output")}) == (
+        None, ["no export saved"],
+    )
+    assert (other / "output").read_text(encoding="utf-8") == ""
+
+
 def test_missing_setting_and_crash_print_fixed_words():
     folder = TMP / "crash"
     folder.mkdir()
