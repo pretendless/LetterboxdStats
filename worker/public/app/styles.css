@@ -243,8 +243,7 @@ body {
 .charts figure {
   margin: 0 calc(-16px - var(--safe-right)) 16px calc(-16px - var(--safe-left));
   background: #000000;
-  content-visibility: auto;
-  contain-intrinsic-size: auto 280px;
+  min-height: 280px;
 }
 
 .charts img,

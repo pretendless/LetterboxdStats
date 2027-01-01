@@ -254,77 +254,84 @@
     const videoName = entry.video;
     let videoUrl = "";
     let imageUrl = "";
-    if (videoName) {
-      const response = await fetchMedia(jobId, videoName);
-      if (token !== galleryToken) return;
-      if (response) {
-        const blob = await response.blob();
+    try {
+      if (videoName) {
+        const response = await fetchMedia(jobId, videoName);
         if (token !== galleryToken) return;
-        videoUrl = URL.createObjectURL(blob);
-        galleryUrls.push(videoUrl);
+        if (response) {
+          const blob = await response.blob();
+          if (token !== galleryToken) return;
+          videoUrl = URL.createObjectURL(blob);
+          galleryUrls.push(videoUrl);
+        }
       }
-    }
-    if (stillName) {
-      const response = await fetchMedia(jobId, stillName);
-      if (token !== galleryToken) return;
-      if (response) {
-        const blob = await response.blob();
+      if (stillName) {
+        const response = await fetchMedia(jobId, stillName);
         if (token !== galleryToken) return;
-        imageUrl = URL.createObjectURL(blob);
-        galleryUrls.push(imageUrl);
+        if (response) {
+          const blob = await response.blob();
+          if (token !== galleryToken) return;
+          imageUrl = URL.createObjectURL(blob);
+          galleryUrls.push(imageUrl);
+        }
       }
-    }
-    if (token !== galleryToken) return;
-    figure.replaceChildren();
-    if (videoUrl) {
-      const video = document.createElement("video");
-      video.src = videoUrl;
-      video.muted = true;
-      video.defaultMuted = true;
-      video.loop = true;
-      video.autoplay = true;
-      video.playsInline = true;
-      video.setAttribute("muted", "");
-      video.setAttribute("playsinline", "");
-      video.setAttribute("webkit-playsinline", "");
-      const play = () => {
-        const started = video.play();
-        if (started && typeof started.catch === "function") {
-          started.catch(() => {
-            if (!imageUrl) return;
-            const image = document.createElement("img");
-            image.src = imageUrl;
-            image.alt = "";
-            figure.replaceChildren(image);
+      if (token !== galleryToken) return;
+      figure.replaceChildren();
+      if (videoUrl) {
+        const video = document.createElement("video");
+        video.src = videoUrl;
+        video.muted = true;
+        video.defaultMuted = true;
+        video.loop = true;
+        video.autoplay = true;
+        video.playsInline = true;
+        video.setAttribute("muted", "");
+        video.setAttribute("playsinline", "");
+        video.setAttribute("webkit-playsinline", "");
+        const play = () => {
+          const started = video.play();
+          if (started && typeof started.catch === "function") {
+            started.catch(() => {
+              if (!imageUrl) return;
+              const image = document.createElement("img");
+              image.src = imageUrl;
+              image.alt = "";
+              figure.replaceChildren(image);
+              chartNote(figure, "The animation could not be played, so the still chart is shown.");
+            });
+          }
+        };
+        video.addEventListener("error", () => {
+          if (!imageUrl) {
             chartNote(figure, "The animation could not be played, so the still chart is shown.");
-          });
-        }
-      };
-      video.addEventListener("error", () => {
-        if (!imageUrl) {
+            return;
+          }
+          const image = document.createElement("img");
+          image.src = imageUrl;
+          image.alt = "";
+          figure.replaceChildren(image);
           chartNote(figure, "The animation could not be played, so the still chart is shown.");
-          return;
-        }
+        });
+        figure.appendChild(video);
+        play();
+      } else if (imageUrl) {
         const image = document.createElement("img");
         image.src = imageUrl;
         image.alt = "";
-        figure.replaceChildren(image);
-        chartNote(figure, "The animation could not be played, so the still chart is shown.");
-      });
-      figure.appendChild(video);
-      play();
-    } else if (imageUrl) {
-      const image = document.createElement("img");
-      image.src = imageUrl;
-      image.alt = "";
-      image.decoding = "async";
-      figure.appendChild(image);
-      if (videoName) chartNote(figure, "The animation file was missing, so the still chart is shown.");
-    } else {
-      chartNote(figure, "This chart could not be loaded.");
+        figure.appendChild(image);
+        if (videoName) chartNote(figure, "The animation file was missing, so the still chart is shown.");
+      } else {
+        chartNote(figure, "This chart could not be loaded.");
+      }
+      figure.dataset.loaded = "1";
+    } catch {
+      if (token === galleryToken && figure.dataset.loaded !== "1") {
+        chartNote(figure, "This chart could not be loaded.");
+        figure.dataset.loaded = "1";
+      }
+    } finally {
+      figure.dataset.loading = "0";
     }
-    figure.dataset.loaded = "1";
-    figure.dataset.loading = "0";
   }
 
   function observeGallery(jobId, entries, figures, token) {
