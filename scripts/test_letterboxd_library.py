@@ -101,7 +101,7 @@ def big_library():
     for i in range(60):
         lib.film(
             f"f{i}", odd.get(i, f"Film {i:02d}"), "" if i == 29 else 1950 + i * 7 % 74,
-            rating=[None, "2", "3.5", "4", "5"][i % 5], liked="2026-01-05" if i % 4 == 0 else None,
+            rating=[None, "2", "3.5", "4", "5"][i % 5], liked="2026-10-01" if i % 4 == 0 else None,
         )
     for n in range(90):
         slug, day = f"f{n * 13 % 40}", (date(2024, 1, 3) + timedelta(days=n * 11 % 900)).isoformat()

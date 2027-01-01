@@ -3,7 +3,7 @@
 Wizard defaults (also the GitHub Actions defaults):
   top_n=20 (allowed 1–100),
   rating_scale=5 (allowed 5, 10, 100 — display × scale/5; internal 0.5–5),
-  pace_months=12 (allowed 1–120, or None for "all" — Viewing pace),
+  pace_months=6 (allowed 1–120, or None for "all" — Viewing pace),
   min_rated=4 (allowed 1–50),
   include_rewatch_in_averages=False (unique-film means),
   show_likes=True, show_reviews=True (♥ / ≡ on charts and search),
@@ -39,7 +39,7 @@ slots). Internal Letterboxd 0.5–5 values stay unchanged for color, ranking,
 thresholds, and fractional steps. Top review ★/½ glyphs still use the 5-point
 value. Counts, ♥/≡ totals, percentages, ranks, and years are not multiplied.
 
-pace_months (default 12) is how many months Viewing pace shows, up to the latest dated
+pace_months (default 6) is how many months Viewing pace shows, up to the latest dated
 diary entry in the period. Its step (day, week or month), mean and title follow it.
 None ("all") shows the whole period. No other chart or number uses it.
 
@@ -70,7 +70,7 @@ RATING_SCALES = (5, 10, 100)
 RATING_SCALE_DEFAULT = 5
 PACE_MONTHS_MIN = 1
 PACE_MONTHS_MAX = 120
-PACE_MONTHS_DEFAULT = 12
+PACE_MONTHS_DEFAULT = 6
 EXCLUDE_KEYWORDS_MAX = 20
 EXCLUDE_KEYWORD_MAX_LEN = 40
 SEARCH_KEYWORDS_MAX = EXCLUDE_KEYWORDS_MAX

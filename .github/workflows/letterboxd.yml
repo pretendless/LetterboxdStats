@@ -66,9 +66,9 @@ on:
         default: "5"
         type: string
       pace:
-        description: Months on Viewing pace (1–120, or all for the whole period; default 12). Up to 1 is by day, up to 12 by week
+        description: Months on Viewing pace (1–120, or all for the whole period; default 6). Up to 1 is by day, up to 12 by week
         required: false
-        default: "12"
+        default: "6"
         type: string
       include_usa:
         description: Include USA in country tops (true/false)

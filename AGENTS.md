@@ -203,7 +203,7 @@ Wizard / Actions / `ChartOptions.rating_scale` (env `LETTERBOXD_RATING_SCALE`). 
 
 ## Viewing pace window
 
-Wizard / Actions input `pace` / `ChartOptions.pace_months` (env `LETTERBOXD_PACE`). A whole number of months from **1** to **120**, or `all`; default **12**. Python keeps `all` as `None`. Wizard step `pace` sits between Search (keywords) and Period, for a ZIP and for `/charts`. Buttons 1 / 6 / 12 / 24 / All.
+Wizard / Actions input `pace` / `ChartOptions.pace_months` (env `LETTERBOXD_PACE`). A whole number of months from **1** to **120**, or `all`; default **6**. Python keeps `all` as `None`. Wizard step `pace` sits between Search (keywords) and Period, for a ZIP and for `/charts`. Buttons 1 / 6 / 12 / 24 / All.
 
 - Only `viewing_pace.png` and the four charts in columns (below) use it. `viewing_pace` in `letterboxd_calendar_charts.py` decides step, window, keys, mean and title. The chart functions only draw them.
 - The step follows the span shown, after Pace, the period and the history: up to 1 month by day, up to 12 months by week, longer by month. The `grain` of the other calendar charts (45 days) has no say here.
@@ -212,8 +212,8 @@ Wizard / Actions input `pace` / `ChartOptions.pace_months` (env `LETTERBOXD_PACE
 - The mean is per step (`/day`, `/wk`, `/mo`). The title says “last N months” only when the history fills them. The photo caption reads it from `viewing_pace_title` in `diary_summary.json`. `films_per_month` in the text report is `films_per_month()`: the whole period, per calendar month, whatever the chart shows.
 - On `viewing_pace.png` only, each point can carry `♥ N` and `≡ M` above it: likes and reviews whose own `Date` falls in that same day, week or month. A zero is omitted. When both exist, likes sit on the lower line and reviews on the line above. Neighboring steps sit on two heights so the marks stay apart. Likes / Reviews off omit that mark. Pace counts and the mean line stay unchanged. Stacked pace charts stay unlabeled except for column totals.
 - Point keys: `YYYY-MM` for a month, the Monday as `YYYY-MM-DD` for a week, `YYYY-MM-DD` for a day. In order and without gaps, empty steps included: the animation reads the step from the distance between keys (1 day, 7 days or a month). They stay when the window slides.
-- Settings summary: `Pace: 12.` or `Pace: all.` right before `Period:`. Paste without it → 12. Read the field only there: the text report has a `Pace:` line of its own.
-- The Worker leaves the input out when it is 12, so change that default in `letterboxd_options.py`, `letterboxd.yml` and `vm/letterboxd_genres.js` together. GitHub refuses a dispatch with an input the workflow does not have: merge a new input first, then run **Deploy worker**. GitHub allows 25 inputs; `letterboxd.yml` has 21.
+- Settings summary: `Pace: 6.` or `Pace: all.` right before `Period:`. Paste without it → 6. Read the field only there: the text report has a `Pace:` line of its own.
+- The Worker leaves the input out when it is 6, so change that default in `letterboxd_options.py`, `letterboxd.yml` and `vm/letterboxd_genres.js` together. GitHub refuses a dispatch with an input the workflow does not have: merge a new input first, then run **Deploy worker**. GitHub allows 25 inputs; `letterboxd.yml` has 21. Saved settings that already chose 12 stay 12: a stored `pace: 12` is sent as `pace: "12"`.
 
 ### Viewing pace in columns
 

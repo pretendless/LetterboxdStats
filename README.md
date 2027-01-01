@@ -108,7 +108,7 @@ Dates are month before year. `2021-06.2022` means 2021-01-01 through 2022-06-30.
 
 ## Settings
 
-Mini App **Settings** and the chat **Customize** path use the same fields. Defaults: Tops 20, Scale 5, Threshold 4, rewatches out of averages, likes and reviews on, Top review on, no exclusions, no search keywords, Pace 12, the full watch period.
+Mini App **Settings** and the chat **Customize** path use the same fields. Defaults: Tops 20, Scale 5, Threshold 4, rewatches out of averages, likes and reviews on, Top review on, no exclusions, no search keywords, Pace 6, the full watch period.
 
 After the ZIP in the chat, the mode step offers **Default**, **Customize**, and **Paste settings**. Paste settings asks for a previous settings paragraph (the line that starts with `Tops:` and ends with `Period:`; when the period is a date range it may also include `No diary date:`). Extra text around that paragraph is fine. A bad paste stays on that step and asks again. The bot’s own summary is compact (`Tops: Scale: Threshold: Rewatches: Likes: … Exclude: Search: Pace: Period:`), shown as a monospace copyable block in Telegram, puts count-top filters and keywords under `Exclude:` (e.g. `Exclude: USA, Drama, "Wood".` when those are filtered out; `Exclude: none.` when nothing is), uses short `Search:` for film-list keywords, and ends with an italic note (outside the code block) that you can paste the summary into Paste settings later. Paste accepts `Rewatches:` and older `Rewatches in averages:`. Older summaries with separate `USA: yes/no` fields still parse.
 
@@ -154,7 +154,7 @@ Bar and column charts label each bar with the **count** and the **average rating
 
 **Review marks** use bold `≡` (U+2261 IDENTICAL TO — never emoji; no VS15), same weight emphasis as bold `♥ N` on average labels. Source is top-level `reviews.csv` (unique Name+Year for presence; not `likes/reviews.csv`). Layout matches likes: bare `≡` after film titles (including after truncation), bold `≡ M` on average-rating category labels when M > 0, bold inline after count+avg on horizontal tips, and on a separate tip line on vertical columns (combined as `♥ N ≡ M` when both apply). Charts with a Watch year legend also get **Most reviewed** directly under **Most liked** (same top-N / weekday+month split rules, compact line spacing; bold `≡` + bold count), except **Most often in the diary**, which has no Most liked list and ranks **Most reviewed** library-wide by review-row count (only films with more than one review). **Film watches by year** adds an in-plot **Most reviewed years** panel (same date-bound tip counts; top-left at the tallest-bar shelf and raised only on overlap; five rows per column wrapping right, with a short final remainder of 1–3 rebalanced across the last two columns; omitted when no year has reviews). Genre×year and decade×genre stacks share one run-wide red→violet genre color map (same name → same hex); stack and legend order follow that spectrum among the genres shown. Watch-date chart tips / Most reviewed buckets use each review’s own `Date`. Search-keyword HTML bolds the mark. DejaVu Sans has the glyph (same face as ♥).
 
-**Pace** comes after the search keywords, right before the watch period: how many months **Viewing pace** shows. Buttons 1, 6, 12, 24 and All, or a typed number from 1 to 120. The default is **12**. **All** shows the whole watch period. Four more charts show the same pace in stacked columns: by rating, by release decade, by genre, and by country.
+**Pace** comes after the search keywords, right before the watch period: how many months **Viewing pace** shows. Buttons 1, 6, 12, 24 and All, or a typed number from 1 to 120. The default is **6**. **All** shows the whole watch period. Four more charts show the same pace in stacked columns: by rating, by release decade, by genre, and by country.
 
 The shorter the time shown, the finer the step:
 
@@ -173,7 +173,7 @@ The shorter the time shown, the finer the step:
 - In the stacked charts a column is as high as the number of views, with that number above it when all of them fit. A film with several genres or countries is split equally between them. The 10 most common genres or countries of the time shown have a color; the rest, and the names left out under **Exclude**, are **Other**. Views without data are **No genre**, **No country**, **No year**, or **Unrated**.
 - The rating is the one given with that diary entry, shown on the chosen scale.
 - **Viewing pace** comes after the watch charts. The charts by rating and by release decade come after those calendar charts. Those by genre and by country need TMDB and come after the genre charts and the country charts.
-- Settings summary: `Pace: 12.` or `Pace: all.` right before `Period:`. A pasted summary without it means 12. An invalid value stays on the paste step with an error.
+- Settings summary: `Pace: 6.` or `Pace: all.` right before `Period:`. A pasted summary without it means 6. An invalid value stays on the paste step with an error.
 - Owners may also see `NoRSS: yes.` after the period. A summary without that line means NoRSS is off.
 
 ## Charts

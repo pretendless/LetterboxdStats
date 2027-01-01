@@ -497,7 +497,7 @@ test("every wizard keyboard has a one-tap default button alone on the bottom row
   assert.equal(last(letterboxdYesNoKeyboard("lb:search", "no")), "Default ❌");
   assert.equal(last(letterboxdSearchKeywordsKeyboard(false)), "Default 🚫 (none)");
   assert.equal(letterboxdSearchKeywordsKeyboard(true).inline_keyboard[0][0].text, "✔️ Done");
-  assert.equal(last(letterboxdPaceKeyboard()), "Default (12)");
+  assert.equal(last(letterboxdPaceKeyboard()), "Default (6)");
   assert.equal(lastRow(letterboxdPaceKeyboard()).length, 1);
   assert.equal(last(letterboxdPeriodKeyboard()), "Default 📅 (full)");
   assert.equal(lastRow(letterboxdPeriodKeyboard()).length, 1);
@@ -696,7 +696,7 @@ test("settings summary parser finds paragraph in noisy text and round-trips", ()
     showReviews: true,
     showTopReview: false,
     ratingScale: 5,
-    pace: 12,
+    pace: 6,
     includeUSA: true,
     includeEnglish: true,
     includeDrama: true,
@@ -723,7 +723,7 @@ test("settings summary parser finds paragraph in noisy text and round-trips", ()
       showReviews: false,
       showTopReview: false,
       ratingScale: 5,
-      pace: 12,
+      pace: 6,
       includeUSA: true,
       includeEnglish: true,
       includeDrama: true,
@@ -751,7 +751,7 @@ test("settings summary parser finds paragraph in noisy text and round-trips", ()
       showReviews: false,
       showTopReview: false,
       ratingScale: 5,
-      pace: 12,
+      pace: 6,
       includeUSA: true,
       includeEnglish: true,
       includeDrama: true,
@@ -779,7 +779,7 @@ test("settings summary parser finds paragraph in noisy text and round-trips", ()
       showReviews: true,
       showTopReview: true,
       ratingScale: 5,
-      pace: 12,
+      pace: 6,
       includeUSA: true,
       includeEnglish: true,
       includeDrama: true,
@@ -807,7 +807,7 @@ test("settings summary parser finds paragraph in noisy text and round-trips", ()
       showReviews: true,
       showTopReview: true,
       ratingScale: 5,
-      pace: 12,
+      pace: 6,
       includeUSA: false,
       includeEnglish: false,
       includeDrama: false,
@@ -833,7 +833,7 @@ test("settings summary parser finds paragraph in noisy text and round-trips", ()
     showReviews: true,
     showTopReview: true,
     ratingScale: 5,
-    pace: 12,
+    pace: 6,
     includeUSA: true,
     includeEnglish: true,
     includeDrama: true,
@@ -857,7 +857,7 @@ test("settings summary parser finds paragraph in noisy text and round-trips", ()
     showReviews: true,
     showTopReview: true,
     ratingScale: 5,
-    pace: 12,
+    pace: 6,
     includeUSA: false,
     includeEnglish: false,
     includeDrama: true,
@@ -952,7 +952,7 @@ test("paste settings mode asks for summary then finishes with parsed options", (
       showReviews: false,
       showTopReview: false,
       ratingScale: 100,
-      pace: 12,
+      pace: 6,
       includeUSA: true,
       includeEnglish: false,
       includeDrama: true,
@@ -976,15 +976,15 @@ test("pace step: 1, 6, 12, 24, All, or a typed number of months", () => {
   assert.equal(ask.state.step, "pace");
   assert.match(ask.messages[0].text, /^<b>Pace<\/b>/);
   assert.match(ask.messages[0].text, /For example: 1, 6, 12, 24, all/);
-  assert.match(ask.messages[0].text, /Default: 12$/);
+  assert.match(ask.messages[0].text, /Default: 6$/);
   const buttons = ask.messages[0].reply_markup.inline_keyboard.flat();
-  assert.deepEqual(buttons.map((button) => button.text), ["1", "6", "12", "24", "All", "Default (12)"]);
+  assert.deepEqual(buttons.map((button) => button.text), ["1", "6", "12", "24", "All", "Default (6)"]);
   const picked = buttons.map((button) => {
     const next = advanceLetterboxdWizard(ask.state, { kind: "callback", ...parseLetterboxdCallback(button.callback_data) });
     assert.equal(next.state.step, "period");
     return next.state.pace;
   });
-  assert.deepEqual(picked, [1, 6, 12, 24, "all", 12]);
+  assert.deepEqual(picked, [1, 6, 12, 24, "all", 6]);
 
   for (const [text, pace] of [["1", 1], ["2", 2], ["9", 9], [" 120 ", 120], ["all", "all"], ["All.", "all"], ["все", "all"]]) {
     const next = advanceLetterboxdWizard(PACE_STATE, { kind: "text", text });
@@ -1012,16 +1012,17 @@ test("pace survives the saved wizard state and reaches the dispatch", () => {
   // A wizard that an older Worker left at the period question.
   const old = decodeAwaitLetterboxd(encodeAwaitLetterboxd({ ...PACE_STATE, step: "period" }));
   assert.equal(old.pace, null);
-  assert.equal(advanceLetterboxdWizard(old, { kind: "callback", step: "period", choice: "full" }).dispatch.options.pace, 12);
+  assert.equal(advanceLetterboxdWizard(old, { kind: "callback", step: "period", choice: "full" }).dispatch.options.pace, 6);
   const defaults = advanceLetterboxdWizard({ ...PACE_STATE, step: "mode", pace: 24 }, { kind: "callback", step: "mode", choice: "defaults" });
-  assert.equal(defaults.dispatch.options.pace, 12);
+  assert.equal(defaults.dispatch.options.pace, 6);
   for (const pace of [undefined, null, "", 0, 121, 6.5, "soon"]) {
-    assert.equal(normalizeLetterboxdOptions({ pace }).pace, 12, String(pace));
+    assert.equal(normalizeLetterboxdOptions({ pace }).pace, 6, String(pace));
   }
+  assert.equal(normalizeLetterboxdOptions({ pace: 12 }).pace, 12);
 });
 
 test("pace in the settings summary and in a pasted one", () => {
-  for (const [options, line] of [[{}, "Pace: 12."], [{ pace: 1 }, "Pace: 1."], [{ pace: 6 }, "Pace: 6."], [{ pace: "all" }, "Pace: all."]]) {
+  for (const [options, line] of [[{}, "Pace: 6."], [{ pace: 1 }, "Pace: 1."], [{ pace: 6 }, "Pace: 6."], [{ pace: 12 }, "Pace: 12."], [{ pace: "all" }, "Pace: all."]]) {
     const summary = formatLetterboxdSettingsSummary(options);
     assert.ok(summary.includes(`Search: none. ${line} Period: full.`), summary);
     assert.deepEqual(parseLetterboxdSettingsSummary(summary), normalizeLetterboxdOptions(options));
@@ -1029,13 +1030,14 @@ test("pace in the settings summary and in a pasted one", () => {
   const dated = formatLetterboxdSettingsSummary({ pace: 24, dateFrom: "2021-01-01", dateTo: "2022-06-30", includeUndated: true });
   assert.equal(formatLetterboxdSettingsSummary(parseLetterboxdSettingsSummary(dated)), dated);
 
-  assert.equal(parseLetterboxdSettingsSummary(paceSummary("")).pace, 12);
+  assert.equal(parseLetterboxdSettingsSummary(paceSummary("")).pace, 6);
   assert.equal(parseLetterboxdSettingsSummary(paceSummary("Pace: ALL. ")).pace, "all");
   // The report has its own Pace line, and a keyword can look like the field.
   const report = "Pace: <b>4.2</b> films per month\n";
   assert.equal(letterboxdSettingsSummaryHasInvalidPace(report + paceSummary("")), false);
-  assert.equal(parseLetterboxdSettingsSummary(report + paceSummary("")).pace, 12);
+  assert.equal(parseLetterboxdSettingsSummary(report + paceSummary("")).pace, 6);
   assert.equal(parseLetterboxdSettingsSummary(report + paceSummary("Pace: 6. ")).pace, 6);
+  assert.equal(parseLetterboxdSettingsSummary(report + paceSummary("Pace: 12. ")).pace, 12);
   const keyword = formatLetterboxdSettingsSummary({ pace: 6, searchKeywords: ["Pace: 99."] });
   assert.equal(letterboxdSettingsSummaryHasInvalidPace(keyword), false);
   assert.equal(parseLetterboxdSettingsSummary(keyword).pace, 6);
@@ -1059,9 +1061,9 @@ test("pace input is left out for the default, and the workflow has it with the s
     repo: "o/r", jobId: "lb-1", chatId: "7", appZip: true, options: {},
   }).body.inputs, false);
   assert.equal("pace" in inputs({}), false);
-  assert.equal("pace" in inputs({ pace: 12 }), false);
+  assert.equal("pace" in inputs({ pace: 6 }), false);
   assert.equal(inputs({ pace: 1 }).pace, "1");
-  assert.equal(inputs({ pace: 6 }).pace, "6");
+  assert.equal(inputs({ pace: 12 }).pace, "12");
   assert.equal(inputs({ pace: "all" }).pace, "all");
   assert.equal(inputs({ pace: "all" }, { source: "library" }).pace, "all");
   assert.equal(inputs({ pace: "all" }, { source: "test" }).source, "test");
@@ -1072,7 +1074,7 @@ test("pace input is left out for the default, and the workflow has it with the s
   const names = [...declared.matchAll(/^ {6}(\w+):$/gm)].map((match) => match[1]);
   assert.ok(names.length <= 25, "GitHub allows 25 inputs");
   for (const name of Object.keys(inputs({ pace: "all" }))) assert.ok(names.includes(name), name);
-  assert.match(declared, /\n {6}pace:\n(?: {8}.*\n)*? {8}required: false\n {8}default: "12"\n/);
+  assert.match(declared, /\n {6}pace:\n(?: {8}.*\n)*? {8}required: false\n {8}default: "6"\n/);
   assert.match(workflow, /LETTERBOXD_PACE: \$\{\{ inputs\.pace \}\}/);
 });
 

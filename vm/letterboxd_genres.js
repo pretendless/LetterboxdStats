@@ -113,7 +113,7 @@ export const LETTERBOXD_MIN_RATED_MAX = 50;
 export const LETTERBOXD_RATING_SCALE_DEFAULT = 5;
 export const LETTERBOXD_RATING_SCALES = [5, 10, 100];
 /** Months on the Viewing pace chart. LETTERBOXD_PACE_ALL is the whole selected period. */
-export const LETTERBOXD_PACE_DEFAULT = 12;
+export const LETTERBOXD_PACE_DEFAULT = 6;
 export const LETTERBOXD_PACE_MIN = 1;
 export const LETTERBOXD_PACE_MAX = 120;
 export const LETTERBOXD_PACE_ALL = "all";
@@ -1218,8 +1218,8 @@ export function letterboxdPaceKeyboard() {
       button("24", "lb:pace:24"),
       button("All", "lb:pace:all"),
     ]],
-    defaultButtonLabel("", "12"),
-    "lb:pace:12",
+    defaultButtonLabel("", "6"),
+    "lb:pace:6",
   );
 }
 
@@ -1517,7 +1517,7 @@ function promptFor(step, state, now = new Date()) {
         "Pace",
         "How many months the Viewing pace chart shows, counted back from the last diary entry. All shows the whole period. The step follows the length: 1 month by day, up to 12 by week, longer by month. Tap a button, or type a number from 1 to 120.",
         "1, 6, 12, 24, all",
-        "12",
+        "6",
       ),
       reply_markup: letterboxdPaceKeyboard(),
     };

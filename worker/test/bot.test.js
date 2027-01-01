@@ -410,6 +410,7 @@ test("NoRSS is offered only to owners, and a pasted line cannot turn it on for o
   await guest.say(summary);
   const [guestInputs] = dispatches(guestCalls);
   assert.equal(guestInputs.source, undefined);
+  assert.equal(guestInputs.pace, "12");
   assert.equal(guest.sent.map((row) => row.text).join("\n").includes("NoRSS"), false);
 
   const loginCalls = [];
@@ -422,6 +423,7 @@ test("NoRSS is offered only to owners, and a pasted line cannot turn it on for o
   }
   assert.equal(login.sent.map((row) => row.text).join("\n").includes("NoRSS"), false);
   assert.equal(dispatches(loginCalls)[0].source, undefined);
+  assert.equal(dispatches(loginCalls)[0].pace, "12");
 });
 
 test("inline default button answers the callback before dispatch", async () => {

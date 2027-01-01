@@ -53,7 +53,7 @@
       showReviews: true,
       showTopReview: true,
       ratingScale: 5,
-      pace: 12,
+      pace: 6,
       includeUSA: true,
       includeEnglish: true,
       includeDrama: true,
@@ -955,7 +955,7 @@
           (value) => applyAndStay({ pace: value }, id),
         ),
       );
-      const field = numberField("Custom months", options.pace === "all" ? 12 : options.pace, 1, 120);
+      const field = numberField("Custom months", options.pace === "all" ? 6 : options.pace, 1, 120);
       const save = document.createElement("button");
       save.type = "button";
       save.className = "settings-save";
