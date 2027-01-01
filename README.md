@@ -10,9 +10,21 @@ In a private chat, `/start` shows **Open app**. That button opens `https://t2t-b
 
 The start screen asks for the export: Letterboxd → Settings → Import & Export → Export Your Data. **Choose ZIP** uploads it (up to 24 MB) and starts a chart run. A progress bar follows the job. When the run finishes, the charts fill the page. **STATS** starts another run from the saved library. Both **STATS** and a new ZIP ask before they replace the charts on screen.
 
+![Mini App start screen with the Letterboxd photo, STATS, Choose ZIP, and the export path](docs/images/mini-app-start.png)
+
+*The start screen. **Choose ZIP** uploads an export. **STATS** rebuilds from the saved library. Scroll down for charts.*
+
 The gear opens **Settings**. The same fields as the chat wizard are saved for that Telegram account: Tops, Scale, Threshold, Rewatches in averages, Likes, Reviews, Top review, Exclude, Search, Pace, Period, and No diary date when a date range is set. Owners also see **NoRSS**. The next **STATS** or ZIP run uses those settings.
 
+![Mini App Settings list with Tops, Scale, Threshold, likes, reviews, Pace, and Period](docs/images/mini-app-settings.png)
+
+*Settings. Each row opens that field. Owners also see **NoRSS**.*
+
 Opening the app again restores a run that is still building, or the last completed charts. Each Telegram account keeps its own ZIP, library, settings, and last result. Charts of a Mini App run stay in the app.
+
+![Mini App chart gallery after a run, showing synthetic watches-by-year and weekday charts](docs/images/mini-app-gallery.png)
+
+*After a run, the charts fill the page. These pictures come from synthetic data, not a real export.*
 
 A ZIP upload charts that export. Later **STATS** reads the saved library and, when the ZIP has a Letterboxd username, that account’s public RSS feed. The app shows a note when the feed was not read, when newer entries may be missing, or when the feed is off. A new ZIP turns the feed back on. There is no schedule: the feed is read when **STATS** runs.
 
