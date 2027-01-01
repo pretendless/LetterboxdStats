@@ -36,7 +36,13 @@ body {
   display: flex;
   flex-direction: column;
   align-items: stretch;
-  padding: var(--safe-top) 0 calc(16px + var(--safe-bottom));
+  padding: var(--safe-top) 0 var(--safe-bottom);
+}
+
+.start {
+  min-height: calc(var(--tg-viewport-stable-height, 100dvh) - var(--safe-top) - var(--safe-bottom));
+  display: flex;
+  flex-direction: column;
 }
 
 .gear {
@@ -139,7 +145,10 @@ body {
 }
 
 .zip-bar {
-  padding: 16px calc(16px + var(--safe-right)) 0 calc(16px + var(--safe-left));
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  padding: 0 calc(16px + var(--safe-right)) 0 calc(16px + var(--safe-left));
   text-align: center;
 }
 
@@ -191,19 +200,25 @@ body {
 }
 
 .zip-prompt {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-evenly;
+  align-items: center;
   margin: 0 auto;
   max-width: 20rem;
+  width: 100%;
   color: var(--fg);
   font-size: 0.95rem;
   line-height: 1.4;
 }
 
 .zip-prompt p {
-  margin: 0 0 8px;
+  margin: 0;
 }
 
 .zip-hint {
-  margin: 8px 0 0;
+  margin: 0;
   color: var(--muted);
 }
 
@@ -495,6 +510,7 @@ body {
 }
 
 body.settings-open .gear,
+body.settings-open .start,
 body.settings-open .hero,
 body.settings-open .zip-bar,
 body.settings-open .charts-panel,
