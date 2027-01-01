@@ -197,14 +197,30 @@
     }
   }
 
-  async function postJson(path, body) {
-    const response = await fetch(path, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      cache: "no-store",
-      body: JSON.stringify(body),
-    });
-    return { response, payload: await readJson(response) };
+  async function postJson(path, body, signal) {
+    const controller = typeof AbortController === "function" ? new AbortController() : null;
+    const timeoutMs = 12000;
+    const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : 0;
+    const onAbort = () => {
+      if (controller) controller.abort();
+    };
+    if (signal && controller) {
+      if (signal.aborted) controller.abort();
+      else signal.addEventListener("abort", onAbort);
+    }
+    try {
+      const response = await fetch(path, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        cache: "no-store",
+        body: JSON.stringify(body),
+        signal: controller ? controller.signal : signal,
+      });
+      return { response, payload: await readJson(response) };
+    } finally {
+      if (timer) clearTimeout(timer);
+      if (signal) signal.removeEventListener("abort", onAbort);
+    }
   }
 
   let galleryToken = 0;
@@ -472,6 +488,9 @@
   }
 
   let wakePoll = null;
+  let pollRunning = false;
+  let pollAbort = null;
+  let pollStartedAt = 0;
 
   function waitForNextPoll() {
     return new Promise((resolve) => {
@@ -485,56 +504,86 @@
     });
   }
 
+  function waitStillVisible() {
+    return Boolean(progressEl && !progressEl.hidden && activeJobId);
+  }
+
   function resumePoll() {
     if (typeof wakePoll === "function") wakePoll();
+    if (pollAbort && Date.now() - pollStartedAt > 8000) {
+      try {
+        pollAbort.abort();
+      } catch {
+        // The next poll starts a fresh request.
+      }
+    }
+    if (sessionOk && waitStillVisible() && !pollRunning) {
+      setBusy(true);
+      pollRun(activeJobId).finally(() => setBusy(false));
+    }
   }
 
   setInterval(() => {
-    if (busy && activeJobId) resumePoll();
+    if (waitStillVisible()) resumePoll();
   }, 2000);
 
   async function pollRun(jobId) {
+    if (pollRunning) return;
+    pollRunning = true;
     const generation = viewGeneration;
-    while (generation === viewGeneration && jobId === activeJobId) {
-      let response;
-      let payload;
-      try {
-        ({ response, payload } = await postJson("/lebxd/app/run", { initData, jobId }));
-      } catch {
-        await waitForNextPoll();
-        continue;
-      }
-      if (generation !== viewGeneration || jobId !== activeJobId) return;
-      if (!response.ok || !payload || !payload.ok) {
-        if (response && (response.status === 401 || response.status === 403)) {
-          showStatus((payload && payload.error) || "Could not read the chart run.");
+    try {
+      while (generation === viewGeneration && jobId === activeJobId) {
+        let response;
+        let payload;
+        pollStartedAt = Date.now();
+        const controller = typeof AbortController === "function" ? new AbortController() : null;
+        pollAbort = controller;
+        try {
+          ({ response, payload } = await postJson(
+            "/lebxd/app/run",
+            { initData, jobId },
+            controller ? controller.signal : undefined,
+          ));
+        } catch {
+          await waitForNextPoll();
+          continue;
+        } finally {
+          if (pollAbort === controller) pollAbort = null;
+        }
+        if (generation !== viewGeneration || jobId !== activeJobId) return;
+        if (!response.ok || !payload || !payload.ok) {
+          if (response && (response.status === 401 || response.status === 403)) {
+            showStatus((payload && payload.error) || "Could not read the chart run.");
+            return;
+          }
+          await waitForNextPoll();
+          continue;
+        }
+        if (payload.status === "done") {
+          hideProgress();
+          showStatus("");
+          await showCharts(jobId, payload.files, payload.animationReason, generation, payload.note);
           return;
         }
-        await waitForNextPoll();
-        continue;
-      }
-      if (payload.status === "done") {
-        hideProgress();
-        showStatus("");
-        await showCharts(jobId, payload.files, payload.animationReason, generation, payload.note);
-        return;
-      }
-      if (payload.status === "failed") {
-        if (payload.needZip) {
-          showStatus("Choose your Letterboxd export ZIP.");
+        if (payload.status === "failed") {
+          if (payload.needZip) {
+            showStatus("Choose your Letterboxd export ZIP.");
+            return;
+          }
+          showStatus(payload.error || "Charts were not created.");
           return;
         }
-        showStatus(payload.error || "Charts were not created.");
-        return;
+        if (Array.isArray(payload.files) && payload.files.length) {
+          await showCharts(jobId, payload.files, "", generation);
+        }
+        showProgress(
+          payload.progress ||
+            shownProgress || { percent: 1, ceiling: 10, paceMs: 176000, label: "Starting the chart run" },
+        );
+        await waitForNextPoll();
       }
-      if (Array.isArray(payload.files) && payload.files.length) {
-        await showCharts(jobId, payload.files, "", generation);
-      }
-      showProgress(
-        payload.progress ||
-          shownProgress || { percent: 1, ceiling: 10, paceMs: 176000, label: "Starting the chart run" },
-      );
-      await waitForNextPoll();
+    } finally {
+      pollRunning = false;
     }
   }
 

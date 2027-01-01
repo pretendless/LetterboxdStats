@@ -277,6 +277,9 @@ test("static shell is English, with the emblem, a stats button, and a settings g
   assert.match(js, /pageshow/);
   assert.match(js, /waitForNextPoll/);
   assert.match(js, /resumePoll/);
+  assert.match(js, /AbortController/);
+  assert.match(js, /pollRunning/);
+  assert.match(js, /setInterval\(\(\) => \{\s*if \(waitStillVisible\(\)\) resumePoll\(\);/);
   assert.match(js, /shownProgress/);
   assert.match(js, /creepTick/);
   assert.match(js, /scrollIntoView\(\{ block: "center" \}\)/);
