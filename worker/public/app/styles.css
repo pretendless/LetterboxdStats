@@ -145,10 +145,7 @@ body {
 }
 
 .zip-bar {
-  flex: 1 1 auto;
-  display: flex;
-  flex-direction: column;
-  padding: 0 calc(16px + var(--safe-right)) 0 calc(16px + var(--safe-left));
+  padding: 16px calc(16px + var(--safe-right)) 0 calc(16px + var(--safe-left));
   text-align: center;
 }
 
@@ -200,25 +197,19 @@ body {
 }
 
 .zip-prompt {
-  flex: 1 1 auto;
-  display: flex;
-  flex-direction: column;
-  justify-content: space-evenly;
-  align-items: center;
   margin: 0 auto;
   max-width: 20rem;
-  width: 100%;
   color: var(--fg);
   font-size: 0.95rem;
   line-height: 1.4;
 }
 
 .zip-prompt p {
-  margin: 0;
+  margin: 0 0 8px;
 }
 
 .zip-hint {
-  margin: 0;
+  margin: 8px 0 0;
   color: var(--muted);
 }
 
