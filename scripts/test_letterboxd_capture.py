@@ -67,7 +67,7 @@ PARTS = {
     "extra_stats_decade_rating.png": STACKED | {"percent", "liked"},
     "average_rating_by_year.png": LINE | {"mean", "rated"},
     "average_rating_by_release_decade.png": LINE | {"mean", "rated"},
-    "viewing_pace.png": LINE | {"area", "mean"},
+    "viewing_pace.png": LINE | {"area", "mean", "liked", "liked count", "reviewed", "reviewed count"},
     **{f"viewing_pace_{by}.png": {"segment", "name", "count", "mean", "swatch", "panel", "title"} for by in ("ratings", "decades", "genres", "countries")},
     "top_rewatches.png": STACKED | {"liked", "swatch", "stars", "line", "date"},
     "genre_counts_by_viewing_year.png": STACKED | {"swatch", "panel"},

@@ -15,18 +15,18 @@ import {
 } from "./letterboxd_animations.mjs";
 import { reportAppProgress } from "./letterboxd_app_progress.mjs";
 
-// Genre PNGs: viewing pace (it needs TMDB, so it cannot go with the other pace charts) → watches → higher rating → (lower rating) → release decade → watch year.
+// Genre PNGs: watches → higher rating → (lower rating) → release decade → watch year, then that group's pace chart.
 export const GENRE_PNGS = [
-  "viewing_pace_genres.png",
-  "viewing_pace_countries.png",
   "watches_by_genre.png",
   "average_rating_by_genre.png",
   "worst_average_rating_by_genre.png",
   "genre_by_release_decade.png",
   "genre_counts_by_viewing_year.png",
+  "viewing_pace_genres.png",
   "watches_by_country.png",
   "average_rating_by_country.png",
   "worst_average_rating_by_country.png",
+  "viewing_pace_countries.png",
   "watches_by_director.png",
   "average_rating_by_director.png",
   "worst_average_rating_by_director.png",
@@ -44,10 +44,10 @@ export const GENRE_PNGS = [
 export const CALENDAR_PNGS = [
   "views_by_weekday_month.png",
   "views_by_year.png",
+  "viewing_pace.png",
   "extra_stats_decade_rating.png",
   "average_rating_by_year.png",
   "average_rating_by_release_decade.png",
-  "viewing_pace.png",
   "viewing_pace_ratings.png",
   "viewing_pace_decades.png",
   "top_rewatches.png",

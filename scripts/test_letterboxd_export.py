@@ -23,6 +23,7 @@ from letterboxd_calendar_charts import (
     format_ru_calendar_date,
     pace_segments,
     resolve_watch_bounds,
+    pace_event_counts,
     viewing_pace,
     watch_time_grain,
     main as cal_main,
@@ -232,6 +233,120 @@ def test_viewing_pace_by_week() -> None:
     short = viewing_pace(_watches("2025-03-31", "2025-05-04"), 12, "2025-01-01", "2025-12-31")
     assert (short["title"], short["counts"]) == ("Viewing pace by week", [1, 0, 0, 0, 1])
     assert short["keys"] == ["2025-03-31", "2025-04-07", "2025-04-14", "2025-04-21", "2025-04-28"]
+
+
+def test_viewing_pace_week_likes_and_reviews(tmp: Path) -> None:
+    """A like or a review counts in the week it was made, above that week's point."""
+    from letterboxd_palette import MARK_LIKE_HEX, MARK_REVIEW_HEX
+    from letterboxd_top_charts import LIKED_HEART, REVIEW_NOTE
+
+    late = ["2025-12-29", "2026-01-04", "2026-01-05", "2026-02-18"]
+    old = [f"2024-05-{day:02d}" for day in range(1, 29)]
+    diary = _watches(*old, "2025-02-16", "2025-02-17", "2025-02-18", *late)
+    pace = viewing_pace(diary, 12)
+    likes = pd.DataFrame(
+        {
+            "Name": ["A", "B", "C", "D", "E"],
+            "Year": [2001, 2002, 2003, 2004, 2005],
+            # Sunday 16 Feb is the week before the chart. Monday opens 17 Feb. Two likes share that week.
+            "Date": pd.to_datetime(["2025-02-16", "2025-02-17", "2025-02-19", "2025-12-31", "2026-02-18"]),
+        }
+    )
+    reviews = pd.DataFrame(
+        {
+            "Name": ["A", "A", "B", "C"],
+            "Year": [2001, 2001, 2002, 2003],
+            "Date": pd.to_datetime(["2025-02-18", "2025-02-20", "2025-12-30", "2026-02-16"]),
+            "Review": ["one", "two", "three", "four"],
+            "Rating": [4.0, 4.0, 3.0, 5.0],
+        }
+    )
+    liked_n = pace_event_counts(likes, pace)
+    reviewed_n = pace_event_counts(reviews, pace)
+    by_week = {key: (liked, reviewed) for key, liked, reviewed in zip(pace["keys"], liked_n, reviewed_n)}
+    assert "2025-02-10" not in by_week  # Sunday 16 Feb is before the first Monday on the chart
+    assert by_week["2025-02-17"] == (2, 2)
+    assert by_week["2025-12-29"] == (1, 1)
+    assert by_week["2026-02-16"] == (1, 1)
+    assert by_week["2025-03-03"] == (0, 0)
+    # The period keeps a like or review only when its own Date is inside it.
+    cut = viewing_pace(_watches("2025-02-19", *late), 12, "2025-02-19", "2026-12-31")
+    cut_likes = dict(zip(cut["keys"], pace_event_counts(likes, cut, date_from="2025-02-19", date_to="2026-12-31")))
+    cut_reviews = dict(zip(cut["keys"], pace_event_counts(reviews, cut, date_from="2025-02-19", date_to="2026-12-31")))
+    assert cut_likes["2025-02-17"] == 1  # 17 Feb is before the period; 19 Feb stays
+    assert cut_reviews["2025-02-17"] == 1  # 18 Feb is before the period; 20 Feb stays
+
+    seen = {}
+
+    def keep(fig, path, _options) -> None:
+        if Path(path).name not in {"pace.png", "plain.png", "likes-only.png", "viewing_pace.png"}:
+            return
+        ax = fig.axes[0]
+        named = [(tag_of(a), a) for a in ax.get_children() if tag_of(a)]
+        seen[Path(path).stem] = {
+            "liked": {name.key: a.get_text() for name, a in named if name.part == "liked count"},
+            "reviewed": {name.key: a.get_text() for name, a in named if name.part == "reviewed count"},
+            "marks": {
+                (name.part, name.key): (a.get_text(), to_hex(a.get_color()).lower())
+                for name, a in named
+                if name.part in ("liked", "reviewed")
+            },
+            "line": list(next(a.get_ydata() for name, a in named if name.part == "line")),
+            "mean": next(a.get_ydata()[0] for name, a in named if name.part == "mean"),
+            "zeros": [a.get_text() for name, a in named if name.part.endswith("count") and a.get_text() == "0"],
+        }
+
+    with capturing(keep):
+        assert chart_viewing_pace(diary, tmp / "pace.png", months=12, liked_films=likes, reviewed_films=reviews)
+        chart_viewing_pace(diary, tmp / "plain.png", months=12)
+        chart_viewing_pace(diary, tmp / "likes-only.png", months=12, liked_films=likes)
+    drawn, plain, likes_only = seen["pace"], seen["plain"], seen["likes-only"]
+    assert drawn["line"] == plain["line"] == pace["counts"]
+    assert drawn["mean"] == plain["mean"] == pace["mean"]
+    assert drawn["liked"] == {"2025-02-17": "2", "2025-12-29": "1", "2026-02-16": "1"}
+    assert drawn["reviewed"] == {"2025-02-17": "2", "2025-12-29": "1", "2026-02-16": "1"}
+    assert drawn["zeros"] == []
+    assert drawn["marks"][("liked", "2025-02-17")] == (LIKED_HEART, MARK_LIKE_HEX.lower())
+    assert drawn["marks"][("reviewed", "2025-02-17")] == (REVIEW_NOTE, MARK_REVIEW_HEX.lower())
+    assert likes_only["liked"] == drawn["liked"] and likes_only["reviewed"] == {}
+    assert plain["liked"] == {} and plain["reviewed"] == {}
+
+    export = tmp / "pace-likes.zip"
+    rows = [f"{day},Film {n},2000,https://boxd.it/{n},4,,,{day}" for n, day in enumerate(
+        [*old, "2025-02-16", "2025-02-17", "2025-02-18", *late]
+    )]
+    with zipfile.ZipFile(export, "w") as archive:
+        archive.writestr("diary.csv", "Date,Name,Year,Letterboxd URI,Rating,Rewatch,Tags,Watched Date\n" + "\n".join(rows))
+        archive.writestr(
+            "likes/films.csv",
+            "Date,Name,Year,Letterboxd URI\n"
+            "2025-02-16,A,2001,https://boxd.it/a\n"
+            "2025-02-17,B,2002,https://boxd.it/b\n"
+            "2025-02-19,C,2003,https://boxd.it/c\n",
+        )
+        archive.writestr(
+            "reviews.csv",
+            "Date,Name,Year,Letterboxd URI,Rating,Rewatch,Tags,Watched Date,Review\n"
+            "2025-02-18,A,2001,https://boxd.it/r1,4,,,2025-02-16,One\n"
+            "2025-02-20,A,2001,https://boxd.it/r2,4,,,2025-02-16,Two\n",
+        )
+    seen.clear()
+    os.environ["LETTERBOXD_SHOW_LIKES"] = "false"
+    os.environ["LETTERBOXD_SHOW_REVIEWS"] = "false"
+    os.environ["LETTERBOXD_SHOW_TOP_REVIEW"] = "false"
+    try:
+        with capturing(keep):
+            assert cal_main([str(export)]) == 0
+        assert seen["viewing_pace"]["liked"] == {} and seen["viewing_pace"]["reviewed"] == {}
+    finally:
+        os.environ.pop("LETTERBOXD_SHOW_LIKES", None)
+        os.environ.pop("LETTERBOXD_SHOW_REVIEWS", None)
+        os.environ.pop("LETTERBOXD_SHOW_TOP_REVIEW", None)
+    seen.clear()
+    with capturing(keep):
+        assert cal_main([str(export)]) == 0
+    assert seen["viewing_pace"]["liked"]["2025-02-17"] == "2"
+    assert seen["viewing_pace"]["reviewed"]["2025-02-17"] == "2"
 
 
 def test_viewing_pace_by_day() -> None:
@@ -896,6 +1011,7 @@ def test_load_liked_films_from_zip(tmp: Path) -> None:
     liked = load_liked_films(zip_path)
     keys = liked_film_keys(liked)
     assert keys == {"Liked Film|||2020", "Paris, Texas|||1984"}
+    assert list(liked["Date"].dt.strftime("%Y-%m-%d")) == ["2024-02-01", "2024-02-02"]
 
     zip_no_likes = tmp / "no_likes.zip"
     _write_zip(zip_no_likes, diary_csv)
@@ -1077,6 +1193,7 @@ def main() -> int:
         test_films_per_month_of_the_report_covers_the_whole_diary()
         test_viewing_pace_step_follows_the_months_shown()
         test_viewing_pace_by_week()
+        test_viewing_pace_week_likes_and_reviews(tmp)
         test_viewing_pace_by_day()
         test_viewing_pace_by_month()
         test_pace_columns_split_views_equally()
