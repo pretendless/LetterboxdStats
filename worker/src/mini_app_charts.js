@@ -502,6 +502,15 @@ async function handleProgress(request, env) {
   if (!run || run.delivery !== "app" || run.status !== "building") {
     return json({ ok: false, error: "That chart run was not found." }, 404);
   }
+  const previous = await readPostedProgress(env.BOT_KV, jobId, run);
+  if (previous) {
+    const order = [...APP_PROGRESS_STEPS];
+    const before = order.indexOf(previous.step);
+    const next = order.indexOf(clean.step);
+    if (next < before || (next === before && clean.total === previous.total && clean.done < previous.done)) {
+      return json({ ok: true });
+    }
+  }
   // Keep progress off the run record. A cached building copy written back here
   // could drop githubRunId or undo the publish that marked the run done.
   await env.BOT_KV.put(appProgressKey(jobId), JSON.stringify(clean));

@@ -282,7 +282,9 @@ test("static shell is English, with the emblem, a stats button, and a settings g
   assert.match(js, /setInterval\(\(\) => \{\s*if \(waitStillVisible\(\)\) resumePoll\(\);/);
   assert.match(js, /shownProgress/);
   assert.match(js, /creepTick/);
-  assert.match(js, /scrollIntoView\(\{ block: "center" \}\)/);
+  assert.match(js, /scrollWaitPastStartPhoto/);
+  assert.match(js, /hero-photo/);
+  assert.match(js, /bottom \+ 8/);
   assert.match(css, /scroll-margin-top/);
   assert.doesNotMatch(js, /visibilityState === "hidden"/);
   assert.doesNotMatch(js, /attempt < 450/);
@@ -1226,14 +1228,33 @@ test("chart progress follows GitHub steps and TMDB counts, and stays below 100 w
   assert.ok(pip.ceiling >= pip.percent && pip.ceiling < 100);
   assert.ok(pip.paceMs >= 1000);
 
+  const calendarCount = progressFromSteps(zipSteps, { step: "calendar", done: 3, total: 12 });
+  assert.equal(calendarCount.label, "Building calendar charts: 3/12");
+  assert.ok(calendarCount.percent > start.percent);
+
   const half = progressFromSteps(zipSteps, { step: "tmdb", done: 60, total: 120 });
   assert.equal(half.label, "Loading TMDB details: 60/120");
   assert.ok(half.percent > start.percent);
   assert.ok(half.percent < 99);
 
   const later = progressFromSteps(zipSteps, { step: "tmdb", done: 120, total: 120 });
+  assert.equal(later.label, "Loading TMDB details: 120/120");
   assert.ok(later.percent > half.percent);
   assert.ok(later.percent < 99);
+
+  const genres = progressFromSteps(zipSteps, { step: "genres", done: 7, total: 19 });
+  assert.equal(genres.label, "Building genre charts: 7/19");
+  const publishingCount = progressFromSteps(
+    zipSteps.map((step) =>
+      step.name === "Build charts and send to Telegram" || step.name === "Save new films to the cache"
+        ? { ...step, status: "completed", conclusion: "success" }
+        : step.name === "Publish the app charts"
+          ? { ...step, status: "in_progress" }
+          : step,
+    ),
+    { step: "publish", done: 10, total: 34 },
+  );
+  assert.equal(publishingCount.label, "Publishing the charts: 10/34");
 
   const publishing = progressFromSteps(
     zipSteps.map((step) =>
@@ -1321,10 +1342,25 @@ test("a building STATS run reports live progress, and the chart step can store T
   );
   const updated = await second.json();
   assert.equal(updated.progress.label, "Loading TMDB details: 40/80");
+  assert.equal(updated.progress.done, 40);
+  assert.equal(updated.progress.total, 80);
   assert.ok(updated.progress.percent > building.progress.percent);
   assert.ok(updated.progress.percent < 100);
   assert.equal(JSON.parse(env.BOT_KV.store.get("lebxd:progress:lb-building")).step, "tmdb");
   assert.equal(JSON.parse(env.BOT_KV.store.get("lebxd:run:lb-building")).chartProgress, undefined);
+
+  const rewindMac = createHmac("sha256", TOKEN).update("lb-building\ntmdb\n10\n80").digest("hex");
+  const rewind = await handle(
+    new Request("https://t2t-box.example/lebxd/app/progress", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ jobId: "lb-building", step: "tmdb", done: 10, total: 80, mac: rewindMac }),
+    }),
+    env,
+    deps,
+  );
+  assert.equal(rewind.status, 200);
+  assert.equal(JSON.parse(env.BOT_KV.store.get("lebxd:progress:lb-building")).done, 40);
 
   const denied = await handle(
     new Request("https://t2t-box.example/lebxd/app/progress", {

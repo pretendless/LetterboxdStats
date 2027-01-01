@@ -38,6 +38,7 @@ import matplotlib.pyplot as plt  # noqa: E402
 import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
 
+from letterboxd_app_progress import begin_chart_progress, finish_chart_progress  # noqa: E402
 from letterboxd_capture import tag, tag_each  # noqa: E402
 from letterboxd_export import (  # noqa: E402
     film_name_year_key,
@@ -2348,6 +2349,7 @@ def main(argv: list[str] | None = None) -> int:
         top_review_films = reviews_frame if opts.show_top_review else None
         force_worst = bool(opts.show_top_review)
         # Date-sensitive charts: diary only (need Watched Date).
+        begin_chart_progress("calendar", 12)
         span_start, span_end = resolve_watch_bounds(diary, opts.date_from, opts.date_to)
         grain = watch_time_grain(span_start, span_end)
         chart_weekday_month(
@@ -2502,6 +2504,7 @@ def main(argv: list[str] | None = None) -> int:
             json.dumps(summary, ensure_ascii=False, indent=2),
             encoding="utf-8",
         )
+        finish_chart_progress()
     except RuntimeError as err:
         print(str(err), file=sys.stderr)
         return 2

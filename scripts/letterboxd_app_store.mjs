@@ -175,7 +175,7 @@ export async function publish(env = process.env) {
     return true;
   }
   if (!run) return true;
-  await reportAppProgress("publish", 0, 1, { ...env, JOB_ID: env.JOB_ID || jobId, LETTERBOXD_APP: "true" });
+  const progressEnv = { ...env, JOB_ID: env.JOB_ID || jobId, LETTERBOXD_APP: "true" };
   const dir = appChartsDir(env);
   const manifestPath = join(dir, "manifest.json");
   let files = [];
@@ -187,6 +187,8 @@ export async function publish(env = process.env) {
       files = [];
     }
   }
+  const planned = files.filter((file) => MEDIA_NAME.test(String(file && file.name || "")));
+  await reportAppProgress("publish", 0, Math.max(planned.length, 1), progressEnv);
   const kept = [];
   let skippedVideo = false;
   for (const file of files) {
@@ -206,6 +208,7 @@ export async function publish(env = process.env) {
     try {
       await kvPut(env, `lebxd:media:${jobId}:${name}`, bytes, kind === "video" ? "video/mp4" : "image/png");
       kept.push({ name, kind });
+      await reportAppProgress("publish", kept.length, Math.max(planned.length, 1), progressEnv);
     } catch {
       if (kind === "video") skippedVideo = true;
       console.error("app store: could not store a chart");
