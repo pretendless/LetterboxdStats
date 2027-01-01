@@ -144,8 +144,8 @@ jobs:
         env:
           LETTERBOXD_OWNER_IDS: ${{ secrets.LETTERBOXD_OWNER_IDS }}
         run: node scripts/letterboxd_history.mjs is-owner
-      # The library as the owner's last /charts or full ZIP left it, as a ZIP in the runner's temp
-      # folder. /test writes the last full export instead, without later RSS entries.
+      # /charts: the library as the owner's last /charts or full ZIP left it, including stored RSS.
+      # A ZIP upload and /test write the last full export instead, without later RSS entries.
       # Keep it above every step that saves something. Never upload it as an artifact.
       - name: Keep the previous library
         id: previous
