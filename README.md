@@ -8,7 +8,7 @@ The same bot still accepts the ZIP in the chat and posts the charts there.
 
 In a private chat, `/start` shows **Open app**. That button opens `https://t2t-box.prtndz.workers.dev/app`. The page has to be opened from Telegram. A group chat keeps the ZIP prompt and has no Mini App button.
 
-The start screen asks for the export: Letterboxd → Settings → Import & Export → Export Your Data. **Choose ZIP** uploads it (up to 24 MB) and starts a chart run. A progress bar follows the job. When the run finishes, the charts fill the page. **STATS** starts another run from the saved library. Both **STATS** and a new ZIP ask before they replace the charts on screen.
+The start screen asks for the export: Letterboxd → Settings → Import & Export → Export Your Data. **Choose ZIP** uploads it (up to 24 MB) and starts a chart run. A progress bar follows the job and names the current step, including TMDB counts when that lookup is running. When the run finishes, the charts fill the page. **STATS** starts another run from the saved library. Both **STATS** and a new ZIP ask before they replace the charts on screen.
 
 ![Mini App start screen with the Letterboxd photo, STATS, Choose ZIP, and the export path](docs/images/mini-app-start.png)
 

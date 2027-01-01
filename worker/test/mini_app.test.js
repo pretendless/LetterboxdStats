@@ -278,6 +278,9 @@ test("static shell is English, with the emblem, a stats button, and a settings g
   assert.match(js, /waitForNextPoll/);
   assert.match(js, /resumePoll/);
   assert.match(js, /shownProgress/);
+  assert.match(js, /creepTick/);
+  assert.match(js, /scrollIntoView\(\{ block: "center" \}\)/);
+  assert.match(css, /scroll-margin-top/);
   assert.doesNotMatch(js, /visibilityState === "hidden"/);
   assert.doesNotMatch(js, /attempt < 450/);
   assert.doesNotMatch(js, /Building charts/);
@@ -1192,7 +1195,12 @@ test("chart progress follows GitHub steps and TMDB counts, and stays below 100 w
   assert.ok(posted.percent > 4 && posted.percent < 99);
 
   const stuckStart = progressFromSteps(
-    [{ name: "Install Python deps", status: "in_progress" }],
+    [
+      { name: "Install Python deps", status: "in_progress" },
+      { name: "Install ffmpeg", status: "queued" },
+      { name: "Build charts and send to Telegram", status: "queued" },
+      { name: "Publish the app charts", status: "queued" },
+    ],
     { step: "ffmpeg", done: 0, total: 1 },
   );
   assert.equal(stuckStart.label, "Preparing animations");
@@ -1203,11 +1211,17 @@ test("chart progress follows GitHub steps and TMDB counts, and stays below 100 w
       { name: "Mask chat and file ids", status: "completed", conclusion: "success" },
       { name: "Install Python deps", status: "in_progress" },
       { name: "Fetch the app export", status: "queued" },
+      { name: "Load the film cache", status: "queued" },
+      { name: "Build charts and send to Telegram", status: "queued" },
+      { name: "Save new films to the cache", status: "queued" },
+      { name: "Publish the app charts", status: "queued" },
     ],
     null,
   );
-  assert.equal(pip.label, "Starting the chart run");
+  assert.equal(pip.label, "Installing Python packages");
   assert.ok(pip.percent > 1 && pip.percent < 40);
+  assert.ok(pip.ceiling >= pip.percent && pip.ceiling < 100);
+  assert.ok(pip.paceMs >= 1000);
 
   const half = progressFromSteps(zipSteps, { step: "tmdb", done: 60, total: 120 });
   assert.equal(half.label, "Loading TMDB details: 60/120");

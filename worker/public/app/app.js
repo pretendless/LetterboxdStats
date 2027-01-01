@@ -79,9 +79,38 @@
   }
 
   let shownProgress = null;
+  let creepTimer = 0;
+  let creepFrom = 0;
+  let creepTo = 0;
+  let creepStarted = 0;
+  let creepPaceMs = 176000;
+
+  function stopCreep() {
+    if (creepTimer) {
+      clearInterval(creepTimer);
+      creepTimer = 0;
+    }
+  }
+
+  function paintFill(percent) {
+    const shown = Math.max(0, Math.min(99, percent));
+    if (progressFill) progressFill.style.width = `${shown}%`;
+    if (progressTrack) progressTrack.setAttribute("aria-valuenow", String(Math.round(shown)));
+    if (shownProgress) shownProgress.percent = shown;
+  }
+
+  function creepTick() {
+    if (!shownProgress) return;
+    const elapsed = Date.now() - creepStarted;
+    const span = Math.max(0, creepTo - creepFrom);
+    const next = span <= 0 ? creepTo : creepFrom + span * Math.min(1, elapsed / Math.max(1, creepPaceMs * (span / 99)));
+    paintFill(Math.min(creepTo, Math.max(shownProgress.percent, next)));
+    if (next >= creepTo - 0.05) stopCreep();
+  }
 
   function hideProgress() {
     shownProgress = null;
+    stopCreep();
     if (!progressEl) return;
     progressEl.hidden = true;
     if (progressFill) progressFill.style.width = "0%";
@@ -90,21 +119,32 @@
   }
 
   function showProgress(progress) {
-    const incoming = Math.max(0, Math.min(99, Math.round(Number(progress && progress.percent) || 0)));
+    const floor = Math.max(0, Math.min(99, Number(progress && progress.percent) || 0));
+    const ceiling = Math.max(floor, Math.min(99, Number(progress && progress.ceiling) || floor));
+    const paceMs = Math.max(1000, Number(progress && progress.paceMs) || 176000);
     const label = String((progress && progress.label) || "Starting the chart run");
-    const held = shownProgress && incoming < shownProgress.percent ? shownProgress : { percent: incoming, label };
-    shownProgress = held;
+    const heldFloor = shownProgress ? Math.max(shownProgress.floor || 0, floor) : floor;
+    const heldCeiling = Math.max(heldFloor, shownProgress ? Math.max(shownProgress.ceiling || 0, ceiling) : ceiling);
+    const display = shownProgress ? Math.max(shownProgress.percent, heldFloor) : heldFloor;
+    shownProgress = { percent: display, floor: heldFloor, ceiling: heldCeiling, label };
     statusEl.hidden = true;
     statusEl.textContent = "";
     if (!progressEl) {
       statusEl.hidden = false;
-      statusEl.textContent = held.label;
+      statusEl.textContent = label;
       return;
     }
     progressEl.hidden = false;
-    if (progressFill) progressFill.style.width = `${held.percent}%`;
-    if (progressTrack) progressTrack.setAttribute("aria-valuenow", String(held.percent));
-    if (progressStep) progressStep.textContent = held.label;
+    paintFill(display);
+    if (progressStep) progressStep.textContent = label;
+    stopCreep();
+    if (display < heldCeiling - 0.05) {
+      creepFrom = display;
+      creepTo = heldCeiling;
+      creepStarted = Date.now();
+      creepPaceMs = paceMs;
+      creepTimer = setInterval(creepTick, 100);
+    }
   }
 
   function showStatus(text) {
@@ -200,8 +240,13 @@
     activeJobId = jobId || "";
     shownProgress = null;
     clearCharts();
-    showProgress({ percent: 4, label: "Starting the chart run" });
-    if (chartsPanel) chartsPanel.scrollIntoView({ block: "start" });
+    showProgress({
+      percent: 1,
+      ceiling: 10,
+      paceMs: 176000,
+      label: "Starting the chart run",
+    });
+    if (chartsPanel) chartsPanel.scrollIntoView({ block: "center" });
   }
 
   function chartEntries(files) {
@@ -444,6 +489,10 @@
     if (typeof wakePoll === "function") wakePoll();
   }
 
+  setInterval(() => {
+    if (busy && activeJobId) resumePoll();
+  }, 2000);
+
   async function pollRun(jobId) {
     const generation = viewGeneration;
     while (generation === viewGeneration && jobId === activeJobId) {
@@ -481,7 +530,10 @@
       if (Array.isArray(payload.files) && payload.files.length) {
         await showCharts(jobId, payload.files, "", generation);
       }
-      showProgress(payload.progress || shownProgress || { percent: 4, label: "Starting the chart run" });
+      showProgress(
+        payload.progress ||
+          shownProgress || { percent: 1, ceiling: 10, paceMs: 176000, label: "Starting the chart run" },
+      );
       await waitForNextPoll();
     }
   }

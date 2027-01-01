@@ -1,5 +1,6 @@
 // Mini App STATS wait: fill from GitHub Actions steps and the chart step's own counts.
-// Percent stays below 100 until the run is done. A step with no finer count holds its share.
+// Weights are median seconds from Mini App runs 65–80. Percent stays below 100 until
+// the run is done. The client may creep toward the current stage ceiling, never past it.
 
 export const APP_PROGRESS_STEPS = new Set([
   "start",
@@ -16,77 +17,106 @@ export const APP_PROGRESS_STEPS = new Set([
   "publish",
 ]);
 
-const POSTED_PERCENT = {
-  start: 8,
-  export: 16,
-  feed: 22,
-  library: 28,
-  ffmpeg: 32,
-  cache: 38,
-  save: 92,
-  publish: 96,
+// Median seconds, Mini App Letterboxd runs 65–80 (31 Dec 2026–1 Jan 2027).
+// start = queue 3s + setup 15s. save median was 0s, kept at 1s so the slice exists.
+export const STAGE_SECONDS = {
+  start: 18,
+  export: 3,
+  feed: 1,
+  library: 2,
+  ffmpeg: 14,
+  cache: 1,
+  charts: 118,
+  save: 1,
+  publish: 18,
 };
 
 const STAGES = [
   {
     id: "start",
-    weight: 8,
+    weight: STAGE_SECONDS.start,
     label: "Starting the chart run",
     match: (name) =>
       /Mask chat and file ids|checkout|setup-python|Install Python deps|Check for an owner export/i.test(name),
   },
   {
     id: "export",
-    weight: 8,
+    weight: STAGE_SECONDS.export,
     label: "Reading the export",
     match: (name) =>
-      /Keep the previous library|Fetch the app export|Fetch the last app charts|Compare the export/i.test(name),
+      /Keep the previous library|Fetch the app export|Fetch the last app charts|Compare the export|Save the app library/i.test(
+        name,
+      ),
   },
   {
     id: "feed",
-    weight: 6,
+    weight: STAGE_SECONDS.feed,
     label: "Checking the feed",
     match: (name) => /Find the feed to read|Read the feed|Save the entries/i.test(name),
   },
   {
     id: "library",
-    weight: 6,
+    weight: STAGE_SECONDS.library,
     label: "Rebuilding the library",
     match: (name) => /Rebuild the saved library/i.test(name),
   },
   {
     id: "ffmpeg",
-    weight: 4,
+    weight: STAGE_SECONDS.ffmpeg,
     label: "Preparing animations",
     match: (name) => /Install ffmpeg/i.test(name),
   },
   {
     id: "cache",
-    weight: 6,
+    weight: STAGE_SECONDS.cache,
     label: "Loading saved film details",
     match: (name) => /Load the film cache/i.test(name),
   },
   {
     id: "charts",
-    weight: 50,
+    weight: STAGE_SECONDS.charts,
     label: "Building charts",
     match: (name) => /Build charts/i.test(name),
   },
   {
     id: "save",
-    weight: 4,
+    weight: STAGE_SECONDS.save,
     label: "Saving film details",
     match: (name) => /Save new films to the cache/i.test(name),
   },
   {
     id: "publish",
-    weight: 8,
+    weight: STAGE_SECONDS.publish,
     label: "Publishing the charts",
     match: (name) => /Publish the app charts/i.test(name),
   },
 ];
 
-const STARTING = { percent: 4, label: "Starting the chart run", step: "start" };
+const STEP_LABELS = [
+  [/Install Python deps/i, "Installing Python packages"],
+  [/Check for an owner export/i, "Checking the saved library"],
+  [/Keep the previous library/i, "Keeping the previous library"],
+  [/Fetch the app export/i, "Reading the export"],
+  [/Fetch the last app charts/i, "Loading the last charts"],
+  [/Save the app library/i, "Saving the library"],
+  [/Compare the export/i, "Comparing with the previous export"],
+  [/Find the feed to read|Read the feed|Save the entries/i, "Checking the feed"],
+  [/Rebuild the saved library/i, "Rebuilding the library"],
+  [/Install ffmpeg/i, "Preparing animations"],
+  [/Load the film cache/i, "Loading saved film details"],
+  [/Build charts/i, "Building calendar charts"],
+  [/Save new films to the cache/i, "Saving film details"],
+  [/Publish the app charts/i, "Publishing the charts"],
+  [/Mask chat and file ids|checkout|setup-python|Set up job/i, "Starting the chart run"],
+];
+
+const STARTING = {
+  percent: 1,
+  ceiling: 10,
+  paceMs: 176000,
+  label: "Starting the chart run",
+  step: "start",
+};
 
 function clampInt(value, max = 100000) {
   const n = Number(value);
@@ -114,28 +144,13 @@ export function chartProgressLabel(progress) {
   if (clean.step === "cache") return "Loading saved film details";
   if (clean.step === "calendar") return "Building calendar charts";
   if (clean.step === "tmdb") {
-    return clean.total > 0 ? `Loading TMDB details: ${clean.done}/${clean.total}` : "Loading TMDB details";
+    return clean.total > 1 ? `Loading TMDB details: ${clean.done}/${clean.total}` : "Loading TMDB details";
   }
   if (clean.step === "genres") return "Building genre charts";
   if (clean.step === "animations") return "Making animations";
   if (clean.step === "save") return "Saving film details";
   if (clean.step === "publish") return "Publishing the charts";
   return "";
-}
-
-export function progressFromPosted(progress) {
-  const clean = cleanChartProgress(progress);
-  const label = chartProgressLabel(clean);
-  if (!clean || !label) return null;
-  let percent = POSTED_PERCENT[clean.step];
-  if (clean.step === "calendar" || clean.step === "tmdb" || clean.step === "genres" || clean.step === "animations") {
-    percent = Math.round(38 + chartFraction(clean) * 50);
-  }
-  return {
-    percent: Math.max(1, Math.min(99, percent || 4)),
-    label,
-    step: clean.step,
-  };
 }
 
 function chartFraction(progress) {
@@ -184,14 +199,83 @@ function stageState(steps, stage) {
   return "queued";
 }
 
+function liveGithubStep(steps) {
+  return (steps || []).find((step) => step && !stepSkipped(step) && stepStatus(step) === "in_progress") || null;
+}
+
+function labelForGithubStep(step) {
+  const name = String((step && step.name) || "");
+  for (const [pattern, label] of STEP_LABELS) {
+    if (pattern.test(name)) return label;
+  }
+  return "";
+}
+
+function runMs(weightSum) {
+  return Math.max(1000, Math.round((weightSum || STAGES.reduce((sum, stage) => sum + stage.weight, 0)) * 1000));
+}
+
+function publicProgress(progress, weightSum) {
+  return {
+    percent: progress.percent,
+    ceiling: Math.max(progress.percent, Math.min(99, progress.ceiling || progress.percent)),
+    paceMs: runMs(weightSum),
+    label: progress.label,
+    step: progress.step,
+  };
+}
+
 export function startingProgress() {
-  return { ...STARTING };
+  return { ...STARTING, paceMs: runMs() };
 }
 
 function furtherProgress(left, right) {
   if (!left) return right;
   if (!right) return left;
-  return right.percent > left.percent ? right : left;
+  if (right.percent > left.percent) return right;
+  if (right.percent === left.percent && right.step !== left.step) {
+    const order = [...APP_PROGRESS_STEPS];
+    return order.indexOf(right.step) > order.indexOf(left.step) ? right : left;
+  }
+  return left;
+}
+
+function postedStageId(step) {
+  if (step === "calendar" || step === "tmdb" || step === "genres" || step === "animations") return "charts";
+  return step;
+}
+
+export function progressFromPosted(progress) {
+  const clean = cleanChartProgress(progress);
+  const label = chartProgressLabel(clean);
+  if (!clean || !label) return null;
+  const stageId = postedStageId(clean.step);
+  const visible = STAGES;
+  const weightSum = visible.reduce((sum, entry) => sum + entry.weight, 0) || 1;
+  let filled = 0;
+  for (const stage of visible) {
+    if (stage.id === stageId) break;
+    filled += stage.weight;
+  }
+  const charts = STAGES.find((stage) => stage.id === "charts");
+  if (stageId === "charts") filled += charts.weight * chartFraction(clean);
+  const percent = Math.max(1, Math.min(99, Math.round((filled / weightSum) * 100)));
+  const stage = STAGES.find((entry) => entry.id === stageId) || STAGES[0];
+  let before = 0;
+  for (const entry of STAGES) {
+    if (entry.id === stageId) break;
+    before += entry.weight;
+  }
+  const ceiling = Math.min(99, Math.round(((before + stage.weight) / weightSum) * 100));
+  return publicProgress(
+    {
+      percent,
+      ceiling: Math.max(percent, ceiling),
+      label,
+      step: clean.step,
+    },
+    weightSum,
+  );
 }
 
 export function progressFromSteps(steps, chartProgress) {
@@ -205,10 +289,12 @@ export function progressFromSteps(steps, chartProgress) {
 
   const weightSum = visible.reduce((sum, entry) => sum + entry.stage.weight, 0) || 1;
   let filled = 0;
+  let before = 0;
   let current = visible[visible.length - 1];
   for (const entry of visible) {
     if (entry.state === "done") {
       filled += entry.stage.weight;
+      before += entry.stage.weight;
       continue;
     }
     current = entry;
@@ -226,8 +312,12 @@ export function progressFromSteps(steps, chartProgress) {
   }
 
   const percent = Math.max(1, Math.min(99, Math.round((filled / weightSum) * 100)));
+  const stageEnd = Math.min(99, Math.round(((before + current.stage.weight) / weightSum) * 100));
   let label = current.stage.label;
   let step = current.stage.id;
+  const live = liveGithubStep(steps);
+  const liveLabel = labelForGithubStep(live);
+  if (liveLabel) label = liveLabel;
   if (current.stage.id === "charts") {
     const chartLabel = chartProgressLabel(chartProgress);
     if (chartLabel) {
@@ -238,7 +328,20 @@ export function progressFromSteps(steps, chartProgress) {
       step = "calendar";
     }
   }
-  return furtherProgress({ percent, label, step }, posted);
+  if (!live && current.state === "queued" && current.stage.id === "start") {
+    label = "Waiting for a runner";
+  }
+
+  const fromSteps = publicProgress(
+    {
+      percent,
+      ceiling: Math.max(percent, stageEnd),
+      label,
+      step,
+    },
+    weightSum,
+  );
+  return furtherProgress(fromSteps, posted);
 }
 
 export function progressMacMessage(jobId, step, done, total) {
