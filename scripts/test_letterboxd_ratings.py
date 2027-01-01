@@ -554,6 +554,146 @@ def test_unrated_reviewed_film_still_counts() -> None:
     assert captured["reviewed"] == [2]
 
 
+def test_unrated_marks_do_not_bypass_rated_threshold() -> None:
+    """Unrated likes and reviews stay off a rating list until the rated-film gate passes."""
+    from letterboxd_genre_charts import aggregate_person_stats, rank_genres
+
+    rows = []
+    cache = {}
+
+    def add(name, year, rating, date, *, genre, director):
+        rows.append(
+            {
+                "Name": name,
+                "Year": year,
+                "Rating": rating,
+                "Watched Date": date,
+                "Genre list": [genre],
+            }
+        )
+        cache[f"{name}|||{year}"] = {
+            "directors": [director],
+            "cast": ["Lead"],
+            "companies": ["Studio"],
+            "countries": ["UK"],
+            "original_language": "en",
+            "genres": [genre],
+        }
+
+    for i in range(3):
+        add(
+            f"Rated Short {i}",
+            2011,
+            4.0,
+            f"2024-01-{i + 1:02d}",
+            genre="Short",
+            director="Short Dir",
+        )
+    add(
+        "Liked Unrated Short",
+        2011,
+        None,
+        "2024-02-01",
+        genre="Short",
+        director="Short Dir",
+    )
+    add(
+        "Reviewed Unrated Short",
+        2011,
+        None,
+        "2024-02-02",
+        genre="Short",
+        director="Short Dir",
+    )
+    for i in range(4):
+        add(
+            f"Rated Enough {i}",
+            2010,
+            4.0,
+            f"2024-03-{i + 1:02d}",
+            genre="Enough",
+            director="Enough Dir",
+        )
+    add(
+        "Liked Unrated Enough",
+        2010,
+        None,
+        "2024-04-01",
+        genre="Enough",
+        director="Enough Dir",
+    )
+    add(
+        "Reviewed Unrated Enough",
+        2010,
+        None,
+        "2024-04-02",
+        genre="Enough",
+        director="Enough Dir",
+    )
+    diary = pd.DataFrame(rows)
+    diary["Watched Date"] = pd.to_datetime(diary["Watched Date"])
+    liked_keys = {"Liked Unrated Short|||2011", "Liked Unrated Enough|||2010"}
+    reviewed_keys = {
+        "Reviewed Unrated Short|||2011",
+        "Reviewed Unrated Enough|||2010",
+    }
+
+    by_count, by_rating, _worst, _avgs = rank_genres(
+        diary,
+        diary=diary,
+        limit_count=10,
+        limit_rating=10,
+        min_rated=4,
+        liked_keys=liked_keys,
+        reviewed_keys=reviewed_keys,
+    )
+    short_count = next(row for row in by_count if row["name"] == "Short")
+    assert short_count["liked_count"] == 1
+    assert short_count["reviewed_count"] == 1
+    assert short_count["rated"] == 3
+    assert all(row["name"] != "Short" for row in by_rating)
+    enough_rating = next(row for row in by_rating if row["name"] == "Enough")
+    assert enough_rating["liked_count"] == 1
+    assert enough_rating["reviewed_count"] == 1
+    assert enough_rating["rated"] == 4
+
+    deep = aggregate_person_stats(
+        diary,
+        cache,
+        diary=diary,
+        top_n=10,
+        min_rated=4,
+        liked_keys=liked_keys,
+        reviewed_keys=reviewed_keys,
+    )
+    short_dir_count = next(row for row in deep["directors"] if row["name"] == "Short Dir")
+    assert short_dir_count["liked_count"] == 1
+    assert short_dir_count["reviewed_count"] == 1
+    assert all(row["name"] != "Short Dir" for row in deep["directors_by_rating"])
+    enough_dir = next(
+        row for row in deep["directors_by_rating"] if row["name"] == "Enough Dir"
+    )
+    assert enough_dir["liked_count"] == 1
+    assert enough_dir["reviewed_count"] == 1
+    assert enough_dir["rated"] == 4
+
+    summary = build_diary_summary(
+        diary,
+        catalog=diary,
+        watched_only=diary.iloc[0:0].copy(),
+        min_rated=4,
+        liked_keys=liked_keys,
+        reviewed_keys=reviewed_keys,
+    )
+    assert all(row["year"] != 2011 for row in summary["top_rated_release_years"])
+    year_row = next(
+        row for row in summary["top_rated_release_years"] if row["year"] == 2010
+    )
+    assert year_row["liked_count"] == 1
+    assert year_row["reviewed_count"] == 1
+    assert year_row["rated"] == 4
+
+
 def test_worst_rank_skipped_when_fewer_than_top_m() -> None:
     """Anti-rating list empty unless ≥ M entities pass rated ≥ 4."""
     # 5 qualifying entities — below TOP_N_DEFAULT (~20).
@@ -583,6 +723,7 @@ def main() -> int:
     test_worst_rank_skipped_when_fewer_than_top_m()
     test_unrated_liked_film_still_counts()
     test_unrated_reviewed_film_still_counts()
+    test_unrated_marks_do_not_bypass_rated_threshold()
     test_person_studio_watch_membership_uses_wizard_threshold()
     print("test_letterboxd_ratings: ok")
     return 0
