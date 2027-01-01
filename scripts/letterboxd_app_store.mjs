@@ -8,6 +8,7 @@ import { appChartsDir } from "./letterboxd_genres_run.mjs";
 
 const NAMESPACE = "69c9d9f3572a48469a312e5914e8a233";
 const MEDIA_NAME = /^[a-z0-9_]+\.(png|mp4)$/;
+const PICTURE_NAME = /^[a-z0-9_]+\.py\.after$/;
 const MAX_BYTES = 24 * 1024 * 1024;
 
 function eventInputs(env) {
@@ -62,6 +63,15 @@ function zipPath(env) {
   return join(dir, "export.zip");
 }
 
+function picturesDir(env) {
+  const root = String(env.RUNNER_TEMP || tmpdir()).trim() || tmpdir();
+  return join(root, "letterboxd-previous-charts");
+}
+
+function picturesKey(jobId, name) {
+  return `lebxd:pictures:${jobId}:${name}`;
+}
+
 /** Fetch the app ZIP when this job is an app run. Chat runs leave no output. */
 export async function prepare(env = process.env) {
   const { jobId } = eventInputs(env);
@@ -98,6 +108,54 @@ export async function prepare(env = process.env) {
   const path = zipPath(env);
   writeFileSync(path, bytes);
   if (env.GITHUB_OUTPUT) appendFileSync(env.GITHUB_OUTPUT, `zip=${path}\n`);
+  return true;
+}
+
+/** Last Mini App pictures of this user, for the next animation. Chat runs leave no output. */
+export async function restore(env = process.env) {
+  const { jobId } = eventInputs(env);
+  if (!jobId) return true;
+  let run;
+  try {
+    run = readRun(await kvGet(env, `lebxd:run:${jobId}`));
+  } catch {
+    console.error("app store: could not read the run");
+    return true;
+  }
+  if (!run) return true;
+  const userId = String(run.userId || "").trim();
+  if (!/^[1-9][0-9]{0,15}$/.test(userId)) return true;
+  let lastId;
+  try {
+    lastId = String((await kvGet(env, `lebxd:applast:${userId}`)) || "").trim();
+  } catch {
+    console.error("app store: could not read the last charts");
+    return true;
+  }
+  if (!/^lb-[0-9A-Za-z._-]{1,76}$/.test(lastId) || lastId === jobId) return true;
+  const dir = picturesDir(env);
+  mkdirSync(dir, { recursive: true });
+  let kept = 0;
+  try {
+    const meta = await kvGet(env, picturesKey(lastId, "meta.json"));
+    if (!meta) return true;
+    writeFileSync(join(dir, "meta.json"), meta);
+    kept += 1;
+  } catch {
+    console.error("app store: could not read the last charts");
+    return true;
+  }
+  for (const name of ["letterboxd_calendar_charts.py.after", "letterboxd_genre_charts.py.after"]) {
+    try {
+      const bytes = await kvGet(env, picturesKey(lastId, name), true);
+      if (!bytes || bytes.length < 32 || bytes.length > MAX_BYTES) continue;
+      writeFileSync(join(dir, name), bytes);
+      kept += 1;
+    } catch {
+      console.error("app store: could not read the last charts");
+    }
+  }
+  if (kept > 1 && env.GITHUB_OUTPUT) appendFileSync(env.GITHUB_OUTPUT, `dir=${dir}\n`);
   return true;
 }
 
@@ -186,6 +244,7 @@ export async function publish(env = process.env) {
       } catch {
         console.error("app store: could not store the last result");
       }
+      await publishPictures(env, jobId, dir);
     }
     return true;
   }
@@ -201,9 +260,34 @@ export async function publish(env = process.env) {
   return true;
 }
 
+/** Pictures of this run, next to the published chart files. Not listed in the gallery. */
+async function publishPictures(env, jobId, dir) {
+  const pictures = join(dir, "pictures");
+  const metaPath = join(pictures, "meta.json");
+  if (!existsSync(metaPath)) return;
+  try {
+    await kvPut(env, picturesKey(jobId, "meta.json"), readFileSync(metaPath), "application/json");
+  } catch {
+    console.error("app store: could not store the last charts");
+    return;
+  }
+  for (const name of ["letterboxd_calendar_charts.py.after", "letterboxd_genre_charts.py.after"]) {
+    if (!PICTURE_NAME.test(name)) continue;
+    const path = join(pictures, name);
+    if (!existsSync(path)) continue;
+    const bytes = readFileSync(path);
+    if (bytes.length < 32 || bytes.length > MAX_BYTES) continue;
+    try {
+      await kvPut(env, picturesKey(jobId, name), bytes, "application/octet-stream");
+    } catch {
+      console.error("app store: could not store the last charts");
+    }
+  }
+}
+
 const action = process.argv[2];
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
-  const run = action === "publish" ? publish : action === "prepare" ? prepare : null;
+  const run = action === "publish" ? publish : action === "prepare" ? prepare : action === "restore" ? restore : null;
   if (!run) {
     console.error("app store: action");
     process.exitCode = 1;

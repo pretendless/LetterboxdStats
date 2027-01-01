@@ -167,6 +167,17 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: node scripts/letterboxd_app_store.mjs prepare
+      # Last Mini App pictures of this user. The chart step never gets the token.
+      # Missing pictures only mean the earlier library is drawn again.
+      - name: Fetch the last app charts
+        id: prevcharts
+        if: steps.appzip.outputs.app == 'true'
+        continue-on-error: true
+        timeout-minutes: 3
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: node scripts/letterboxd_app_store.mjs restore
       - name: Compare the export with the previous one
         id: compare
         if: steps.owner.outputs.owner == 'true' && inputs.source != 'library' && inputs.source != 'test'
@@ -257,6 +268,8 @@ jobs:
           # What the charts are animated from. Empty for a ZIP that was not saved as the next state
           # of that library: the first, someone else's, a repeated or an older one.
           PREVIOUS_LIBRARY_ZIP: ${{ (inputs.source == 'library' || inputs.source == 'test' || steps.compare.outputs.compared == 'true') && steps.previous.outputs.zip || '' }}
+          # Last Mini App pictures, when that run drew the earlier library with these settings.
+          PREVIOUS_CHART_PICTURES: ${{ steps.prevcharts.outputs.dir }}
           # "off" sends owners plain pictures, as everyone else gets.
           LETTERBOXD_ANIMATIONS: "on"
           JOB_ID: ${{ inputs.job_id }}
