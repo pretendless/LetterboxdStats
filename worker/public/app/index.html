@@ -16,43 +16,45 @@
         />
       </svg>
     </button>
-    <section class="hero">
-      <img class="hero-photo" src="/app/truffaut-bg.jpg" alt="" />
-      <div class="lockup">
-        <img class="mark mark-circles" src="/app/letterboxd-circles.png" alt="" />
-        <img class="mark mark-word" src="/app/letterboxd-word.png" alt="Letterboxd" />
-        <button type="button" class="stats-button" id="build" aria-label="Stats">
-          <span class="stats-word">STATS</span>
-        </button>
-      </div>
-    </section>
-    <section class="zip-bar" id="zip-bar">
-      <div class="zip-prompt" id="zip-prompt">
-        <p>Scroll down for charts.</p>
-        <label class="zip-pick">
-          Choose ZIP
-          <input type="file" id="zip" accept=".zip,application/zip,application/x-zip-compressed" />
-        </label>
-        <p class="zip-hint">Letterboxd → Settings → Import &amp; Export → Export Your Data.</p>
-      </div>
-    </section>
-    <section class="charts-panel" id="charts-panel">
-      <div class="progress" id="progress" hidden>
-        <div
-          class="progress-track"
-          id="progress-track"
-          role="progressbar"
-          aria-valuemin="0"
-          aria-valuemax="100"
-          aria-valuenow="0"
-          aria-label="Chart progress"
-        >
-          <div class="progress-fill" id="progress-fill"></div>
+    <div class="start" id="start">
+      <section class="hero">
+        <img class="hero-photo" src="/app/truffaut-bg.jpg" alt="" />
+        <div class="lockup">
+          <img class="mark mark-circles" src="/app/letterboxd-circles.png" alt="" />
+          <img class="mark mark-word" src="/app/letterboxd-word.png" alt="Letterboxd" />
+          <button type="button" class="stats-button" id="build" aria-label="Stats">
+            <span class="stats-word">STATS</span>
+          </button>
         </div>
-        <p class="progress-step" id="progress-step"></p>
-      </div>
-      <p class="status" id="status" hidden></p>
-    </section>
+      </section>
+      <section class="zip-bar" id="zip-bar">
+        <div class="zip-prompt" id="zip-prompt">
+          <p>Scroll down for charts.</p>
+          <label class="zip-pick">
+            Choose ZIP
+            <input type="file" id="zip" accept=".zip,application/zip,application/x-zip-compressed" />
+          </label>
+          <p class="zip-hint">Letterboxd → Settings → Import &amp; Export → Export Your Data.</p>
+        </div>
+      </section>
+      <section class="charts-panel" id="charts-panel">
+        <div class="progress" id="progress" hidden>
+          <div
+            class="progress-track"
+            id="progress-track"
+            role="progressbar"
+            aria-valuemin="0"
+            aria-valuemax="100"
+            aria-valuenow="0"
+            aria-label="Chart progress"
+          >
+            <div class="progress-fill" id="progress-fill"></div>
+          </div>
+          <p class="progress-step" id="progress-step"></p>
+        </div>
+        <p class="status" id="status" hidden></p>
+      </section>
+    </div>
     <p class="charts-note" id="charts-note" hidden></p>
     <section class="charts" id="charts" aria-label="Charts"></section>
     <section

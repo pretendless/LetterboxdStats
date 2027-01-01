@@ -235,7 +235,13 @@ test("static shell is English, with the emblem, a stats button, and a settings g
   assert.ok(html.indexOf("Scroll down for charts.") < html.indexOf("Choose ZIP"));
   assert.ok(html.indexOf("Choose ZIP") < html.indexOf("Export Your Data"));
   assert.ok(html.indexOf("Export Your Data") < html.indexOf('id="charts-panel"'));
-  assert.match(css, /\.zip-bar \{[\s\S]*padding: 16px[\s\S]*0 calc/);
+  assert.match(html, /class="start"/);
+  assert.match(html, /id="start"/);
+  assert.ok(html.indexOf('id="start"') < html.indexOf('class="hero"'));
+  assert.ok(html.indexOf('id="charts-panel"') < html.indexOf('id="charts"'));
+  assert.match(css, /\.start \{[\s\S]*min-height: calc\(var\(--tg-viewport-stable-height, 100dvh\)/);
+  assert.match(css, /\.zip-prompt \{[\s\S]*justify-content: space-evenly/);
+  assert.match(css, /\.zip-bar \{[\s\S]*flex: 1 1 auto/);
   assert.match(css, /\.charts-panel \{[\s\S]*padding: 8px/);
   assert.doesNotMatch(css, /\.charts-caption/);
   assert.match(js, /Choose your Letterboxd export ZIP\./);
