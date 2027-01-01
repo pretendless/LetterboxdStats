@@ -191,12 +191,13 @@ def load_liked_films(zip_path: Path | str) -> pd.DataFrame:
     """Parse likes/films.csv if present. Empty frame when missing (not an error).
 
     Film-level likes only: one row per Name+Year with a film-page URI.
-    diary.csv has no Like / liked column in current exports; do not infer
-    per-diary-entry likes by aligning likes/films.csv Date to Watched Date
-    (bulk-like days break that). likes/reviews.csv is review-URI only.
+    Date is when the film was liked. diary.csv has no Like / liked column
+    in current exports; do not infer per-diary-entry likes by aligning
+    likes/films.csv Date to Watched Date (bulk-like days break that).
+    likes/reviews.csv is review-URI only.
     """
     path = Path(zip_path)
-    empty_cols = ["Name", "Year"]
+    empty_cols = ["Name", "Year", "Date"]
     if not path.is_file():
         return pd.DataFrame(columns=empty_cols)
     try:
@@ -234,7 +235,11 @@ def load_liked_films(zip_path: Path | str) -> pd.DataFrame:
     df = df.copy()
     df["_film_key"] = film_name_year_key(df)
     df = df.groupby("_film_key", dropna=False, as_index=False).head(1)
-    return df[["Name", "Year"]].copy()
+    if "Date" in df.columns:
+        df["Date"] = pd.to_datetime(df["Date"], errors="coerce")
+    else:
+        df["Date"] = pd.NaT
+    return df[["Name", "Year", "Date"]].copy()
 
 
 def liked_film_keys(liked_films: pd.DataFrame | None) -> set[str]:

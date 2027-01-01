@@ -7,10 +7,10 @@ Usage:
 Writes into the current working directory:
   views_by_weekday_month.png
   views_by_year.png
+  viewing_pace.png
   extra_stats_decade_rating.png
   average_rating_by_year.png
   average_rating_by_release_decade.png
-  viewing_pace.png
   viewing_pace_ratings.png
   viewing_pace_decades.png
   top_rewatches.png
@@ -95,17 +95,21 @@ from letterboxd_top_charts import (  # noqa: E402
     count_avg_text_style,
     count_liked_among_keys,
     count_reviewed_among_keys,
+    draw_colored_text_segments,
     draw_most_reviewed_years_panel,
     draw_swatch_legend_panel,
     draw_top_review_panel,
     draw_watch_year_most_liked_panel,
+    engagement_tip_segments,
     film_title_with_engagement_marks,
     film_title_with_liked_heart,
     format_engagement_tip,
     format_liked_tip,
+    format_reviewed_tip,
     rank_most_liked,
     rank_most_reviewed,
     recolor_ticklabel_engagement_marks,
+    review_mark_fontproperties,
     tag_label,
 )
 from letterboxd_ratings import (  # noqa: E402
@@ -515,6 +519,55 @@ def _place_liked_tip_above_separate(
             fontproperties=tip_fp,
         )
         tag_label(drawn, key)
+
+
+def _place_pace_engagement_marks(ax, xs, counts, liked_counts, reviewed_counts, keys) -> None:
+    """Likes and reviews above each pace point.
+
+    Each mark is its own short line (``♥ N``, then ``≡ M`` above it when both
+    exist). Neighboring steps sit on two heights so the lines stay apart.
+    A zero is omitted.
+    """
+    n = len(xs)
+    likes = list(liked_counts or [])
+    reviews = list(reviewed_counts or [])
+    if len(likes) < n:
+        likes += [0] * (n - len(likes))
+    if len(reviews) < n:
+        reviews += [0] * (n - len(reviews))
+    y0, y1 = ax.get_ylim()
+    gap = max((y1 - y0) * 0.022, 0.16)
+    line = max((y1 - y0) * 0.034, 0.28)
+    stagger = max((y1 - y0) * 0.02, 0.16)
+    fontsize = 6.5 if n > 40 else 7.5
+    tip_fp = review_mark_fontproperties()
+
+    def draw(x, y, tip, key) -> None:
+        drawn = draw_colored_text_segments(
+            ax,
+            x,
+            float(y),
+            engagement_tip_segments(tip),
+            fontsize=fontsize,
+            ha="center",
+            va="bottom",
+            fontweight="bold",
+            mark_fontweight="bold",
+            clip_on=False,
+            fontproperties=tip_fp,
+        )
+        tag_label(drawn, key)
+
+    for i, (xi, y, liked_n, reviewed_n, key) in enumerate(zip(xs, counts, likes, reviews, keys)):
+        liked_tip = format_liked_tip(liked_n)
+        reviewed_tip = format_reviewed_tip(reviewed_n)
+        if not liked_tip and not reviewed_tip:
+            continue
+        base = float(y) + gap + (stagger if i % 2 else 0.0)
+        if liked_tip:
+            draw(xi, base, liked_tip, key)
+        if reviewed_tip:
+            draw(xi, base + (line if liked_tip else 0.0), reviewed_tip, key)
 
 
 def _place_count_avg_above_totals(
@@ -1639,6 +1692,37 @@ def viewing_pace(
     }
 
 
+def pace_event_counts(
+    frame: pd.DataFrame | None,
+    pace: dict,
+    *,
+    date_from=None,
+    date_to=None,
+) -> list[int]:
+    """How many dated rows of ``frame`` fall in each step of the pace chart.
+
+    A like or a review counts on the day it was made (``Date``), in the same
+    day, week or month as the pace point. Rows without a Date are skipped.
+    When both ends of a watch period are set, only dates inside that inclusive
+    window count, matching the diary.
+    """
+    n = len(pace["index"])
+    empty = [0] * n
+    if frame is None or getattr(frame, "empty", True) or "Date" not in getattr(frame, "columns", []):
+        return empty
+    dates = pd.to_datetime(frame["Date"], errors="coerce").dropna().dt.normalize()
+    if dates.empty:
+        return empty
+    if date_from and date_to:
+        start = pd.Timestamp(date_from).normalize()
+        end_excl = pd.Timestamp(date_to).normalize() + pd.Timedelta(days=1)
+        dates = dates[(dates >= start) & (dates < end_excl)]
+        if dates.empty:
+            return empty
+    buckets = dates.dt.to_period(pace["index"].freq).value_counts()
+    return buckets.reindex(pace["index"], fill_value=0).astype(int).tolist()
+
+
 def _pace_figure(pace: dict):
     fig_w = max(10.0, min(16.0, len(pace["keys"]) * 0.22))
     return plt.subplots(figsize=(fig_w, 5.8))
@@ -1685,9 +1769,22 @@ def _finish_pace_axes(fig, ax, pace: dict, mean_color=palette_color(LOGO_ORANGE_
 
 
 def chart_viewing_pace(
-    df: pd.DataFrame, path: Path, *, months: int | None = None, span_start=None, span_end=None
+    df: pd.DataFrame,
+    path: Path,
+    *,
+    months: int | None = None,
+    span_start=None,
+    span_end=None,
+    liked_films=None,
+    reviewed_films=None,
+    date_from=None,
+    date_to=None,
 ) -> bool:
-    """Line of diary watches per day, week or month. viewing_pace decides which."""
+    """Line of diary watches per day, week or month. viewing_pace decides which.
+
+    Above each point, ``♥ N`` and ``≡ M`` count likes and reviews made in that
+    same step. A zero is omitted. Pace values and the mean line stay as they are.
+    """
     pace = viewing_pace(df, months, span_start, span_end)
     if pace is None or len(pace["keys"]) < 2:
         return False
@@ -1717,6 +1814,13 @@ def chart_viewing_pace(
     for part, artist in (("line", line), ("area", area), ("points", points)):
         tag(artist, part, keys)
     _finish_pace_axes(fig, ax, pace)
+    liked_counts = pace_event_counts(liked_films, pace, date_from=date_from, date_to=date_to)
+    reviewed_counts = pace_event_counts(reviewed_films, pace, date_from=date_from, date_to=date_to)
+    if any(liked_counts) or any(reviewed_counts):
+        # Headroom for the marks; the line, points and mean stay on the same values.
+        _low, high = ax.get_ylim()
+        ax.set_ylim(0, high * 1.32)
+        _place_pace_engagement_marks(ax, list(x), counts, liked_counts, reviewed_counts, pace["keys"])
     save_dark_figure(fig, path, dpi=160)
     plt.close(fig)
     return True
@@ -2232,9 +2336,8 @@ def main(argv: list[str] | None = None) -> int:
             return 2
         # show_likes / show_reviews off → empty sets (omit ♥ / ≡ everywhere).
         # Top review loads reviews.csv for text even when ≡ marks are off.
-        liked_keys = liked_film_keys(
-            load_liked_films(zip_path) if opts.show_likes else None
-        )
+        liked_films = load_liked_films(zip_path) if opts.show_likes else None
+        liked_keys = liked_film_keys(liked_films)
         reviews_frame = (
             load_reviewed_films(zip_path)
             if (opts.show_reviews or opts.show_top_review)
@@ -2293,7 +2396,15 @@ def main(argv: list[str] | None = None) -> int:
         )
         # Its step follows the months it shows, not the grain of the other charts.
         pace_window = {"months": opts.pace_months, "span_start": span_start, "span_end": span_end}
-        made_pace = chart_viewing_pace(diary, Path("viewing_pace.png"), **pace_window)
+        made_pace = chart_viewing_pace(
+            diary,
+            Path("viewing_pace.png"),
+            liked_films=liked_films,
+            reviewed_films=reviewed_films,
+            date_from=opts.date_from,
+            date_to=opts.date_to,
+            **pace_window,
+        )
         pace_titles = {
             "viewing_pace_ratings.png": chart_viewing_pace_by_rating(
                 diary, Path("viewing_pace_ratings.png"), rating_scale=opts.rating_scale, **pace_window

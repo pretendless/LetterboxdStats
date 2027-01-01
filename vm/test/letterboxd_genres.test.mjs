@@ -1076,10 +1076,23 @@ test("pace input is left out for the default, and the workflow has it with the s
   assert.match(workflow, /LETTERBOXD_PACE: \$\{\{ inputs\.pace \}\}/);
 });
 
-test("the pace charts go out right after viewing pace, and those that need TMDB open the TMDB part", () => {
-  const at = CALENDAR_PNGS.indexOf("viewing_pace.png");
-  assert.deepEqual(CALENDAR_PNGS.slice(at + 1, at + 3), ["viewing_pace_ratings.png", "viewing_pace_decades.png"]);
-  assert.deepEqual(GENRE_PNGS.slice(0, 2), ["viewing_pace_genres.png", "viewing_pace_countries.png"]);
+test("each pace chart goes out after its related charts", () => {
+  assert.ok(CALENDAR_PNGS.indexOf("views_by_year.png") < CALENDAR_PNGS.indexOf("viewing_pace.png"));
+  assert.ok(CALENDAR_PNGS.indexOf("viewing_pace.png") < CALENDAR_PNGS.indexOf("extra_stats_decade_rating.png"));
+  assert.ok(
+    CALENDAR_PNGS.indexOf("average_rating_by_release_decade.png") < CALENDAR_PNGS.indexOf("viewing_pace_ratings.png"),
+  );
+  assert.deepEqual(CALENDAR_PNGS.slice(
+    CALENDAR_PNGS.indexOf("viewing_pace_ratings.png"),
+    CALENDAR_PNGS.indexOf("viewing_pace_ratings.png") + 2,
+  ), ["viewing_pace_ratings.png", "viewing_pace_decades.png"]);
+  assert.ok(CALENDAR_PNGS.indexOf("viewing_pace_decades.png") < CALENDAR_PNGS.indexOf("top_rewatches.png"));
+  assert.ok(GENRE_PNGS.indexOf("genre_counts_by_viewing_year.png") < GENRE_PNGS.indexOf("viewing_pace_genres.png"));
+  assert.ok(GENRE_PNGS.indexOf("viewing_pace_genres.png") < GENRE_PNGS.indexOf("watches_by_country.png"));
+  assert.ok(
+    GENRE_PNGS.indexOf("worst_average_rating_by_country.png") < GENRE_PNGS.indexOf("viewing_pace_countries.png"),
+  );
+  assert.ok(GENRE_PNGS.indexOf("viewing_pace_countries.png") < GENRE_PNGS.indexOf("watches_by_director.png"));
 });
 
 test("genre PNG send order puts watches before rating before decade before watch year", () => {
@@ -1090,7 +1103,7 @@ test("genre PNG send order puts watches before rating before decade before watch
     "genre_by_release_decade.png",
     "genre_counts_by_viewing_year.png",
   ];
-  assert.deepEqual(GENRE_PNGS.slice(2, 2 + genreOnly.length), genreOnly);
+  assert.deepEqual(GENRE_PNGS.slice(0, genreOnly.length), genreOnly);
   assert.ok(GENRE_PNGS.indexOf("watches_by_genre.png") < GENRE_PNGS.indexOf("average_rating_by_genre.png"));
   assert.ok(
     GENRE_PNGS.indexOf("average_rating_by_genre.png") < GENRE_PNGS.indexOf("genre_by_release_decade.png"),
