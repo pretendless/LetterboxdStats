@@ -432,6 +432,71 @@ body {
   display: none;
 }
 
+.confirm {
+  position: fixed;
+  inset: 0;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: calc(16px + var(--safe-top)) calc(16px + var(--safe-right)) calc(16px + var(--safe-bottom))
+    calc(16px + var(--safe-left));
+  background: rgba(20, 24, 28, 0.72);
+}
+
+.confirm[hidden] {
+  display: none;
+}
+
+.confirm-card {
+  width: min(20rem, 100%);
+  border-radius: 12px;
+  background: linear-gradient(180deg, #2c3440, #14181c);
+  padding: 20px 16px 16px;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+}
+
+.confirm-title {
+  margin: 0 0 8px;
+  font-size: 1.05rem;
+  font-weight: 650;
+  text-align: center;
+}
+
+.confirm-message {
+  margin: 0 0 16px;
+  color: var(--muted);
+  font-size: 0.95rem;
+  line-height: 1.4;
+  text-align: center;
+}
+
+.confirm-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.confirm-cancel,
+.confirm-ok {
+  flex: 1;
+  border: 0;
+  border-radius: 8px;
+  font: inherit;
+  font-weight: 600;
+  padding: 10px 14px;
+}
+
+.confirm-cancel {
+  background: rgba(242, 242, 242, 0.08);
+  color: #f2f2f2;
+}
+
+.confirm-ok {
+  background: linear-gradient(180deg, #2c3440, #14181c);
+  color: #ffffff;
+  outline: 2px solid #40bcf4;
+}
+
 body.settings-open .gear,
 body.settings-open .hero,
 body.settings-open .zip-bar,

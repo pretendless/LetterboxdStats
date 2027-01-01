@@ -14,6 +14,11 @@
   const settingsBody = document.getElementById("settings-body");
   const chartsNote = document.getElementById("charts-note");
   const chartsPanel = document.getElementById("charts-panel");
+  const confirmPanel = document.getElementById("confirm");
+  const confirmTitle = document.getElementById("confirm-title");
+  const confirmMessage = document.getElementById("confirm-message");
+  const confirmCancel = document.getElementById("confirm-cancel");
+  const confirmOk = document.getElementById("confirm-ok");
   const tg = window.Telegram && window.Telegram.WebApp ? window.Telegram.WebApp : null;
   let sessionOk = false;
   let busy = false;
@@ -21,6 +26,7 @@
   let admin = false;
   let settingsView = "";
   let periodCustom = false;
+  let confirmResolve = null;
 
   const SETTINGS = [
     { id: "tops", label: "Tops" },
@@ -106,6 +112,36 @@
     busy = next;
     buildButton.disabled = next;
     zipInput.disabled = next;
+  }
+
+  function confirmOpen() {
+    return Boolean(confirmPanel && !confirmPanel.hidden);
+  }
+
+  function closeConfirm(ok) {
+    const resolve = confirmResolve;
+    confirmResolve = null;
+    if (confirmPanel) confirmPanel.hidden = true;
+    document.body.classList.remove("confirm-open");
+    if (!settingsView) setTelegramBack(false);
+    if (resolve) resolve(Boolean(ok));
+  }
+
+  function askConfirm({ title, message, confirmLabel }) {
+    if (!confirmPanel || !confirmTitle || !confirmMessage || !confirmOk) {
+      return Promise.resolve(false);
+    }
+    if (confirmResolve) closeConfirm(false);
+    confirmTitle.textContent = title;
+    confirmMessage.textContent = message;
+    confirmOk.textContent = confirmLabel;
+    confirmPanel.hidden = false;
+    document.body.classList.add("confirm-open");
+    setTelegramBack(true);
+    if (confirmCancel) confirmCancel.focus();
+    return new Promise((resolve) => {
+      confirmResolve = resolve;
+    });
   }
 
   async function readJson(response) {
@@ -437,6 +473,38 @@
     }
   }
 
+  async function requestStartCharts() {
+    if (!sessionOk || busy || confirmOpen()) return;
+    const ok = await askConfirm({
+      title: "Start a new build?",
+      message: "This starts a new chart build and replaces the charts on screen.",
+      confirmLabel: "Start",
+    });
+    if (!ok) return;
+    await startCharts();
+  }
+
+  async function requestUploadZip(file) {
+    if (!file) {
+      zipInput.value = "";
+      return;
+    }
+    if (!sessionOk || busy || confirmOpen()) {
+      zipInput.value = "";
+      return;
+    }
+    const ok = await askConfirm({
+      title: "Use this export?",
+      message: "This replaces the saved ZIP and starts a new chart build.",
+      confirmLabel: "Upload",
+    });
+    if (!ok) {
+      zipInput.value = "";
+      return;
+    }
+    await uploadZip(file);
+  }
+
   async function startCharts() {
     if (!sessionOk || busy) return;
     setBusy(true);
@@ -574,6 +642,10 @@
   }
 
   function goBack() {
+    if (confirmOpen()) {
+      closeConfirm(false);
+      return;
+    }
     if (settingsView && settingsView !== "list") {
       openSettingsList();
       return;
@@ -992,14 +1064,31 @@
     });
 
   buildButton.addEventListener("click", () => {
-    startCharts();
+    requestStartCharts();
   });
   zipInput.addEventListener("change", () => {
-    uploadZip(zipInput.files && zipInput.files[0]);
+    requestUploadZip(zipInput.files && zipInput.files[0]);
   });
   gearButton.addEventListener("click", () => {
-    if (!sessionOk) return;
+    if (!sessionOk || confirmOpen()) return;
     openSettingsList();
   });
   settingsBack.addEventListener("click", goBack);
+  if (confirmCancel) {
+    confirmCancel.addEventListener("click", () => closeConfirm(false));
+  }
+  if (confirmOk) {
+    confirmOk.addEventListener("click", () => closeConfirm(true));
+  }
+  if (confirmPanel) {
+    confirmPanel.addEventListener("click", (event) => {
+      if (event.target === confirmPanel) closeConfirm(false);
+    });
+  }
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && confirmOpen()) {
+      event.preventDefault();
+      closeConfirm(false);
+    }
+  });
 })();
