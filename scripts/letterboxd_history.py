@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import csv
 import hashlib
+import hmac
 import io
 import json
 import os
@@ -991,6 +992,34 @@ APP_NOTE_STOPPED = (
 
 def app_run(env) -> bool:
     return str(env.get("LETTERBOXD_APP") or "").strip() == "true"
+
+
+def report_app_progress(step, done=0, total=1, env=None) -> None:
+    """Tell the Mini App which real workflow step is running. Failures stay quiet."""
+    env = env if env is not None else os.environ
+    if str(env.get("GITHUB_ACTIONS") or "") != "true" and not app_run(env):
+        return
+    job_id = str(env.get("JOB_ID") or env.get("INPUT_JOB_ID") or "").strip()
+    token = str(env.get("LEBXDBOT_TOKEN") or "").strip()
+    if not re.fullmatch(r"lb-[0-9A-Za-z._-]{1,76}", job_id) or not token:
+        return
+    finished = max(0, int(done))
+    all_steps = max(finished, int(total))
+    message = f"{job_id}\n{step}\n{finished}\n{all_steps}"
+    mac = hmac.new(token.encode("utf-8"), message.encode("utf-8"), hashlib.sha256).hexdigest()
+    origin = str(env.get("LETTERBOXD_APP_ORIGIN") or "https://t2t-box.prtndz.workers.dev").rstrip("/")
+    body = json.dumps({"jobId": job_id, "step": step, "done": finished, "total": all_steps, "mac": mac}).encode("utf-8")
+    req = urllib.request.Request(
+        f"{origin}/lebxd/app/progress",
+        data=body,
+        headers={"content-type": "application/json", "User-Agent": "LetterboxdStats/1.0"},
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=5) as resp:
+            resp.read()
+    except (urllib.error.HTTPError, urllib.error.URLError, TimeoutError, json.JSONDecodeError, ValueError):
+        return
 
 
 def write_app_note(env, text: str) -> None:

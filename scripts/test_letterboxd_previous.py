@@ -47,6 +47,7 @@ import { appendFileSync, readFileSync } from "node:fs";
 globalThis.fetch = async (url, init) => {
   if (url.endsWith("/getFile")) return Response.json({ ok: true, result: { file_path: "documents/f.zip" } });
   if (url.includes("/file/")) return new Response(readFileSync(process.env.TEST_ZIP));
+  if (String(url).includes("/lebxd/app/progress")) return Response.json({ ok: true });
   appendFileSync(process.env.TEST_CHAT, JSON.stringify(JSON.parse(init.body).text) + "\\n");
   return Response.json({ ok: true, result: {} });
 };

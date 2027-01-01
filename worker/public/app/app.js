@@ -78,7 +78,10 @@
     root.style.setProperty("--safe-left", `${Math.max(inset.left || 0, content.left || 0)}px`);
   }
 
+  let shownProgress = null;
+
   function hideProgress() {
+    shownProgress = null;
     if (!progressEl) return;
     progressEl.hidden = true;
     if (progressFill) progressFill.style.width = "0%";
@@ -87,19 +90,21 @@
   }
 
   function showProgress(progress) {
-    const percent = Math.max(0, Math.min(99, Math.round(Number(progress && progress.percent) || 0)));
+    const incoming = Math.max(0, Math.min(99, Math.round(Number(progress && progress.percent) || 0)));
     const label = String((progress && progress.label) || "Starting the chart run");
+    const held = shownProgress && incoming < shownProgress.percent ? shownProgress : { percent: incoming, label };
+    shownProgress = held;
     statusEl.hidden = true;
     statusEl.textContent = "";
     if (!progressEl) {
       statusEl.hidden = false;
-      statusEl.textContent = label;
+      statusEl.textContent = held.label;
       return;
     }
     progressEl.hidden = false;
-    if (progressFill) progressFill.style.width = `${percent}%`;
-    if (progressTrack) progressTrack.setAttribute("aria-valuenow", String(percent));
-    if (progressStep) progressStep.textContent = label;
+    if (progressFill) progressFill.style.width = `${held.percent}%`;
+    if (progressTrack) progressTrack.setAttribute("aria-valuenow", String(held.percent));
+    if (progressStep) progressStep.textContent = held.label;
   }
 
   function showStatus(text) {
@@ -156,6 +161,7 @@
     const response = await fetch(path, {
       method: "POST",
       headers: { "content-type": "application/json" },
+      cache: "no-store",
       body: JSON.stringify(body),
     });
     return { response, payload: await readJson(response) };
@@ -192,6 +198,7 @@
   function beginGeneration(jobId) {
     viewGeneration += 1;
     activeJobId = jobId || "";
+    shownProgress = null;
     clearCharts();
     showProgress({ percent: 4, label: "Starting the chart run" });
     if (chartsPanel) chartsPanel.scrollIntoView({ block: "start" });
@@ -419,15 +426,43 @@
     observeGallery(jobId, entries, figures, token);
   }
 
+  let wakePoll = null;
+
+  function waitForNextPoll() {
+    return new Promise((resolve) => {
+      const timer = setTimeout(finish, 2000);
+      wakePoll = finish;
+      function finish() {
+        clearTimeout(timer);
+        if (wakePoll === finish) wakePoll = null;
+        resolve();
+      }
+    });
+  }
+
+  function resumePoll() {
+    if (typeof wakePoll === "function") wakePoll();
+  }
+
   async function pollRun(jobId) {
     const generation = viewGeneration;
-    for (let attempt = 0; attempt < 450; attempt++) {
-      if (generation !== viewGeneration || jobId !== activeJobId) return;
-      const { response, payload } = await postJson("/lebxd/app/run", { initData, jobId });
+    while (generation === viewGeneration && jobId === activeJobId) {
+      let response;
+      let payload;
+      try {
+        ({ response, payload } = await postJson("/lebxd/app/run", { initData, jobId }));
+      } catch {
+        await waitForNextPoll();
+        continue;
+      }
       if (generation !== viewGeneration || jobId !== activeJobId) return;
       if (!response.ok || !payload || !payload.ok) {
-        showStatus((payload && payload.error) || "Could not read the chart run.");
-        return;
+        if (response && (response.status === 401 || response.status === 403)) {
+          showStatus((payload && payload.error) || "Could not read the chart run.");
+          return;
+        }
+        await waitForNextPoll();
+        continue;
       }
       if (payload.status === "done") {
         hideProgress();
@@ -446,11 +481,8 @@
       if (Array.isArray(payload.files) && payload.files.length) {
         await showCharts(jobId, payload.files, "", generation);
       }
-      showProgress(payload.progress || { percent: 4, label: "Starting the chart run" });
-      await new Promise((resolve) => setTimeout(resolve, 2000));
-    }
-    if (generation === viewGeneration && jobId === activeJobId) {
-      showStatus("Charts are taking longer than usual. Tap STATS again later.");
+      showProgress(payload.progress || shownProgress || { percent: 4, label: "Starting the chart run" });
+      await waitForNextPoll();
     }
   }
 
@@ -1105,4 +1137,13 @@
       closeConfirm(false);
     }
   });
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible") resumePoll();
+  });
+  window.addEventListener("pageshow", resumePoll);
+  window.addEventListener("focus", resumePoll);
+  if (tg && typeof tg.onEvent === "function") {
+    tg.onEvent("activated", resumePoll);
+    tg.onEvent("viewportChanged", resumePoll);
+  }
 })();

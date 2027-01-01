@@ -4,6 +4,7 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } fr
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { reportAppProgress } from "./letterboxd_app_progress.mjs";
 import { appChartsDir } from "./letterboxd_genres_run.mjs";
 
 const NAMESPACE = "69c9d9f3572a48469a312e5914e8a233";
@@ -76,6 +77,7 @@ function picturesKey(jobId, name) {
 export async function prepare(env = process.env) {
   const { jobId } = eventInputs(env);
   if (!jobId) return true;
+  await reportAppProgress("export", 0, 1, { ...env, JOB_ID: env.JOB_ID || jobId, LETTERBOXD_APP: "true" });
   let run;
   try {
     run = readRun(await kvGet(env, `lebxd:run:${jobId}`));
@@ -173,6 +175,7 @@ export async function publish(env = process.env) {
     return true;
   }
   if (!run) return true;
+  await reportAppProgress("publish", 0, 1, { ...env, JOB_ID: env.JOB_ID || jobId, LETTERBOXD_APP: "true" });
   const dir = appChartsDir(env);
   const manifestPath = join(dir, "manifest.json");
   let files = [];

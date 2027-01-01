@@ -272,6 +272,13 @@ test("static shell is English, with the emblem, a stats button, and a settings g
   assert.match(html, /id="progress-step"/);
   assert.match(js, /showProgress/);
   assert.match(js, /payload\.progress/);
+  assert.match(js, /visibilitychange/);
+  assert.match(js, /pageshow/);
+  assert.match(js, /waitForNextPoll/);
+  assert.match(js, /resumePoll/);
+  assert.match(js, /shownProgress/);
+  assert.doesNotMatch(js, /visibilityState === "hidden"/);
+  assert.doesNotMatch(js, /attempt < 450/);
   assert.doesNotMatch(js, /Building charts/);
   assert.match(css, /\.progress-fill/);
   assert.match(js, /Open this page from Telegram/);
@@ -1130,6 +1137,28 @@ test("chart progress follows GitHub steps and TMDB counts, and stays below 100 w
   assert.equal(start.label, "Building calendar charts");
   assert.ok(start.percent > 10 && start.percent < 50);
 
+  const posted = progressFromSteps([], { step: "ffmpeg", done: 0, total: 1 });
+  assert.equal(posted.label, "Preparing animations");
+  assert.ok(posted.percent > 4 && posted.percent < 99);
+
+  const stuckStart = progressFromSteps(
+    [{ name: "Install Python deps", status: "in_progress" }],
+    { step: "ffmpeg", done: 0, total: 1 },
+  );
+  assert.equal(stuckStart.label, "Preparing animations");
+  assert.ok(stuckStart.percent > posted.percent - 1 && stuckStart.percent < 99);
+
+  const pip = progressFromSteps(
+    [
+      { name: "Mask chat and file ids", status: "completed", conclusion: "success" },
+      { name: "Install Python deps", status: "in_progress" },
+      { name: "Fetch the app export", status: "queued" },
+    ],
+    null,
+  );
+  assert.equal(pip.label, "Starting the chart run");
+  assert.ok(pip.percent > 1 && pip.percent < 40);
+
   const half = progressFromSteps(zipSteps, { step: "tmdb", done: 60, total: 120 });
   assert.equal(half.label, "Loading TMDB details: 60/120");
   assert.ok(half.percent > start.percent);
@@ -1227,6 +1256,8 @@ test("a building STATS run reports live progress, and the chart step can store T
   assert.equal(updated.progress.label, "Loading TMDB details: 40/80");
   assert.ok(updated.progress.percent > building.progress.percent);
   assert.ok(updated.progress.percent < 100);
+  assert.equal(JSON.parse(env.BOT_KV.store.get("lebxd:progress:lb-building")).step, "tmdb");
+  assert.equal(JSON.parse(env.BOT_KV.store.get("lebxd:run:lb-building")).chartProgress, undefined);
 
   const denied = await handle(
     new Request("https://t2t-box.example/lebxd/app/progress", {
@@ -1238,6 +1269,79 @@ test("a building STATS run reports live progress, and the chart step can store T
     deps,
   );
   assert.equal(denied.status, 404);
+});
+
+test("live progress reads job steps when the jobs list has none, and keeps a finished job on publishing", async () => {
+  const env = envWith();
+  const initData = signInitData(inventedFields());
+  await env.BOT_KV.put(
+    "lebxd:run:lb-building",
+    JSON.stringify({
+      userId: "424242",
+      delivery: "app",
+      status: "building",
+      files: [],
+      githubRunId: "4242",
+    }),
+  );
+  const deps = {
+    now: () => NOW_MS,
+    fetch: async (url) => {
+      if (String(url).includes("/actions/runs/4242/jobs")) {
+        return Response.json({ jobs: [{ id: 77, status: "in_progress", steps: [] }] });
+      }
+      if (String(url).includes("/actions/jobs/77")) {
+        return Response.json({
+          id: 77,
+          status: "in_progress",
+          steps: [
+            { name: "Install Python deps", status: "completed", conclusion: "success" },
+            { name: "Fetch the app export", status: "in_progress" },
+            { name: "Build charts and send to Telegram", status: "queued" },
+          ],
+        });
+      }
+      return new Response("missing", { status: 404 });
+    },
+  };
+  const response = await handle(
+    new Request("https://t2t-box.example/lebxd/app/run", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ initData, jobId: "lb-building" }),
+    }),
+    env,
+    deps,
+  );
+  const payload = await response.json();
+  assert.equal(payload.progress.label, "Reading the export");
+  assert.ok(payload.progress.percent > 4 && payload.progress.percent < 99);
+
+  const finished = {
+    now: () => NOW_MS,
+    fetch: async (url) => {
+      if (String(url).includes("/actions/runs/4242/jobs")) {
+        return Response.json({ jobs: [{ id: 77, status: "completed", steps: [] }] });
+      }
+      if (String(url).includes("/actions/jobs/77")) {
+        return Response.json({ id: 77, status: "completed", steps: [] });
+      }
+      return new Response("missing", { status: 404 });
+    },
+  };
+  const doneJob = await handle(
+    new Request("https://t2t-box.example/lebxd/app/run", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ initData, jobId: "lb-building" }),
+    }),
+    env,
+    finished,
+  );
+  const publishing = await doneJob.json();
+  assert.equal(publishing.status, "building");
+  assert.equal(publishing.progress.label, "Publishing the charts");
+  assert.ok(publishing.progress.percent < 100);
 });
 
 test("existing webhook and health routes stay in place", async () => {

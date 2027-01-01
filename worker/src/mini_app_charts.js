@@ -7,6 +7,7 @@ import {
   progressFromSteps,
   progressMacMessage,
   startingProgress,
+  workflowJobUrl,
   workflowJobsUrl,
   APP_PROGRESS_STEPS,
 } from "./mini_app_progress.js";
@@ -56,6 +57,10 @@ export function appLibraryKey(userId) {
 
 export function appRunKey(jobId) {
   return `lebxd:run:${jobId}`;
+}
+
+export function appProgressKey(jobId) {
+  return `lebxd:progress:${jobId}`;
 }
 
 export function appMediaKey(jobId, name) {
@@ -121,6 +126,20 @@ async function readRun(kv, jobId) {
   } catch {
     return null;
   }
+}
+
+async function readPostedProgress(kv, jobId, run) {
+  const raw = await kvText(kv, appProgressKey(jobId));
+  if (raw) {
+    try {
+      const parsed = JSON.parse(raw);
+      const clean = cleanChartProgress(parsed);
+      if (clean) return clean;
+    } catch {
+      // Fall through to the copy stored on the run, if an older write is still there.
+    }
+  }
+  return cleanChartProgress(run && run.chartProgress);
 }
 
 function sourceFor({ owner, library, zip, noRss }) {
@@ -208,6 +227,7 @@ async function startAppRun(env, userId, deps, { fromZip = false } = {}) {
     needZip: false,
   };
   await kv.put(appRunKey(jobId), JSON.stringify(run));
+  await kv.put(appProgressKey(jobId), JSON.stringify({ step: "start", done: 0, total: 1 }));
   await kv.put(appLatestKey(userId), jobId);
   await kv.put(
     letterboxdJobKey(jobId),
@@ -333,25 +353,73 @@ function runView(jobId, run, progress = null) {
   return view;
 }
 
-async function githubRunIdFor(kv, userId, jobId, run) {
+async function githubRunIdFor(env, deps, userId, jobId, run) {
+  const kv = env.BOT_KV;
   if (run && /^[0-9]{1,12}$/.test(String(run.githubRunId || ""))) return String(run.githubRunId);
   const active = decodeActiveLetterboxd(await kvText(kv, letterboxdActiveKey(userId)));
   if (active && active.jobId === jobId && /^[0-9]{1,12}$/.test(active.runId)) return active.runId;
-  return "";
+  if (!env.GHLEBXD_DISPATCH_TOKEN) return "";
+  const startedAt = active && active.jobId === jobId ? active.startedAt : 0;
+  if (!startedAt) return "";
+  try {
+    const found = await findLetterboxdRun(deps.fetch || fetch, {
+      token: env.GHLEBXD_DISPATCH_TOKEN,
+      repo: env.GH_REPO || DEFAULT_REPO,
+      workflow: env.LETTERBOXD_WORKFLOW,
+      startedAt,
+      attempts: 1,
+    });
+    return found && found.id ? String(found.id) : "";
+  } catch {
+    return "";
+  }
+}
+
+function githubReadHeaders(token) {
+  if (token) return githubHeaders(token);
+  return {
+    accept: "application/vnd.github+json",
+    "user-agent": "lebxdbot",
+    "x-github-api-version": "2022-11-28",
+  };
+}
+
+async function githubJson(fetchImpl, url, token) {
+  const first = await fetchImpl(url, { headers: githubReadHeaders(token) });
+  if (first.ok) return first.json();
+  if (!token) return null;
+  const retry = await fetchImpl(url, { headers: githubReadHeaders("") });
+  if (!retry.ok) return null;
+  return retry.json();
+}
+
+async function jobWithSteps(fetchImpl, repo, token, job) {
+  if (job && Array.isArray(job.steps) && job.steps.length) return job;
+  const jobId = job && job.id;
+  if (!jobId) return job || null;
+  try {
+    const detail = await githubJson(fetchImpl, workflowJobUrl(repo, jobId), token);
+    return detail && typeof detail === "object" ? detail : job;
+  } catch {
+    return job;
+  }
 }
 
 async function liveProgress(env, deps, userId, jobId, run) {
-  const chart = cleanChartProgress(run && run.chartProgress);
-  const runId = await githubRunIdFor(env.BOT_KV, userId, jobId, run);
-  if (!runId || !env.GHLEBXD_DISPATCH_TOKEN) return progressFromSteps([], chart);
+  const chart = await readPostedProgress(env.BOT_KV, jobId, run);
+  const runId = await githubRunIdFor(env, deps, userId, jobId, run);
+  if (!runId) return progressFromSteps([], chart);
   const fetchImpl = deps.fetch || fetch;
   const repo = env.GH_REPO || DEFAULT_REPO;
+  const token = env.GHLEBXD_DISPATCH_TOKEN || "";
   try {
-    const response = await fetchImpl(workflowJobsUrl(repo, runId), { headers: githubHeaders(env.GHLEBXD_DISPATCH_TOKEN) });
-    if (!response.ok) return progressFromSteps([], chart);
-    const body = await response.json();
+    const body = await githubJson(fetchImpl, workflowJobsUrl(repo, runId), token);
     const jobs = Array.isArray(body && body.jobs) ? body.jobs : [];
-    const job = jobs.find((entry) => entry && Array.isArray(entry.steps) && entry.steps.length) || jobs[0];
+    const listed = jobs.find((entry) => entry && Array.isArray(entry.steps) && entry.steps.length) || jobs[0];
+    const job = await jobWithSteps(fetchImpl, repo, token, listed);
+    if (job && job.status === "completed" && !(Array.isArray(job.steps) && job.steps.length)) {
+      return progressFromSteps([], chart || { step: "publish", done: 1, total: 1 });
+    }
     return progressFromSteps(job && job.steps, chart);
   } catch {
     return progressFromSteps([], chart);
@@ -434,11 +502,9 @@ async function handleProgress(request, env) {
   if (!run || run.delivery !== "app" || run.status !== "building") {
     return json({ ok: false, error: "That chart run was not found." }, 404);
   }
-  const latest = await readRun(env.BOT_KV, jobId);
-  if (!latest || latest.status !== "building") {
-    return json({ ok: false, error: "That chart run was not found." }, 404);
-  }
-  await env.BOT_KV.put(appRunKey(jobId), JSON.stringify({ ...latest, chartProgress: clean }));
+  // Keep progress off the run record. A cached building copy written back here
+  // could drop githubRunId or undo the publish that marked the run done.
+  await env.BOT_KV.put(appProgressKey(jobId), JSON.stringify(clean));
   return json({ ok: true });
 }
 
