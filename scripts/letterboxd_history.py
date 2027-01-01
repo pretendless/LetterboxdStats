@@ -462,7 +462,29 @@ def _drop_stage(db, owner: str, export_id: str) -> None:
         )
 
 
-def _save(db, owner: str, snapshot: Snapshot, rows: list[list], seq: int, now: datetime) -> bool:
+def _account_taken_sql(holders: list[str] | None) -> tuple[str, list[str]]:
+    """SQL that is true when another saved history already uses this Letterboxd account.
+
+    holders None: any other Telegram id. A list: only those ids, so a Mini App library
+    does not block an owner, and two Mini App users may each keep the same public export.
+    An empty list turns the check off.
+    """
+    if holders is not None and not holders:
+        return "0", []
+    extra, params = "", []
+    if holders:
+        extra = " AND o.owner_id IN (" + ", ".join(f"?{n}" for n in range(5, 5 + len(holders))) + ")"
+        params = list(holders)
+    return (
+        "EXISTS (SELECT 1 FROM owner_export o WHERE o.account = owner_export.account "
+        f"AND o.owner_id <> ?1 AND o.seq IS NOT NULL{extra})",
+        params,
+    )
+
+
+def _save(
+    db, owner: str, snapshot: Snapshot, rows: list[list], seq: int, now: datetime, holders: list[str] | None = None
+) -> bool:
     """Stage the rows, then publish them in one statement. False when another job won."""
     stale = db.query(
         "SELECT export_id FROM owner_export WHERE owner_id = ?1 AND seq IS NULL AND started_at < ?2",
@@ -490,14 +512,14 @@ def _save(db, owner: str, snapshot: Snapshot, rows: list[list], seq: int, now: d
                 "WHERE EXISTS (SELECT 1 FROM owner_export WHERE owner_id = ?1 AND export_id = ?2)",
                 [owner, export_id, chunk],
             )
+        taken, taken_params = _account_taken_sql(holders)
         db.query(
             "UPDATE owner_export SET seq = CAST(?3 AS INTEGER), saved_at = ?4 "
             "WHERE owner_id = ?1 AND export_id = ?2 AND seq IS NULL "
             "AND change_count = (SELECT COUNT(*) FROM owner_export_change WHERE owner_id = ?1 AND export_id = ?2) "
             "AND CAST(?3 AS INTEGER) = 1 + COALESCE((SELECT MAX(seq) FROM owner_export WHERE owner_id = ?1), 0) "
-            "AND NOT EXISTS (SELECT 1 FROM owner_export o WHERE o.account = owner_export.account "
-            "AND o.owner_id <> ?1 AND o.seq IS NOT NULL)",
-            [owner, export_id, seq, stamp],
+            f"AND NOT {taken}",
+            [owner, export_id, seq, stamp, *taken_params],
         )
         # Read back instead of trusting the change count: a repeated UPDATE reports 0.
         saved = db.query(
@@ -840,14 +862,18 @@ def process_export(db, owner: str, snapshot: Snapshot, env, now: datetime | None
                 f"history is for <b>{_escape(head['account'])}</b>. It was not compared or saved. "
                 "If you renamed your account, /forget starts a new history."
             )
-        if not head and db.query(
-            "SELECT 1 AS found FROM owner_export WHERE account = ?1 AND owner_id <> ?2 AND seq IS NOT NULL LIMIT 1",
-            [snapshot.account, owner],
-        ):
-            raise HistoryNote(
-                "This Letterboxd account already has a saved history in another owner's chat, "
-                "so this export was not compared or saved here."
-            )
+        holders = owner_ids(env.get("LETTERBOXD_OWNER_IDS"))
+        if not head and holders:
+            marks = ", ".join(f"?{n}" for n in range(3, 3 + len(holders)))
+            if db.query(
+                "SELECT 1 AS found FROM owner_export WHERE account = ?1 AND owner_id <> ?2 "
+                f"AND seq IS NOT NULL AND owner_id IN ({marks}) LIMIT 1",
+                [snapshot.account, owner, *holders],
+            ):
+                raise HistoryNote(
+                    "This Letterboxd account already has a saved history in another owner's chat, "
+                    "so this export was not compared or saved here."
+                )
 
         if head:
             if head["zip_sha256"] == snapshot.zip_sha256:
@@ -881,7 +907,7 @@ def process_export(db, owner: str, snapshot: Snapshot, env, now: datetime | None
                 "Send the full export exactly as Letterboxd made it."
             )
         rows = _change_rows(old, snapshot.state)
-        if not _save(db, owner, snapshot, rows, len(exports) + 1, now):
+        if not _save(db, owner, snapshot, rows, len(exports) + 1, now, holders):
             continue  # Another job or /forget got in between. Start from what is saved now.
         if not head:
             return "baseline", report.baseline(snapshot)
@@ -945,6 +971,37 @@ def library_note(reason: str) -> str:
     return f"The saved library could not be read, so no charts were made. Try again later, or {SEND_ZIP}."
 
 
+APP_NOTE_NO_LOGIN = (
+    "This ZIP has no Letterboxd username, so the RSS feed was not read. These charts use the ZIP."
+)
+APP_NOTE_NO_FEED = "The RSS feed was not read. These charts use the ZIP."
+APP_NOTE_UNREAD = (
+    "The RSS feed could not be read this time, so newer entries may be missing. "
+    "These charts use what is saved from the ZIP."
+)
+APP_NOTE_GAP = (
+    "Some diary entries may be missing. The RSS feed shows only about 10 of the newest. "
+    "Upload a new ZIP to add the rest."
+)
+APP_NOTE_STOPPED = (
+    "The RSS feed is off for this username. These charts use what is saved from the ZIP. "
+    "Upload a new ZIP to turn the feed on again."
+)
+
+
+def app_run(env) -> bool:
+    return str(env.get("LETTERBOXD_APP") or "").strip() == "true"
+
+
+def write_app_note(env, text: str) -> None:
+    """A Mini App STATS or ZIP note. The publish step copies it onto the run."""
+    root = str(env.get("RUNNER_TEMP") or "").strip()
+    note = str(text or "").strip()
+    if not root or not note or not app_run(env):
+        return
+    Path(root, "letterboxd-app-note").write_text(note, encoding="utf-8")
+
+
 def event_source(env) -> str:
     """Workflow input `source`, or "" when this process was not started by that job."""
     path = env.get("GITHUB_EVENT_PATH") or ""
@@ -970,6 +1027,13 @@ def rebuild(env, owner: str, zip_path, db=None) -> tuple[str, list[str]]:
     except DbError as err:
         return f"failed (database: {err.reason})", [f"{LIBRARY_HEADER}\n{library_note(err.reason)}"]
     if saved is None:
+        fallback = str(env.get("APP_ZIP") or "").strip()
+        if app_run(env) and fallback and Path(fallback).is_file():
+            Path(zip_path).write_bytes(Path(fallback).read_bytes())
+            root = str(env.get("RUNNER_TEMP") or "").strip()
+            if not root or not Path(root, "letterboxd-app-note").is_file():
+                write_app_note(env, APP_NOTE_NO_FEED)
+            return "zip fallback", []
         return "failed (nothing saved)", [
             f"{LIBRARY_HEADER}\nNothing is saved for this chat yet, so there is nothing to chart.\n\n"
             f"First {SEND_ZIP}: Letterboxd → Settings → Import &amp; Export → Export Your Data. "
@@ -982,7 +1046,21 @@ def rebuild(env, owner: str, zip_path, db=None) -> tuple[str, list[str]]:
     if test:
         saved, read = apply_unsaved(env, saved)
     write_chart_zip(merged_library(saved.library, saved.sync, saved.exported_at), zip_path)
+    if app_run(env):
+        write_app_note(env, app_library_note(saved, read))
     return "rebuilt", [freshness(saved, read, since_export=test, added=0 if test else added_since_check(env))]
+
+
+def app_library_note(saved, was_read: bool) -> str:
+    """Plain Mini App copy for a STATS rebuild. Empty when the feed was read and nothing is missing."""
+    lines = []
+    if saved.stopped:
+        lines.append(APP_NOTE_STOPPED)
+    elif not was_read:
+        lines.append(APP_NOTE_UNREAD)
+    if saved.sync.gap_until:
+        lines.append(APP_NOTE_GAP)
+    return " ".join(lines)
 
 
 def keep_previous(env, owner: str, zip_path, db=None) -> tuple[str, list[str]]:
@@ -1019,6 +1097,36 @@ def keep_previous(env, owner: str, zip_path, db=None) -> tuple[str, list[str]]:
     return "previous library kept", []
 
 
+def remember_export(db, owner: str, snapshot: Snapshot, env, now: datetime | None = None) -> tuple[str, list[str]]:
+    """Save a Mini App ZIP as this Telegram account's library. No comparison and no chat copy."""
+    now = now or datetime.now(timezone.utc)
+    source = event_source(env)
+    for _ in range(3):
+        exports = _saved_exports(db, owner)
+        head = exports[-1] if exports else None
+        if source in ("library", "test") and head:
+            return "kept", []
+        if head and head["account"] != snapshot.account:
+            forget(db, owner)
+            exports, head = [], None
+        if head:
+            if head["zip_sha256"] == snapshot.zip_sha256:
+                return "repeated", []
+            seen = any(e["zip_sha256"] == snapshot.zip_sha256 for e in exports)
+            if seen or _is_older(snapshot.exported_at, head["exported_at"]):
+                return "older", []
+        old = _state_after(exports, _load_changes(db, owner)) if head else {kind: {} for kind in KINDS}
+        lost = [FILES[kind] for kind in snapshot.missing if old[kind]]
+        if lost:
+            write_app_note(env, APP_NOTE_NO_FEED)
+            return "not saved", []
+        rows = _change_rows(old, snapshot.state)
+        if not _save(db, owner, snapshot, rows, len(exports) + 1, now, []):
+            continue
+        return "saved", []
+    raise DbError("conflict")
+
+
 def run(action: str, env, zip_path: str | None = None, db=None) -> tuple[str, list[str]]:
     """(public status word, private messages). Expected failures become a short note."""
     owner = str(env.get("CHAT_ID") or "").strip()
@@ -1038,7 +1146,19 @@ def run(action: str, env, zip_path: str | None = None, db=None) -> tuple[str, li
                 if had
                 else "There is no saved library history for this chat."
             ]
-        if owner not in owner_ids(env.get("LETTERBOXD_OWNER_IDS")):
+        listed = owner in owner_ids(env.get("LETTERBOXD_OWNER_IDS"))
+        if action == "remember":
+            if not app_run(env) or not is_owner_id(owner) or listed:
+                return "skipped", []
+            try:
+                snapshot = read_snapshot(zip_path)
+            except HistoryNote as note:
+                write_app_note(env, APP_NOTE_NO_LOGIN if "username" in str(note) else APP_NOTE_NO_FEED)
+                return "no account", []
+            return remember_export(db or D1.from_env(env), owner, snapshot, env)
+        if action == "rebuild" and app_run(env) and event_source(env) in ("library", "test") and is_owner_id(owner):
+            return rebuild(env, owner, zip_path, db)
+        if not listed:
             return "skipped", []
         if action == "rebuild":
             return rebuild(env, owner, zip_path, db)
@@ -1051,6 +1171,9 @@ def run(action: str, env, zip_path: str | None = None, db=None) -> tuple[str, li
     except NotConfigured as err:
         return f"failed ({err.args[0]} is missing)", [f"{HEADER}\n{err}"]
     except HistoryNote as note:
+        if action == "remember":
+            write_app_note(env, APP_NOTE_NO_LOGIN if "username" in str(note) else APP_NOTE_NO_FEED)
+            return "no account", []
         return "not compared", [f"{HEADER}\n{note}"]
     except DbError as err:
         if action == "migrate":

@@ -52,9 +52,11 @@ export async function main(action, env = process.env) {
     if (owner) appendFileSync(env.GITHUB_OUTPUT, "owner=true\n");
     return true;
   }
+  const appRun = String(env.LETTERBOXD_APP || "").trim() === "true";
   if (["previous", "compare"].includes(action) && !owner) return true;
-  if (action === "rebuild" && !owner) return false;
-  if (!["previous", "compare", "rebuild", "forget", "migrate"].includes(action)) throw new Error("action");
+  if (action === "remember" && (!appRun || owner)) return true;
+  if (action === "rebuild" && !owner && !appRun) return false;
+  if (!["previous", "compare", "rebuild", "remember", "forget", "migrate"].includes(action)) throw new Error("action");
 
   const token = env.LEBXDBOT_TOKEN;
   const dir = mkdtempSync(join(tmpdir(), "library-history-"));
@@ -65,7 +67,7 @@ export async function main(action, env = process.env) {
   let result = { ok: false, messages: null };
   try {
     let zipPath = "";
-    if (action === "compare") {
+    if (action === "compare" || action === "remember") {
       const appZip = String(env.APP_ZIP || "").trim();
       zipPath = appZip && existsSync(appZip) ? appZip : await downloadTelegramFile(token, fileId, join(dir, "export.zip"));
     }
@@ -89,7 +91,6 @@ export async function main(action, env = process.env) {
   let sent = true;
   const messages = result.messages || { compare: [FAILED], rebuild: [REBUILD_FAILED] }[action] || [];
   // An app run keeps its result in the Mini App. The chart step still builds the pictures.
-  const appRun = String(env.LETTERBOXD_APP || "").trim() === "true";
   for (const html of chatId && !appRun ? messages : []) {
     try {
       sent = (await sendTelegramHtml(token, chatId, html, "library history")) && sent;

@@ -938,8 +938,49 @@ test("a later non-owner STATS run charts the ZIP that replaced the previous one"
   const laterStarted = await later.json();
   assert.equal(laterStarted.status, "building");
   const laterDispatch = dispatches.find((call) => call.url.includes("/dispatches"));
-  assert.equal(laterDispatch.body.inputs.source, undefined);
+  assert.equal(laterDispatch.body.inputs.source, "library");
   assert.deepEqual([...env.BOT_KV.store.get("lebxd:zip:424242")], [...replacement]);
+});
+
+test("a non-owner STATS run uses the saved library path, and a ZIP upload stays a ZIP run", async () => {
+  const env = envWith();
+  const initData = signInitData(inventedFields());
+  const dispatches = [];
+  const deps = {
+    now: () => new Date(NOW_MS),
+    fetch: async (url, init) => {
+      dispatches.push({ url: String(url), body: init && init.body ? JSON.parse(init.body) : null });
+      if (String(url).includes("/dispatches")) return new Response(null, { status: 204 });
+      return Response.json({ workflow_runs: [] });
+    },
+  };
+  const uploaded = await handle(
+    new Request("https://t2t-box.example/lebxd/app/zip", {
+      method: "POST",
+      headers: { "X-Telegram-Init-Data": initData },
+      body: zipBytes(),
+    }),
+    env,
+    deps,
+  );
+  const started = await uploaded.json();
+  assert.equal(dispatches.find((call) => call.url.includes("/dispatches")).body.inputs.source, undefined);
+  await env.BOT_KV.put(
+    `lebxd:run:${started.jobId}`,
+    JSON.stringify({ userId: "424242", delivery: "app", source: "zip", status: "done", files: [] }),
+  );
+  dispatches.length = 0;
+  const stats = await handle(
+    new Request("https://t2t-box.example/lebxd/app/start", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ initData }),
+    }),
+    env,
+    { ...deps, now: () => new Date(NOW_MS + 1000) },
+  );
+  assert.equal((await stats.json()).status, "building");
+  assert.equal(dispatches.find((call) => call.url.includes("/dispatches")).body.inputs.source, "library");
 });
 
 test("uploading a ZIP while a run is building starts a new ZIP generation", async () => {

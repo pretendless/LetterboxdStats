@@ -1,5 +1,5 @@
 # @lebxdbot /start → Letterboxd ZIP from Telegram file_id → Python charts → send PNGs.
-# source=library: an owner's saved library from D1 instead of a Telegram ZIP.
+# source=library: a saved library from D1 instead of a Telegram ZIP.
 # source=test: the same library, animated from the last full export.
 # Secrets: LEBXDBOT_TOKEN, TMDB_BEARER_TOKEN (Read Access Token). Do not print tokens.
 # Do not use TG2TMBOT_TOKEN here.
@@ -22,7 +22,7 @@ on:
         default: ""
         type: string
       source:
-        description: zip = the file above; library = the library saved from the owner's last export; test = that library compared with the last export
+        description: zip = the file above; library = the saved library for this Telegram id; test = that library compared with the last export
         required: false
         default: zip
         type: choice
@@ -133,7 +133,7 @@ jobs:
           python-version: "3.12"
       - name: Install Python deps
         run: pip install -r scripts/requirements-letterboxd.txt
-      # Owners only, up to "Rebuild the saved library".
+      # Owner history, Mini App library save, and RSS, up to "Rebuild the saved library".
       # CLOUDFLARE_API_TOKEN can also deploy the worker, so only some of the next
       # steps get it: never the one that reads the feed, never the chart step, which reads
       # ZIPs from any user.
@@ -178,6 +178,21 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: node scripts/letterboxd_app_store.mjs restore
+      # Mini App ZIP, and STATS when this Telegram id has no saved library yet.
+      # Owners save through the comparison step. Charts still run if this save fails.
+      - name: Save the app library
+        id: remember
+        if: steps.appzip.outputs.app == 'true' && steps.appzip.outputs.zip != '' && steps.owner.outputs.owner != 'true'
+        continue-on-error: true
+        timeout-minutes: 5
+        env:
+          LETTERBOXD_OWNER_IDS: ${{ secrets.LETTERBOXD_OWNER_IDS }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          LETTERBOXD_D1_DATABASE_ID: af478048-65b8-4778-99dd-956a21da532c
+          APP_ZIP: ${{ steps.appzip.outputs.zip }}
+          LETTERBOXD_APP: ${{ steps.appzip.outputs.app }}
+        run: node scripts/letterboxd_history.mjs remember
       - name: Compare the export with the previous one
         id: compare
         if: steps.owner.outputs.owner == 'true' && inputs.source != 'library' && inputs.source != 'test'
@@ -195,16 +210,17 @@ jobs:
           APP_ZIP: ${{ steps.appzip.outputs.zip }}
           LETTERBOXD_APP: ${{ steps.appzip.outputs.app }}
         run: node scripts/letterboxd_history.mjs compare
-      # /charts and /test: check the owner's RSS feed first. Three steps, because CLOUDFLARE_API_TOKEN can also
-      # deploy the worker: the step that reads data from outside gets no secret.
+      # /charts, /test, and Mini App STATS: check this account's RSS feed first. Three steps, because
+      # CLOUDFLARE_API_TOKEN can also deploy the worker: the step that reads data from outside gets no secret.
       # Whatever happens there, the charts use what is saved.
       - name: Find the feed to read
         id: targets
-        if: steps.owner.outputs.owner == 'true' && (inputs.source == 'library' || inputs.source == 'test')
+        if: (steps.owner.outputs.owner == 'true' || steps.appzip.outputs.app == 'true') && (inputs.source == 'library' || inputs.source == 'test')
         continue-on-error: true
         timeout-minutes: 3
         env:
           LETTERBOXD_OWNER_IDS: ${{ secrets.LETTERBOXD_OWNER_IDS }}
+          LETTERBOXD_APP: ${{ steps.appzip.outputs.app }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           LETTERBOXD_D1_DATABASE_ID: af478048-65b8-4778-99dd-956a21da532c
@@ -221,6 +237,7 @@ jobs:
         timeout-minutes: 3
         env:
           LETTERBOXD_OWNER_IDS: ${{ secrets.LETTERBOXD_OWNER_IDS }}
+          LETTERBOXD_APP: ${{ steps.appzip.outputs.app }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           LETTERBOXD_D1_DATABASE_ID: af478048-65b8-4778-99dd-956a21da532c
@@ -229,7 +246,7 @@ jobs:
       # failure ends the job. Never upload it as an artifact.
       - name: Rebuild the saved library
         id: library
-        if: steps.owner.outputs.owner == 'true' && (inputs.source == 'library' || inputs.source == 'test')
+        if: (steps.owner.outputs.owner == 'true' || steps.appzip.outputs.app == 'true') && (inputs.source == 'library' || inputs.source == 'test')
         timeout-minutes: 5
         env:
           LEBXDBOT_TOKEN: ${{ secrets.LEBXDBOT_TOKEN }}
@@ -238,6 +255,7 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           LETTERBOXD_D1_DATABASE_ID: af478048-65b8-4778-99dd-956a21da532c
           LETTERBOXD_APP: ${{ steps.appzip.outputs.app }}
+          APP_ZIP: ${{ steps.appzip.outputs.zip }}
         run: node scripts/letterboxd_history.mjs rebuild
       # Only when the chart step has an earlier library to compare with. Without ffmpeg that step
       # sends pictures.
