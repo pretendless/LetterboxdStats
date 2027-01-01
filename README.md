@@ -1,16 +1,28 @@
 # LetterboxdStats
 
-[@lebxdbot](https://t.me/lebxdbot) turns a Letterboxd export ZIP into a dark-theme chart report in the chat. `/start` begins. `/stop` cancels.
+[@lebxdbot](https://t.me/lebxdbot) turns a Letterboxd export ZIP into dark-theme charts. The main way to see them is the Telegram Mini App: open it from the bot, upload the ZIP, and the charts appear in the app. Reopen the app later and the last result is still there. **STATS** can add new diary rows from that account’s public RSS feed.
 
-Webhook: `POST https://t2t-box.prtndz.workers.dev/lebxd` on the Cloudflare worker `t2t-box`.
+The same bot still accepts the ZIP in the chat and posts the charts there.
 
-## What it produces
+## Mini App
 
-You send the ZIP from Letterboxd → Settings → Import & Export → Export Your Data. The bot asks a few questions, then posts a short summary and a series of PNG charts in the same chat. The images below come from synthetic data, not a real export.
+In a private chat, `/start` shows **Open app**. That button opens `https://t2t-box.prtndz.workers.dev/app`. The page has to be opened from Telegram. A group chat keeps the ZIP prompt and has no Mini App button.
 
-![Bot message asking for the watch period, with year and preset buttons](docs/images/wizard-period-step.png)
+The start screen asks for the export: Letterboxd → Settings → Import & Export → Export Your Data. **Choose ZIP** uploads it (up to 24 MB) and starts a chart run. A progress bar follows the job. When the run finishes, the charts fill the page. **STATS** starts another run from the saved library. Both **STATS** and a new ZIP ask before they replace the charts on screen.
 
-*The wizard asks one question at a time. Tap a button or type a reply.*
+The gear opens **Settings**. The same fields as the chat wizard are saved for that Telegram account: Tops, Scale, Threshold, Rewatches in averages, Likes, Reviews, Top review, Exclude, Search, Pace, Period, and No diary date when a date range is set. Owners also see **NoRSS**. The next **STATS** or ZIP run uses those settings.
+
+Opening the app again restores a run that is still building, or the last completed charts. Each Telegram account keeps its own ZIP, library, settings, and last result. Charts of a Mini App run stay in the app.
+
+A ZIP upload charts that export. Later **STATS** reads the saved library and, when the ZIP has a Letterboxd username, that account’s public RSS feed. The app shows a note when the feed was not read, when newer entries may be missing, or when the feed is off. A new ZIP turns the feed back on. There is no schedule: the feed is read when **STATS** runs.
+
+Owners get the same short animations as in the chat when a chart changed. The app plays them muted and looping. A chart that did not change stays a still picture. If an animation could not be made or stored, the still chart is shown, with a note.
+
+Search keywords are stored with the other settings. A chat run then sends the numbered film lists.
+
+## What the charts look like
+
+The images below come from synthetic data, not a real export. The same charts appear in the Mini App and in the chat.
 
 ![Bar chart of film watches per year; tips show bold ♥ N / ≡ M counts, Most reviewed years panel, then count and a bold colored average](docs/images/watches-by-year.png)
 
@@ -64,11 +76,13 @@ You send the ZIP from Letterboxd → Settings → Import & Export → Export You
 
 *Films logged more than once, stacked by watch year. Titles append `♥` / `≡` when liked or reviewed. The tip is count + average (mean of every rated diary row for that film, rewatches included). The side panel keeps **Watch year**; **Most reviewed** (bold `≡` + count) lists library-wide films with more than one review row and is omitted when none qualify. There is no Most liked list on this chart.*
 
-## Commands
+## Telegram chat
+
+`/start` asks for the Letterboxd export ZIP. In a private chat it also offers **Open app**. After the ZIP, the bot asks a few questions in one message, then posts a short summary and the PNG charts in the same chat. `/stop` clears the questions and stops a chart run that is already going.
 
 | Command | What it does |
 | --- | --- |
-| `/start` | Asks for the Letterboxd export ZIP, then builds the charts. Default uses the usual set. Customize sets the top size (1–100), Scale (5 / 10 / 100, default 5), the rating-count threshold for average-rating tops, whether rewatches count in averages, whether to show likes (♥) and reviews (≡), optional Top review (default on), optional exclusions from watch-count tops (USA, English, Drama, Comedy, custom exclude keywords), optional search keywords (film lists after charts), Pace (months on the viewing pace chart: 1 / 6 / 12 / 24 / all, default 12), the watch period, and films with no diary date. Paste settings reuses a previous `Tops: Scale: … Period:` summary from an earlier run. Wizard steps edit one bot message in place. |
+| `/start` | Asks for the ZIP. Default uses the usual settings. Customize walks the same fields as Mini App Settings. Paste settings reuses a previous `Tops: Scale: … Period:` summary. |
 | `/start letterboxd` | The same wizard. This is what `https://t.me/lebxdbot?start=letterboxd` opens. |
 | `/stop` | Clears the wizard. If a chart run is already in GitHub Actions, it stops that run. |
 
@@ -76,9 +90,15 @@ The bot's owners also have `/charts`, `/test` and `/forget`, see [Export compari
 
 Dates are month before year. `2021-06.2022` means 2021-01-01 through 2022-06-30. A year is that whole year. A month is `06-2012` or `June 2012`. A day is `15-06-2012` or `15.06.2012`.
 
-## Customize averages and which rows appear
+![Bot message asking for the watch period, with year and preset buttons](docs/images/wizard-period-step.png)
 
-After the ZIP, the mode step offers **Default**, **Customize**, and **Paste settings**. Paste settings asks for a previous settings paragraph (the line that starts with `Tops:` and ends with `Period:`; when the period is a date range it may also include `No diary date:`). Extra text around that paragraph is fine. A bad paste stays on that step and asks again. The bot’s own summary is compact (`Tops: Scale: Threshold: Rewatches: Likes: … Exclude: Search: Pace: Period:`), shown as a monospace copyable block in Telegram, puts count-top filters and keywords under `Exclude:` (e.g. `Exclude: USA, Drama, "Wood".` when those are filtered out; `Exclude: none.` when nothing is), uses short `Search:` for film-list keywords, and ends with an italic note (outside the code block) that you can paste the summary into Paste settings later. Paste accepts `Rewatches:` and older `Rewatches in averages:`. Older summaries with separate `USA: yes/no` fields still parse.
+*The wizard asks one question at a time. Tap a button or type a reply.*
+
+## Settings
+
+Mini App **Settings** and the chat **Customize** path use the same fields. Defaults: Tops 20, Scale 5, Threshold 4, rewatches out of averages, likes and reviews on, Top review on, no exclusions, no search keywords, Pace 12, the full watch period.
+
+After the ZIP in the chat, the mode step offers **Default**, **Customize**, and **Paste settings**. Paste settings asks for a previous settings paragraph (the line that starts with `Tops:` and ends with `Period:`; when the period is a date range it may also include `No diary date:`). Extra text around that paragraph is fine. A bad paste stays on that step and asks again. The bot’s own summary is compact (`Tops: Scale: Threshold: Rewatches: Likes: … Exclude: Search: Pace: Period:`), shown as a monospace copyable block in Telegram, puts count-top filters and keywords under `Exclude:` (e.g. `Exclude: USA, Drama, "Wood".` when those are filtered out; `Exclude: none.` when nothing is), uses short `Search:` for film-list keywords, and ends with an italic note (outside the code block) that you can paste the summary into Paste settings later. Paste accepts `Rewatches:` and older `Rewatches in averages:`. Older summaries with separate `USA: yes/no` fields still parse.
 
 On **Customize**, after top size comes **Scale** (5 / 10 / 100, default **5**): tip and axis numbers use `value × (scale/5)` on full-precision 0.5–5 means, then round (scale ≥ 100 → integer; > 10 → 1dp; < 5 → 3dp; else 2dp). Colors, ranking, and thresholds stay on the internal scale. Top review ★/½ stay 5-point. Settings summary: `Scale: 5|10|100.` right after `Tops:` (no `10-point ratings:` line). Paste accepts `Scale:`; older `10-point ratings: yes/no` maps yes→10, no→5; when both appear, Scale wins. Invalid Scale stays on the paste step with an error.
 
@@ -114,7 +134,7 @@ Built-in toggles (only on the **Yes** branch):
 
 These exclusions apply only to **count / watches** tops (genres, countries, directors, actors, languages, studios, release years by watches, rewatches, and the stacked genre charts). **Average-rating** tops (higher / lower) stay unchanged.
 
-**Search keywords** are a separate optional step after exclusions (or after answering No to remove rows). They do not hide chart rows. If you add any, then **after every chart PNG** the bot sends a text list per search keyword: every catalog film (same period / undated rules as the charts) where that keyword is a case-insensitive substring of film metadata — genre, director, top-5 billed actor, studio, country, language, or **release year**. The list is split into sections headed by match site (that fixed order); under each header films are numbered `1.`, `2.`, … and a film that matches several fields appears under each. Line shape: `1. Name (Year): 5, —, 3.5` (colon before ratings; `—` only for empty watch slots); a `♥` (U+2665) after the year marks films liked in `likes/films.csv`, and a `≡` (U+2261) marks films with a row in top-level `reviews.csv`. Diary watches are oldest→newest by Watched Date; a diary row without Rating falls back to `ratings.csv` for that title, else `—`. A film with no diary rows (watched-only / ratings-only) gets one slot: `ratings.csv` or `—`. Empty sections are omitted. Skip or add none → no lists. Cap is the same as exclude keywords (20 words, 40 characters each).
+**Search keywords** are a separate optional step after exclusions (or after answering No to remove rows). They do not hide chart rows. If you add any, then **after every chart PNG** a chat run sends a text list per search keyword: every catalog film (same period / undated rules as the charts) where that keyword is a case-insensitive substring of film metadata — genre, director, top-5 billed actor, studio, country, language, or **release year**. The list is split into sections headed by match site (that fixed order); under each header films are numbered `1.`, `2.`, … and a film that matches several fields appears under each. Line shape: `1. Name (Year): 5, —, 3.5` (colon before ratings; `—` only for empty watch slots); a `♥` (U+2665) after the year marks films liked in `likes/films.csv`, and a `≡` (U+2261) marks films with a row in top-level `reviews.csv`. Diary watches are oldest→newest by Watched Date; a diary row without Rating falls back to `ratings.csv` for that title, else `—`. A film with no diary rows (watched-only / ratings-only) gets one slot: `ratings.csv` or `—`. Empty sections are omitted. Skip or add none → no lists. Cap is the same as exclude keywords (20 words, 40 characters each). Mini App Settings can store the same keywords; the numbered lists are a chat message.
 
 Bar and column charts label each bar with the **count** and the **average rating** (a dash when the average is below the threshold or missing). Exceptions: the Letterboxd rating distribution in extra stats shows each bucket’s **percent of all ratings on that chart** (bold, two decimal places) plus the absolute count in parentheses (`NN.NN% (count)`; the rating is already the x-axis); Viewing pace shows only the like and review counts of that step, and its versions in stacked columns show only the count. Scatter/dot **Average rating by …** charts put the mean above the marker and the rated-film count in parentheses below it. **Most often in the diary** keeps diary-row counts, and its average tip is always the mean over all rated diary watches of that film (including rewatches), independent of the customize toggle.
 
@@ -146,7 +166,7 @@ The shorter the time shown, the finer the step:
 
 ## Charts
 
-The report is a set of PNG charts in the chat: calendar (watches, pace, weekdays), extra stats, and TMDB tops for genres, countries of origin, directors, actors, original language, and studios. On a bar chart the tip shows the count and a bold colored average (or a dash); on a rating bar the tip also keeps the rated-film count in parentheses. On an Average rating by … scatter chart the mean sits above the marker and `(n)` below it. The Letterboxd rating distribution tip is bold `NN.NN%` plus `(count)` for that bucket’s share of all ratings on that chart (not the star rating). A name stays inside its bar and is shortened with an ellipsis only when it does not fit. A bar too short for 15 characters shows the first 15 characters and an ellipsis, running past the end of the bar.
+The report is a set of PNG charts: calendar (watches, pace, weekdays), extra stats, and TMDB tops for genres, countries of origin, directors, actors, original language, and studios. A Mini App run shows them in the app. A chat run posts them in the chat. On a bar chart the tip shows the count and a bold colored average (or a dash); on a rating bar the tip also keeps the rated-film count in parentheses. On an Average rating by … scatter chart the mean sits above the marker and `(n)` below it. The Letterboxd rating distribution tip is bold `NN.NN%` plus `(count)` for that bucket’s share of all ratings on that chart (not the star rating). A name stays inside its bar and is shortened with an ellipsis only when it does not fit. A bar too short for 15 characters shows the first 15 characters and an ellipsis, running past the end of the bar.
 
 Every chart uses one palette. The anchors are the three logo circles, measured from the non-overlapping interior of each circle: blue `#3FB7EB` at 0.15, green `#03E53E` at 0.35, and orange `#FC7A02` at 0.8. The blend is a straight line in OKLab between five knots: deep purple `#5922BF` at 0, those three logo colors, and deep burgundy `#890E3A` at 1. The uneven spacing keeps the scale from looking uniform. A rating uses the whole range in reverse: 5 maps to 0 (deep purple) and 0.5 maps to 1 (deep burgundy). An ordered series (watch years, ranked genres), earliest or lowest first, is logo green for one value, logo blue and orange for two, and the three logo colors for three. Four or more values use the even bin midpoints `(i + 0.5) / N`, across the whole palette, with no bend toward the logo colors. Four values are 0.125, 0.375, 0.625, and 0.875. Seven values are 0.5/7, 1.5/7, 2.5/7, 3.5/7, 4.5/7, 5.5/7, and 6.5/7. On watch-year stacks, **No date** (undated catalog rows) uses the Letterboxd logo-background charcoal gradient (`#2C3440` → `#14181C`) — not a position on that purple→burgundy year scale and not solid white. Vertical columns keep the logo top→bottom axis; horizontal bars rotate it 90° to left→right. Legend swatches use the logo-native vertical gradient with a thin border on the dark chart surface. In-plot panels (Top review, Most reviewed years, genre legends) fill with the same logo-background charcoal gradient as **No date** (`#2C3440` → `#14181C`, top→bottom).
 
@@ -154,28 +174,28 @@ Example title: Studios — lower rating (at least 4 rated films).
 
 ## Export comparison (owners only)
 
-For the Telegram ids in `LETTERBOXD_OWNER_IDS`, the bot also remembers the library. The first export is saved as the baseline. Each later export gets a message with what changed since the previous one: new watches and rewatches, changed ratings, new and removed likes, new and edited reviews, removed entries, total films, and the average rating. It always covers the whole library, whatever period or filters the charts use. Lists show 20 rows each.
+For the Telegram ids in `LETTERBOXD_OWNER_IDS`, the bot also remembers the library. The first export is saved as the baseline. Each later ZIP sent in the chat gets a message with what changed since the previous one: new watches and rewatches, changed ratings, new and removed likes, new and edited reviews, removed entries, total films, and the average rating. It always covers the whole library, whatever period or filters the charts use. Lists show 20 rows each. A Mini App run keeps its result in the app.
 
 - An older ZIP, or one from another Letterboxd account, is not saved. Sending the same ZIP again repeats its comparison.
 - Stored per owner: diary, watched films, ratings, likes, and reviews with their text. The watchlist, lists, comments, and profile details other than the username are not stored.
 - `/forget` deletes the saved history and the RSS entries after a confirmation.
 
-`/charts` builds the charts from this saved library, without a new ZIP. It asks the same questions as after a ZIP. If nothing is saved yet, it asks for a full export ZIP. The text comparison comes only with a ZIP, and it compares that ZIP with the previous full export. RSS entries are not in a ZIP run: they appear when you use `/charts` or the Mini App STATS button.
+`/charts` builds the charts from this saved library, without a new ZIP. It asks the same questions as after a ZIP. If nothing is saved yet, it asks for a full export ZIP. The text comparison comes only with a ZIP sent in the chat, and it compares that ZIP with the previous full export. RSS entries are not in a ZIP run: they appear when you use `/charts` or the Mini App **STATS** button.
 
 `/test` is the same charts and the same animations, for owners only. It compares the current saved library (the last ZIP plus RSS entries since then) with that ZIP, so the change is everything since the export, not only since the last `/charts`. It does not replace the library that the next `/charts` animates from. If nothing changed since the ZIP, the charts come as pictures.
 
-Owners also have **NoRSS** in Settings and in Customize. It is off by default. When it is on, the Mini App STATS button and `/charts` use the same path as `/test`. The copyable summary may include `NoRSS: yes.` or leave that line out. Paste accepts both; a missing line means off.
+Owners also have **NoRSS** in Settings and in Customize. It is off by default. When it is on, the Mini App **STATS** button and `/charts` use the same path as `/test`. The copyable summary may include `NoRSS: yes.` or leave that line out. Paste accepts both; a missing line means off.
 
-When something changed since the owner's last `/charts` or full ZIP, the charts it changed come as short animations without sound, from the earlier chart to the new one. A ZIP upload animates from the previous full export to the new one. `/charts` animates from the library the last `/charts` or ZIP left, including RSS entries stored since then. The caption says what happened, for example `Since 20 December 2026: 3 changed, 1 new, 1 left`. Charts that did not change come as pictures. Each changed chart is sent only as its animation. The new charts are drawn with the settings of this run. A Mini App run reuses the last result's pictures as the earlier chart when they match that library and those settings, and draws the earlier library again when they do not. A chat run draws both. An animation that could not be made in time, or that Telegram refused, is a picture as well. There are no animations for the first export, for a ZIP older than the saved baseline, or when nothing changed. To turn them off, set `LETTERBOXD_ANIMATIONS` to `"off"` in `.github/workflows/letterboxd.yml`.
+When something changed since the owner's last `/charts` or full ZIP, the charts it changed come as short animations without sound, from the earlier chart to the new one. A ZIP upload animates from the previous full export to the new one. `/charts` animates from the library the last `/charts` or ZIP left, including RSS entries stored since then. In the chat, the caption says what happened, for example `Since 20 December 2026: 3 changed, 1 new, 1 left`. Charts that did not change come as pictures. Each changed chart is sent only as its animation. The Mini App plays the same animations in the gallery. The new charts are drawn with the settings of this run. A Mini App run reuses the last result's pictures as the earlier chart when they match that library and those settings, and draws the earlier library again when they do not. A chat run draws both. An animation that could not be made in time, or that Telegram refused, is a picture as well. There are no animations for the first export, for a ZIP older than the saved baseline, or when nothing changed. To turn them off, set `LETTERBOXD_ANIMATIONS` to `"off"` in `.github/workflows/letterboxd.yml`.
 
-Between two exports the bot adds new diary entries from a public Letterboxd RSS feed. Owners get that on `/charts` or `/test`. Anyone who uploaded a ZIP in the Mini App gets it on STATS. The username comes from that account's last export. A ZIP upload still charts only that ZIP. Before the charts, the bot says when the last full export was made and when the feed was last read successfully. `/charts` then says how many entries arrived since the previous check. `/test` says how many arrived since the export. If the feed could not be read this time, it says so and uses what is saved. The Mini App shows the same kind of note on STATS.
+Between two exports the bot adds new diary entries from a public Letterboxd RSS feed. Owners get that on `/charts` or `/test`. Anyone who uploaded a ZIP in the Mini App gets it on **STATS**. The username comes from that account's last export. A ZIP upload still charts only that ZIP. Before the charts, a chat run says when the last full export was made and when the feed was last read successfully. `/charts` then says how many entries arrived since the previous check. `/test` says how many arrived since the export. If the feed could not be read this time, it says so and uses what is saved. The Mini App shows the same kind of note on **STATS**.
 
 - The feed shows only about 10 of the newest entries. After more than that between two checks, some may be missing. The bot says so until it gets a new ZIP.
 - Only an export brings films marked watched without a diary entry, ratings and likes without one, removed likes, tags, and changes to older entries. A new export wins over everything the feed showed before it.
-- If Letterboxd refuses the request or has no feed for that username, the bot stops reading it and says so before the charts. The next new export turns it on again. After a change of username, send `/forget yes` first.
+- If Letterboxd refuses the request or has no feed for that username, the bot stops reading it and says so before the charts. The next new export turns it on again. After a change of username, an owner sends `/forget yes` first. A Mini App upload of a different Letterboxd account replaces that Telegram account's saved library.
 - If Letterboxd answers “too many requests” and names a time, the bot does not ask again before it.
 
-Chat ZIP runs for anyone who is not an owner still store nothing. A Mini App upload stores that Telegram account's library so later STATS can add RSS diary rows. Each Telegram account keeps its own library. An unset `LETTERBOXD_OWNER_IDS` turns owner `/charts` off. The [film cache](#film-cache) is shared by all runs and holds only film details from TMDB.
+Chat ZIP runs for anyone who is not an owner still store nothing. A Mini App upload stores that Telegram account's library so later **STATS** can add RSS diary rows. Each Telegram account keeps its own library. An unset `LETTERBOXD_OWNER_IDS` turns owner `/charts` off. The [film cache](#film-cache) is shared by all runs and holds only film details from TMDB.
 
 ## Film cache
 
@@ -188,7 +208,7 @@ The bot keeps what TMDB answered about a film in Cloudflare D1, so later chart r
 
 ## Bot profile
 
-An empty chat shows the description below, with Telegram's own Start button under it. That button is part of the Telegram app. A tap sends `/start`, which opens the wizard.
+An empty chat shows the description below, with Telegram's own Start button under it. That button is part of the Telegram app. A tap sends `/start`, which opens the wizard and, in a private chat, **Open app**.
 
 **Setup bot** writes the description, the short description, and the `/start` and `/stop` menu. The display name stays whatever BotFather already has. Run **Setup bot** once after this is on `main`. It does not publish the worker and it does not register the webhook.
 
@@ -219,22 +239,24 @@ The bot used to open a remote browser for signing in to Letterboxd (`/login`) an
 
 ## Configuration
 
+Webhook: `POST https://t2t-box.prtndz.workers.dev/lebxd` on the Cloudflare worker `t2t-box`. The Mini App is served from the same worker at `/app`.
+
 GitHub Actions secrets on this repository:
 
 | Secret | Used by |
 | --- | --- |
-| `LEBXDBOT_TOKEN` | Chart workflow `letterboxd.yml` (download the ZIP and send the PNGs) |
+| `LEBXDBOT_TOKEN` | Chart workflow `letterboxd.yml` (download a chat ZIP and send chat charts) |
 | `WEBHOOK_SECRET` | **Set webhook** |
 | `TMDB_BEARER_TOKEN` | Chart workflow (TMDB Read Access Token, not an API key) |
-| `CLOUDFLARE_API_TOKEN` | **Deploy worker**, **Library history**, and the owners' and film cache steps of the chart workflow. Needs Account → D1 → Edit besides the deploy permissions |
-| `CLOUDFLARE_ACCOUNT_ID` | **Deploy worker**, **Library history**, and the owners' and film cache steps of the chart workflow |
+| `CLOUDFLARE_API_TOKEN` | **Deploy worker**, **Library history**, Mini App ZIP and chart files, and the owners' and film cache steps of the chart workflow. Needs Account → D1 → Edit besides the deploy permissions |
+| `CLOUDFLARE_ACCOUNT_ID` | **Deploy worker**, **Library history**, Mini App ZIP and chart files, and the owners' and film cache steps of the chart workflow |
 | `LETTERBOXD_OWNER_IDS` | Chart workflow: Telegram ids that get the export comparison, `/charts` and `/test`, comma-separated. A secret, not a variable |
 
 Cloudflare worker `t2t-box` secrets used by this bot:
 
 | Secret | Role |
 | --- | --- |
-| `LEBXDBOT_TOKEN` | Telegram bot token |
+| `LEBXDBOT_TOKEN` | Telegram bot token, and Mini App session checks |
 | `WEBHOOK_SECRET` | Check on `POST /lebxd` |
 | `GHLEBXD_DISPATCH_TOKEN` | Starts and cancels `letterboxd.yml`, starts `library-history.yml` |
 | `LETTERBOXD_OWNER_IDS` | Same ids as in Actions. Enables `/charts`, `/test`, `/forget` and `/logout`. Empty means nobody |
@@ -306,7 +328,7 @@ python3 scripts/test_letterboxd_film_cache.py
 
 Manual workflows, after merge to `main`:
 
-1. **Deploy worker** — publishes worker `t2t-box`. Needs `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`.
+1. **Deploy worker** — publishes worker `t2t-box`, including the Mini App. Needs `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`.
 2. **Set webhook** — points @lebxdbot at `https://t2t-box.prtndz.workers.dev/lebxd`.
 3. **Setup bot** — English BotFather profile and command menu. Run this after merge. It does not register the webhook.
 4. **Letterboxd** — the chart job. The worker starts it.
@@ -314,7 +336,8 @@ Manual workflows, after merge to `main`:
 
 Layout:
 
-- `worker/` — webhook and wizard, then `workflow_dispatch` of `letterboxd.yml`.
+- `worker/` — webhook, Mini App, and wizard, then `workflow_dispatch` of `letterboxd.yml`.
+- `worker/public/app/` — Mini App page.
 - `vm/letterboxd_genres.js` — wizard steps and date parsing.
 - `db/migrations/` — D1 tables for the export comparison, the RSS entries, and the film cache.
-- `scripts/` — calendar charts, TMDB charts, the export comparison, the RSS check, the film cache, and the animations. The job sends the charts with `LEBXDBOT_TOKEN`.
+- `scripts/` — calendar charts, TMDB charts, the export comparison, the RSS check, the film cache, the animations, and Mini App ZIP and chart files. A chat run sends the charts with `LEBXDBOT_TOKEN`. A Mini App run publishes them for the app.
