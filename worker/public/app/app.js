@@ -79,9 +79,38 @@
   }
 
   let shownProgress = null;
+  let creepTimer = 0;
+  let creepFrom = 0;
+  let creepTo = 0;
+  let creepStarted = 0;
+  let creepPaceMs = 176000;
+
+  function stopCreep() {
+    if (creepTimer) {
+      clearInterval(creepTimer);
+      creepTimer = 0;
+    }
+  }
+
+  function paintFill(percent) {
+    const shown = Math.max(0, Math.min(99, percent));
+    if (progressFill) progressFill.style.width = `${shown}%`;
+    if (progressTrack) progressTrack.setAttribute("aria-valuenow", String(Math.round(shown)));
+    if (shownProgress) shownProgress.percent = shown;
+  }
+
+  function creepTick() {
+    if (!shownProgress) return;
+    const elapsed = Date.now() - creepStarted;
+    const span = Math.max(0, creepTo - creepFrom);
+    const next = span <= 0 ? creepTo : creepFrom + span * Math.min(1, elapsed / Math.max(1, creepPaceMs * (span / 99)));
+    paintFill(Math.min(creepTo, Math.max(shownProgress.percent, next)));
+    if (next >= creepTo - 0.05) stopCreep();
+  }
 
   function hideProgress() {
     shownProgress = null;
+    stopCreep();
     if (!progressEl) return;
     progressEl.hidden = true;
     if (progressFill) progressFill.style.width = "0%";
@@ -90,21 +119,32 @@
   }
 
   function showProgress(progress) {
-    const incoming = Math.max(0, Math.min(99, Math.round(Number(progress && progress.percent) || 0)));
+    const floor = Math.max(0, Math.min(99, Number(progress && progress.percent) || 0));
+    const ceiling = Math.max(floor, Math.min(99, Number(progress && progress.ceiling) || floor));
+    const paceMs = Math.max(1000, Number(progress && progress.paceMs) || 176000);
     const label = String((progress && progress.label) || "Starting the chart run");
-    const held = shownProgress && incoming < shownProgress.percent ? shownProgress : { percent: incoming, label };
-    shownProgress = held;
+    const heldFloor = shownProgress ? Math.max(shownProgress.floor || 0, floor) : floor;
+    const heldCeiling = Math.max(heldFloor, shownProgress ? Math.max(shownProgress.ceiling || 0, ceiling) : ceiling);
+    const display = shownProgress ? Math.max(shownProgress.percent, heldFloor) : heldFloor;
+    shownProgress = { percent: display, floor: heldFloor, ceiling: heldCeiling, label };
     statusEl.hidden = true;
     statusEl.textContent = "";
     if (!progressEl) {
       statusEl.hidden = false;
-      statusEl.textContent = held.label;
+      statusEl.textContent = label;
       return;
     }
     progressEl.hidden = false;
-    if (progressFill) progressFill.style.width = `${held.percent}%`;
-    if (progressTrack) progressTrack.setAttribute("aria-valuenow", String(held.percent));
-    if (progressStep) progressStep.textContent = held.label;
+    paintFill(display);
+    if (progressStep) progressStep.textContent = label;
+    stopCreep();
+    if (display < heldCeiling - 0.05) {
+      creepFrom = display;
+      creepTo = heldCeiling;
+      creepStarted = Date.now();
+      creepPaceMs = paceMs;
+      creepTimer = setInterval(creepTick, 100);
+    }
   }
 
   function showStatus(text) {
@@ -157,14 +197,30 @@
     }
   }
 
-  async function postJson(path, body) {
-    const response = await fetch(path, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      cache: "no-store",
-      body: JSON.stringify(body),
-    });
-    return { response, payload: await readJson(response) };
+  async function postJson(path, body, signal) {
+    const controller = typeof AbortController === "function" ? new AbortController() : null;
+    const timeoutMs = 12000;
+    const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : 0;
+    const onAbort = () => {
+      if (controller) controller.abort();
+    };
+    if (signal && controller) {
+      if (signal.aborted) controller.abort();
+      else signal.addEventListener("abort", onAbort);
+    }
+    try {
+      const response = await fetch(path, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        cache: "no-store",
+        body: JSON.stringify(body),
+        signal: controller ? controller.signal : signal,
+      });
+      return { response, payload: await readJson(response) };
+    } finally {
+      if (timer) clearTimeout(timer);
+      if (signal) signal.removeEventListener("abort", onAbort);
+    }
   }
 
   let galleryToken = 0;
@@ -200,8 +256,13 @@
     activeJobId = jobId || "";
     shownProgress = null;
     clearCharts();
-    showProgress({ percent: 4, label: "Starting the chart run" });
-    if (chartsPanel) chartsPanel.scrollIntoView({ block: "start" });
+    showProgress({
+      percent: 1,
+      ceiling: 10,
+      paceMs: 176000,
+      label: "Starting the chart run",
+    });
+    if (chartsPanel) chartsPanel.scrollIntoView({ block: "center" });
   }
 
   function chartEntries(files) {
@@ -427,6 +488,9 @@
   }
 
   let wakePoll = null;
+  let pollRunning = false;
+  let pollAbort = null;
+  let pollStartedAt = 0;
 
   function waitForNextPoll() {
     return new Promise((resolve) => {
@@ -440,49 +504,86 @@
     });
   }
 
-  function resumePoll() {
-    if (typeof wakePoll === "function") wakePoll();
+  function waitStillVisible() {
+    return Boolean(progressEl && !progressEl.hidden && activeJobId);
   }
 
-  async function pollRun(jobId) {
-    const generation = viewGeneration;
-    while (generation === viewGeneration && jobId === activeJobId) {
-      let response;
-      let payload;
+  function resumePoll() {
+    if (typeof wakePoll === "function") wakePoll();
+    if (pollAbort && Date.now() - pollStartedAt > 8000) {
       try {
-        ({ response, payload } = await postJson("/lebxd/app/run", { initData, jobId }));
+        pollAbort.abort();
       } catch {
-        await waitForNextPoll();
-        continue;
+        // The next poll starts a fresh request.
       }
-      if (generation !== viewGeneration || jobId !== activeJobId) return;
-      if (!response.ok || !payload || !payload.ok) {
-        if (response && (response.status === 401 || response.status === 403)) {
-          showStatus((payload && payload.error) || "Could not read the chart run.");
+    }
+    if (sessionOk && waitStillVisible() && !pollRunning) {
+      setBusy(true);
+      pollRun(activeJobId).finally(() => setBusy(false));
+    }
+  }
+
+  setInterval(() => {
+    if (waitStillVisible()) resumePoll();
+  }, 2000);
+
+  async function pollRun(jobId) {
+    if (pollRunning) return;
+    pollRunning = true;
+    const generation = viewGeneration;
+    try {
+      while (generation === viewGeneration && jobId === activeJobId) {
+        let response;
+        let payload;
+        pollStartedAt = Date.now();
+        const controller = typeof AbortController === "function" ? new AbortController() : null;
+        pollAbort = controller;
+        try {
+          ({ response, payload } = await postJson(
+            "/lebxd/app/run",
+            { initData, jobId },
+            controller ? controller.signal : undefined,
+          ));
+        } catch {
+          await waitForNextPoll();
+          continue;
+        } finally {
+          if (pollAbort === controller) pollAbort = null;
+        }
+        if (generation !== viewGeneration || jobId !== activeJobId) return;
+        if (!response.ok || !payload || !payload.ok) {
+          if (response && (response.status === 401 || response.status === 403)) {
+            showStatus((payload && payload.error) || "Could not read the chart run.");
+            return;
+          }
+          await waitForNextPoll();
+          continue;
+        }
+        if (payload.status === "done") {
+          hideProgress();
+          showStatus("");
+          await showCharts(jobId, payload.files, payload.animationReason, generation, payload.note);
           return;
         }
-        await waitForNextPoll();
-        continue;
-      }
-      if (payload.status === "done") {
-        hideProgress();
-        showStatus("");
-        await showCharts(jobId, payload.files, payload.animationReason, generation, payload.note);
-        return;
-      }
-      if (payload.status === "failed") {
-        if (payload.needZip) {
-          showStatus("Choose your Letterboxd export ZIP.");
+        if (payload.status === "failed") {
+          if (payload.needZip) {
+            showStatus("Choose your Letterboxd export ZIP.");
+            return;
+          }
+          showStatus(payload.error || "Charts were not created.");
           return;
         }
-        showStatus(payload.error || "Charts were not created.");
-        return;
+        if (Array.isArray(payload.files) && payload.files.length) {
+          await showCharts(jobId, payload.files, "", generation);
+        }
+        showProgress(
+          payload.progress ||
+            shownProgress || { percent: 1, ceiling: 10, paceMs: 176000, label: "Starting the chart run" },
+        );
+        await waitForNextPoll();
       }
-      if (Array.isArray(payload.files) && payload.files.length) {
-        await showCharts(jobId, payload.files, "", generation);
-      }
-      showProgress(payload.progress || shownProgress || { percent: 4, label: "Starting the chart run" });
-      await waitForNextPoll();
+    } finally {
+      pollRunning = false;
     }
   }
 

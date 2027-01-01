@@ -152,6 +152,7 @@ body {
 .charts-panel {
   padding: 8px calc(16px + var(--safe-right)) 8px calc(16px + var(--safe-left));
   text-align: center;
+  scroll-margin-top: calc(12px + var(--safe-top));
 }
 
 .charts-panel:not(:has(#progress:not([hidden]))):not(:has(#status:not([hidden]))) {
@@ -185,7 +186,7 @@ body {
   width: 0;
   border-radius: inherit;
   background: linear-gradient(90deg, #40bcf4, #00e054);
-  transition: width 0.25s ease;
+  transition: width 0.1s linear;
 }
 
 .progress-step {
