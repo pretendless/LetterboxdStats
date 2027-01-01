@@ -332,7 +332,7 @@ def build_diary_summary(
                         "films": int(film_counts.get(year, 0)),
                         "rated": rated_n,
                         "liked_count": count_liked_among_keys(
-                            keys_by_year.get(year) or (), liked
+                            all_keys_by_year.get(year) or (), liked
                         ),
                         "reviewed_count": count_reviewed_among_keys(
                             keys_by_year.get(year) or (), reviewed
