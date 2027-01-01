@@ -235,6 +235,18 @@ test("static shell is English, with the emblem, a stats button, and a settings g
   assert.ok(html.indexOf('id="zip-bar"') < html.indexOf('id="charts-panel"'));
   assert.doesNotMatch(js, /showZipPrompt/);
   assert.match(js, /beginGeneration\(payload\.jobId\)/);
+  assert.match(html, /id="confirm"/);
+  assert.match(html, /Start a new build\?/);
+  assert.match(html, /This starts a new chart build and replaces the charts on screen\./);
+  assert.match(html, /id="confirm-cancel"/);
+  assert.match(html, />Cancel</);
+  assert.match(html, /id="confirm-ok"/);
+  assert.match(js, /requestStartCharts/);
+  assert.match(js, /requestUploadZip/);
+  assert.match(js, /This replaces the saved ZIP and starts a new chart build\./);
+  assert.match(js, /await restoreCharts\(\)/);
+  assert.doesNotMatch(js, /buildButton\.addEventListener\("click", \(\) => \{\s*startCharts\(\);/);
+  assert.match(css, /\.confirm-card/);
   assert.match(html, /id="progress"/);
   assert.match(html, /role="progressbar"/);
   assert.match(html, /id="progress-step"/);
@@ -522,6 +534,23 @@ test("a stored ZIP starts an app run without a Telegram file id, and another use
     { now: () => NOW_MS },
   );
   assert.equal(denied.status, 404);
+});
+
+test("STATS and ZIP ask before a new build, and opening still restores the last charts", () => {
+  const html = publicFile("index.html");
+  const js = publicFile("app.js");
+  assert.match(html, /role="dialog"/);
+  assert.match(html, /aria-modal="true"/);
+  assert.match(js, /async function requestStartCharts\(\)/);
+  assert.match(js, /if \(!ok\) return;/);
+  assert.match(js, /await startCharts\(\)/);
+  assert.match(js, /Use this export\?/);
+  assert.match(js, /confirmLabel: "Upload"/);
+  assert.match(js, /zipInput\.value = ""/);
+  assert.match(js, /await uploadZip\(file\)/);
+  assert.match(js, /closeConfirm\(false\)/);
+  assert.match(js, /await restoreCharts\(\)/);
+  assert.doesNotMatch(js, /uploadZip\(zipInput\.files && zipInput\.files\[0\]\)/);
 });
 
 test("opening the app restores a running generation and the last completed charts", async () => {

@@ -56,6 +56,26 @@
     </section>
     <p class="charts-note" id="charts-note" hidden></p>
     <section class="charts" id="charts" aria-label="Charts"></section>
+    <section
+      class="confirm"
+      id="confirm"
+      hidden
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="confirm-title"
+      aria-describedby="confirm-message"
+    >
+      <div class="confirm-card">
+        <h2 class="confirm-title" id="confirm-title">Start a new build?</h2>
+        <p class="confirm-message" id="confirm-message">
+          This starts a new chart build and replaces the charts on screen.
+        </p>
+        <div class="confirm-actions">
+          <button type="button" class="confirm-cancel" id="confirm-cancel">Cancel</button>
+          <button type="button" class="confirm-ok" id="confirm-ok">Start</button>
+        </div>
+      </div>
+    </section>
     <section class="settings" id="settings-panel" hidden>
       <header class="settings-bar">
         <button type="button" class="settings-back" id="settings-back">Back</button>
