@@ -239,7 +239,8 @@ test("static shell is English, with the emblem, a stats button, and a settings g
   assert.match(html, /id="start"/);
   assert.ok(html.indexOf('id="start"') < html.indexOf('class="hero"'));
   assert.ok(html.indexOf('id="charts-panel"') < html.indexOf('id="charts"'));
-  assert.match(css, /\.start \{[\s\S]*min-height: calc\(var\(--tg-viewport-stable-height, 100dvh\)/);
+  assert.match(css, /\.start \{[\s\S]*min-height: calc\(var\(--tg-viewport-stable-height, 100dvh\) - var\(--safe-top\)\)/);
+  assert.doesNotMatch(css, /\.start \{[\s\S]*min-height:[^;]*--safe-bottom/);
   assert.doesNotMatch(css, /space-evenly/);
   assert.match(css, /\.zip-bar \{[\s\S]*padding: 16px[\s\S]*0 calc/);
   assert.match(css, /\.zip-prompt p \{[\s\S]*margin: 0 0 8px/);
