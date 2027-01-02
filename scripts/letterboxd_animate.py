@@ -36,15 +36,12 @@ def note(err: BaseException) -> None:
 def dates(before_zip, after_zip, kind: str, now: datetime | None = None) -> list[str] | None:
     """kind: "saved" is the library after /charts read the feed, "sent" is a ZIP from Letterboxd."""
     from letterboxd_history import _export_dates, read_snapshot
-    from letterboxd_rss import export_moment
 
     now = now or datetime.now(timezone.utc)
     as_of = json.loads(Path(before_zip).with_name("info.json").read_text(encoding="utf-8"))["as_of"]
     if kind == "sent":
+        # previous for a ZIP is the last full export, without RSS rows, so an older ZIP still compares.
         current = read_snapshot(after_zip, now).exported_at
-        # Films that the feed added after this export was made would seem to leave.
-        if export_moment(current) < export_moment(as_of):
-            return None
     else:
         if _files(before_zip) == _files(after_zip):
             return None

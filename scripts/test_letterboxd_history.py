@@ -254,6 +254,18 @@ def test_older_zip_changes_nothing():
     assert db.dump() == before
 
 
+def test_mini_app_older_zip_replaces_the_saved_library():
+    db, lib = LocalDb(), ann()
+    old = lib.zip(D1)
+    send(db, old)
+    lib.film("n", "New", 2026)
+    send(db, lib.zip(D2))
+    status, _ = send(db, old, env={**ENV, "LETTERBOXD_APP": "true"})
+    assert status == "compared"
+    assert h.load_library(db, ANN).exported_at.startswith("2026-12-01")
+    assert "New" not in {item.name for item in h.load_library(db, ANN).state["film"].values()}
+
+
 def test_same_day_exports_show_the_time():
     db, lib = LocalDb(), ann()
     send(db, lib.zip((2026, 12, 20, 9, 0, 0)))
@@ -375,6 +387,10 @@ def test_mini_app_remember_keeps_each_telegram_account_apart():
     (note_dir / "event.json").write_text('{"inputs":{"source":"zip"}}', encoding="utf-8")
     assert h.run("remember", env, lib.zip(D2), db) == ("saved", [])
     assert h.load_library(db, EVE).exported_at != h.load_library(db, "1004").exported_at
+
+    # An older ZIP of that account replaces the Mini App library too.
+    assert h.run("remember", env, path, db) == ("saved", [])
+    assert h.load_library(db, EVE).exported_at == h.load_library(db, "1004").exported_at
 
 
 def test_mini_app_without_a_login_keeps_the_zip_and_says_so():

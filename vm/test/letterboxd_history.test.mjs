@@ -318,6 +318,7 @@ test("letterboxd.yml gives the Cloudflare token to owner steps and the film cach
   assert.equal(charts, steps.indexOf(holders[9]) - 1);
   assert.doesNotMatch(code(steps[charts].body), /CLOUDFLARE|OWNER_IDS|D1/);
   assert.match(steps[charts].body, /LIBRARY_ZIP: \$\{\{ steps\.library\.outputs\.zip \|\| steps\.appzip\.outputs\.zip \}\}/);
+  assert.match(steps[charts].body, /LETTERBOXD_SAVED_LIBRARY: \$\{\{ steps\.library\.outputs\.zip != '' && '1' \|\| '' \}\}/);
   assert.match(steps[charts].body, /PREVIOUS_CHART_PICTURES: \$\{\{ steps\.prevcharts\.outputs\.dir \}\}/);
   const publish = code(holders[10].body);
   assert.match(publish, /^ +if: always\(\)$/m);
