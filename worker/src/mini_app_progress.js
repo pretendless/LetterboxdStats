@@ -160,6 +160,7 @@ const STEP_LABELS_POSTED = {
 
 function withPostedCount(label, clean) {
   if (!label) return "";
+  if (label.startsWith("Building")) return label;
   return clean.total > 1 ? `${label}: ${clean.done}/${clean.total}` : label;
 }
 

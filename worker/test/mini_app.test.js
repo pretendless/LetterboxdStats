@@ -1237,7 +1237,7 @@ test("chart progress follows GitHub steps and TMDB counts, and stays below 100 w
   assert.ok(pip.paceMs >= 1000);
 
   const calendarCount = progressFromSteps(zipSteps, { step: "calendar", done: 3, total: 12 });
-  assert.equal(calendarCount.label, "Building calendar charts: 3/12");
+  assert.equal(calendarCount.label, "Building calendar charts");
   assert.ok(calendarCount.percent > start.percent);
 
   const half = progressFromSteps(zipSteps, { step: "tmdb", done: 60, total: 120 });
@@ -1251,19 +1251,21 @@ test("chart progress follows GitHub steps and TMDB counts, and stays below 100 w
   assert.ok(later.percent < 99);
 
   const genres = progressFromSteps(zipSteps, { step: "genres", done: 2, total: 6 });
-  assert.equal(genres.label, "Building genre charts: 2/6");
+  assert.equal(genres.label, "Building genre charts");
   const countries = progressFromSteps(zipSteps, { step: "countries", done: 1, total: 4 });
-  assert.equal(countries.label, "Building country charts: 1/4");
+  assert.equal(countries.label, "Building country charts");
   assert.ok(countries.percent > genres.percent);
   const directors = progressFromSteps(zipSteps, { step: "directors", done: 1, total: 3 });
-  assert.equal(directors.label, "Building directors charts: 1/3");
+  assert.equal(directors.label, "Building directors charts");
   assert.ok(directors.percent > countries.percent);
   const actors = progressFromSteps(zipSteps, { step: "actors", done: 3, total: 3 });
-  assert.equal(actors.label, "Building actors charts: 3/3");
+  assert.equal(actors.label, "Building actors charts");
   const languages = progressFromSteps(zipSteps, { step: "languages", done: 2, total: 3 });
-  assert.equal(languages.label, "Building language charts: 2/3");
+  assert.equal(languages.label, "Building language charts");
   const studios = progressFromSteps(zipSteps, { step: "studios", done: 1, total: 3 });
-  assert.equal(studios.label, "Building studio charts: 1/3");
+  assert.equal(studios.label, "Building studio charts");
+  const animations = progressFromSteps(zipSteps, { step: "animations", done: 4, total: 12 });
+  assert.equal(animations.label, "Making animations: 4/12");
   assert.ok(studios.percent > directors.percent);
   const publishingCount = progressFromSteps(
     zipSteps.map((step) =>
