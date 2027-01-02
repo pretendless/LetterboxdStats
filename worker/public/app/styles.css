@@ -155,6 +155,11 @@ body {
   scroll-margin-top: calc(12px + var(--safe-top));
 }
 
+#wait-scroll-pad {
+  height: 0;
+  pointer-events: none;
+}
+
 .charts-panel:not(:has(#progress:not([hidden]))):not(:has(#status:not([hidden]))) {
   padding-top: 0;
   padding-bottom: 0;

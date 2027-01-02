@@ -36,6 +36,12 @@ function memoryKv() {
     async delete(key) {
       store.delete(key);
     },
+    async list({ prefix } = {}) {
+      const keys = [...store.keys()]
+        .filter((name) => !prefix || String(name).startsWith(prefix))
+        .map((name) => ({ name }));
+      return { keys, list_complete: true };
+    },
   };
 }
 
@@ -285,6 +291,8 @@ test("static shell is English, with the emblem, a stats button, and a settings g
   assert.match(js, /scrollWaitPastStartPhoto/);
   assert.match(js, /hero-photo/);
   assert.match(js, /bottom \+ 8/);
+  assert.match(js, /wait-scroll-pad/);
+  assert.match(html, /id="wait-scroll-pad"/);
   assert.match(css, /scroll-margin-top/);
   assert.doesNotMatch(js, /visibilityState === "hidden"/);
   assert.doesNotMatch(js, /attempt < 450/);
@@ -1372,6 +1380,97 @@ test("a building STATS run reports live progress, and the chart step can store T
     deps,
   );
   assert.equal(denied.status, 404);
+});
+
+test("a building run reads the latest count from a new progress slot, even if the stable key is cached", async () => {
+  const env = envWith();
+  const initData = signInitData(inventedFields());
+  const cache = new Map();
+  const innerGet = env.BOT_KV.get.bind(env.BOT_KV);
+  env.BOT_KV.get = async (key, type) => {
+    if (cache.has(key)) return cache.get(key);
+    const value = await innerGet(key, type === "arrayBuffer" ? "arrayBuffer" : undefined);
+    cache.set(key, value);
+    return value;
+  };
+  await env.BOT_KV.put("lebxd:app:424242", "lb-building");
+  await env.BOT_KV.put(
+    "lebxd:run:lb-building",
+    JSON.stringify({
+      userId: "424242",
+      delivery: "app",
+      status: "building",
+      files: [],
+      githubRunId: "4242",
+    }),
+  );
+  const jobs = {
+    jobs: [
+      {
+        steps: [
+          { name: "Fetch the app export", status: "completed", conclusion: "success" },
+          { name: "Load the film cache", status: "completed", conclusion: "success" },
+          { name: "Build charts and send to Telegram", status: "in_progress" },
+          { name: "Publish the app charts", status: "queued" },
+        ],
+      },
+    ],
+  };
+  const deps = {
+    now: () => NOW_MS,
+    fetch: async (url) => {
+      if (String(url).includes("/actions/runs/4242/jobs")) return Response.json(jobs);
+      return new Response("missing", { status: 404 });
+    },
+  };
+  const firstMac = createHmac("sha256", TOKEN).update("lb-building\ntmdb\n12\n80").digest("hex");
+  const firstStore = await handle(
+    new Request("https://t2t-box.example/lebxd/app/progress", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ jobId: "lb-building", step: "tmdb", done: 12, total: 80, mac: firstMac }),
+    }),
+    env,
+    deps,
+  );
+  assert.equal(firstStore.status, 200);
+  const first = await handle(
+    new Request("https://t2t-box.example/lebxd/app/run", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ initData, jobId: "lb-building" }),
+    }),
+    env,
+    deps,
+  );
+  assert.equal((await first.json()).progress.label, "Loading TMDB details: 12/80");
+
+  deps.now = () => NOW_MS + 2000;
+  const secondMac = createHmac("sha256", TOKEN).update("lb-building\ntmdb\n40\n80").digest("hex");
+  const secondStore = await handle(
+    new Request("https://t2t-box.example/lebxd/app/progress", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ jobId: "lb-building", step: "tmdb", done: 40, total: 80, mac: secondMac }),
+    }),
+    env,
+    deps,
+  );
+  assert.equal(secondStore.status, 200);
+  cache.set("lebxd:progress:lb-building", JSON.stringify({ step: "tmdb", done: 12, total: 80 }));
+  const second = await handle(
+    new Request("https://t2t-box.example/lebxd/app/run", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ initData, jobId: "lb-building" }),
+    }),
+    env,
+    deps,
+  );
+  const updated = await second.json();
+  assert.equal(updated.progress.label, "Loading TMDB details: 40/80");
+  assert.equal(updated.progress.done, 40);
+  assert.equal(JSON.parse(env.BOT_KV.store.get("lebxd:progress:lb-building")).done, 40);
 });
 
 test("live progress reads job steps when the jobs list has none, and keeps a finished job on publishing", async () => {

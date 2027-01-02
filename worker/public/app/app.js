@@ -111,6 +111,7 @@
   function hideProgress() {
     shownProgress = null;
     stopCreep();
+    clearWaitScrollPad();
     if (!progressEl) return;
     progressEl.hidden = true;
     if (progressFill) progressFill.style.width = "0%";
@@ -251,6 +252,15 @@
     shownStems = [];
   }
 
+  function waitScrollPad() {
+    return document.getElementById("wait-scroll-pad");
+  }
+
+  function clearWaitScrollPad() {
+    const pad = waitScrollPad();
+    if (pad) pad.style.height = "0px";
+  }
+
   function scrollWaitPastStartPhoto() {
     const photo = document.querySelector(".hero-photo");
     const hero = document.querySelector(".hero");
@@ -258,9 +268,14 @@
     if (target) {
       const bottom = target.getBoundingClientRect().bottom + window.scrollY;
       const top = Math.max(0, Math.ceil(bottom + 8));
-      window.scrollTo(0, top);
+      const pad = waitScrollPad();
+      if (pad) pad.style.height = "0px";
       const root = document.scrollingElement || document.documentElement;
+      const maxScroll = Math.max(0, (root.scrollHeight || 0) - window.innerHeight);
+      if (pad && maxScroll < top) pad.style.height = `${Math.ceil(top - maxScroll)}px`;
+      window.scrollTo(0, top);
       if (root) root.scrollTop = top;
+      if (photo && !photo.complete) photo.addEventListener("load", scrollWaitPastStartPhoto, { once: true });
       return;
     }
     if (chartsPanel) chartsPanel.scrollIntoView({ block: "start" });
@@ -498,6 +513,7 @@
     shownStems = stems;
     const hasVideo = entries.some((entry) => entry.video);
     showChartsNote(chartsNoteText(animationReason, note, hasVideo));
+    if (!appending) clearWaitScrollPad();
     if (!appending && chartsEl.firstElementChild) chartsEl.firstElementChild.scrollIntoView({ block: "start" });
     observeGallery(jobId, entries, figures, token);
   }

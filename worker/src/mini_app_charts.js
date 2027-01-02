@@ -63,6 +63,24 @@ export function appProgressKey(jobId) {
   return `lebxd:progress:${jobId}`;
 }
 
+export function appProgressSlotKey(jobId, slot) {
+  return `lebxd:progress:${jobId}:${slot}`;
+}
+
+const PROGRESS_SLOT_TTL_SEC = 3600;
+
+function progressSlotNow(nowMs = Date.now()) {
+  return Math.max(0, Math.floor(Number(nowMs) || 0));
+}
+
+function nowMsOf(deps) {
+  if (!deps || typeof deps.now !== "function") return Date.now();
+  const value = deps.now();
+  if (value instanceof Date) return value.getTime();
+  const n = Number(value);
+  return Number.isFinite(n) ? n : Date.now();
+}
+
 export function appMediaKey(jobId, name) {
   return `lebxd:media:${jobId}:${name}`;
 }
@@ -128,17 +146,58 @@ async function readRun(kv, jobId) {
   }
 }
 
-async function readPostedProgress(kv, jobId, run) {
-  const raw = await kvText(kv, appProgressKey(jobId));
-  if (raw) {
-    try {
-      const parsed = JSON.parse(raw);
-      const clean = cleanChartProgress(parsed);
-      if (clean) return clean;
-    } catch {
-      // Fall through to the copy stored on the run, if an older write is still there.
-    }
+function parsePostedProgress(raw) {
+  if (!raw) return null;
+  try {
+    return cleanChartProgress(JSON.parse(raw));
+  } catch {
+    return null;
   }
+}
+
+async function writePostedProgress(kv, jobId, clean, nowMs = Date.now()) {
+  const body = JSON.stringify(clean);
+  const slot = progressSlotNow(nowMs);
+  // A new slot key is a cold read. The stable key can stay cached for 30 seconds,
+  // which would freeze the Mini App count until that cache expires or the page reloads.
+  await kv.put(appProgressSlotKey(jobId, slot), body, { expirationTtl: PROGRESS_SLOT_TTL_SEC });
+  await kv.put(appProgressKey(jobId), body);
+}
+
+async function latestProgressSlotKey(kv, jobId) {
+  if (!kv || typeof kv.list !== "function") return "";
+  const prefix = `lebxd:progress:${jobId}:`;
+  let cursor;
+  let bestSlot = -1;
+  let bestName = "";
+  for (let page = 0; page < 5; page += 1) {
+    const listed = await kv.list(cursor ? { prefix, cursor, limit: 100 } : { prefix, limit: 100 });
+    for (const entry of (listed && listed.keys) || []) {
+      const name = String((entry && entry.name) || "");
+      if (!name.startsWith(prefix)) continue;
+      const slot = Number(name.slice(prefix.length));
+      if (Number.isFinite(slot) && slot > bestSlot) {
+        bestSlot = slot;
+        bestName = name;
+      }
+    }
+    if (!listed || listed.list_complete !== false || !listed.cursor) break;
+    cursor = listed.cursor;
+  }
+  return bestName;
+}
+
+async function readPostedProgress(kv, jobId, run, nowMs = Date.now()) {
+  void nowMs;
+  try {
+    const slotKey = await latestProgressSlotKey(kv, jobId);
+    const slotted = parsePostedProgress(slotKey ? await kvText(kv, slotKey) : null);
+    if (slotted) return slotted;
+  } catch {
+    // Fall through to the stable key used before slot writes.
+  }
+  const cached = parsePostedProgress(await kvText(kv, appProgressKey(jobId)));
+  if (cached) return cached;
   return cleanChartProgress(run && run.chartProgress);
 }
 
@@ -227,7 +286,7 @@ async function startAppRun(env, userId, deps, { fromZip = false } = {}) {
     needZip: false,
   };
   await kv.put(appRunKey(jobId), JSON.stringify(run));
-  await kv.put(appProgressKey(jobId), JSON.stringify({ step: "start", done: 0, total: 1 }));
+  await writePostedProgress(kv, jobId, { step: "start", done: 0, total: 1 }, startedAt);
   await kv.put(appLatestKey(userId), jobId);
   await kv.put(
     letterboxdJobKey(jobId),
@@ -406,7 +465,7 @@ async function jobWithSteps(fetchImpl, repo, token, job) {
 }
 
 async function liveProgress(env, deps, userId, jobId, run) {
-  const chart = await readPostedProgress(env.BOT_KV, jobId, run);
+  const chart = await readPostedProgress(env.BOT_KV, jobId, run, nowMsOf(deps));
   const runId = await githubRunIdFor(env, deps, userId, jobId, run);
   if (!runId) return progressFromSteps([], chart);
   const fetchImpl = deps.fetch || fetch;
@@ -482,7 +541,7 @@ async function handleRun(request, env, deps) {
   });
 }
 
-async function handleProgress(request, env) {
+async function handleProgress(request, env, deps = {}) {
   const body = await readJson(request);
   const jobId = body && typeof body.jobId === "string" ? body.jobId : "";
   const step = body && typeof body.step === "string" ? body.step : "";
@@ -502,7 +561,7 @@ async function handleProgress(request, env) {
   if (!run || run.delivery !== "app" || run.status !== "building") {
     return json({ ok: false, error: "That chart run was not found." }, 404);
   }
-  const previous = await readPostedProgress(env.BOT_KV, jobId, run);
+  const previous = await readPostedProgress(env.BOT_KV, jobId, run, nowMsOf(deps));
   if (previous) {
     const order = [...APP_PROGRESS_STEPS];
     const before = order.indexOf(previous.step);
@@ -513,7 +572,7 @@ async function handleProgress(request, env) {
   }
   // Keep progress off the run record. A cached building copy written back here
   // could drop githubRunId or undo the publish that marked the run done.
-  await env.BOT_KV.put(appProgressKey(jobId), JSON.stringify(clean));
+  await writePostedProgress(env.BOT_KV, jobId, clean, nowMsOf(deps));
   return json({ ok: true });
 }
 
@@ -560,7 +619,7 @@ export async function handleMiniAppCharts(request, env, deps = {}) {
   }
   if (url.pathname === PROGRESS_PATH) {
     if (request.method !== "POST") return json({ ok: false, error: "That chart run was not found." }, 405);
-    return handleProgress(request, env);
+    return handleProgress(request, env, deps);
   }
   if (url.pathname === STATE_PATH) {
     if (request.method !== "POST") return json({ ok: false, error: "That chart run was not found." }, 405);
