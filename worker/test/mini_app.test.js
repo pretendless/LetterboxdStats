@@ -1264,8 +1264,11 @@ test("chart progress follows GitHub steps and TMDB counts, and stays below 100 w
   assert.equal(languages.label, "Building language charts");
   const studios = progressFromSteps(zipSteps, { step: "studios", done: 1, total: 3 });
   assert.equal(studios.label, "Building studio charts");
-  const animations = progressFromSteps(zipSteps, { step: "animations", done: 4, total: 12 });
-  assert.equal(animations.label, "Making animations: 4/12");
+  const animations = progressFromSteps(zipSteps, { step: "animations", done: 0, total: 12 });
+  assert.equal(animations.label, "Making animations");
+  const laterAnimations = progressFromSteps(zipSteps, { step: "animations", done: 0, total: 22 });
+  assert.equal(laterAnimations.label, "Making animations");
+  assert.ok(laterAnimations.percent >= animations.percent);
   assert.ok(studios.percent > directors.percent);
   const publishingCount = progressFromSteps(
     zipSteps.map((step) =>
