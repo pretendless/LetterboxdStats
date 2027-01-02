@@ -973,7 +973,6 @@ async function sendCharts(token, chatId, zipPath, workdir, animations, appDir = 
     }
   }
   Object.assign(captions, genreSummary && genreSummary.pace_titles);
-  if (app) await reportAppProgress("genres", genrePngs.length, GENRE_PNGS.length);
   if (app && animations) await reportAppProgress("animations", 0, Math.max(genrePngs.length, 1));
   const genreClips = makeAnimations(animations, GENRE_SCRIPT, workdir);
   if (app && animations) await reportAppProgress("animations", genrePngs.length, Math.max(genrePngs.length, 1));

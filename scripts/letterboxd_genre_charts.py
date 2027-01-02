@@ -1548,7 +1548,6 @@ def main():
 
     progress.finish(f"TMDB: {resolved}/{total}. Building charts…")
     app_progress.update(done, total, force=True)
-    begin_chart_progress("genres", 19)
 
     # Dark theme already applied via apply_dark_chart_theme().
     footer = "Source: Letterboxd diary/watched + TMDB metadata"
@@ -1581,33 +1580,122 @@ def main():
     # The pace charts of the calendar script, split by genre and by country.
     span_start, span_end = resolve_watch_bounds(diary, opts.date_from, opts.date_to)
     pace_window = {"months": opts.pace_months, "span_start": span_start, "span_end": span_end}
-    pace_titles = {
-        "viewing_pace_genres.png": chart_viewing_pace_stack(
-            diary,
-            Path("viewing_pace_genres.png"),
-            diary["Genre list"],
-            by="genre",
-            legend="10 most common genres",
-            missing="No genre",
-            colors=genre_colors,
-            top_n=10,
-            hidden=lambda name: not _chart_genres([name]),
-            **pace_window,
-        ),
-        "viewing_pace_countries.png": chart_viewing_pace_stack(
-            diary,
-            Path("viewing_pace_countries.png"),
-            diary["Countries"],
-            by="country",
-            legend="10 most common countries",
-            missing="No country",
-            colors=country_color_map,
-            top_n=10,
-            hidden=lambda name: (is_usa_country(name) and not opts.include_usa)
-            or label_matches_exclude_keywords(name, exclude_keywords),
-            **pace_window,
-        ),
+    pace_titles = {}
+    # Rating tops: catalog counts + ratings.csv ∪ diary (best + worst).
+    # (genre_share_by_viewing_year.png removed — not sent to Telegram.)
+    # show_likes / show_reviews off → empty sets (omit ♥ / ≡ everywhere).
+    # Top review loads reviews.csv for text even when ≡ marks are off.
+    liked_films = load_liked_films(sys.argv[1]) if opts.show_likes else None
+    liked_keys = liked_film_keys(liked_films)
+    reviews_frame = (
+        load_reviewed_films(sys.argv[1])
+        if (opts.show_reviews or opts.show_top_review)
+        else None
+    )
+    reviewed_films = reviews_frame if opts.show_reviews else None
+    reviewed_keys = reviewed_film_keys(reviewed_films)
+    top_review_films = reviews_frame if opts.show_top_review else None
+    force_worst = bool(opts.show_top_review)
+    top_for_report, genres_by_rating, genres_by_rating_worst, genre_avgs = rank_genres(
+        catalog,
+        film_ratings=film_ratings,
+        diary=diary,
+        watched_only=watched_only,
+        limit_count=opts.top_n,
+        limit_rating=opts.top_n,
+        min_rated=opts.min_rated,
+        liked_keys=liked_keys,
+        reviewed_keys=reviewed_keys,
+        force_worst=force_worst,
+    )
+    gate = rated_gate_phrase(opts.min_rated)
+    deep = aggregate_person_stats(
+        catalog,
+        cache,
+        film_ratings=film_ratings,
+        diary=diary,
+        watched_only=watched_only,
+        top_n=opts.top_n,
+        min_rated=opts.min_rated,
+        include_usa=opts.include_usa,
+        include_english=opts.include_english,
+        liked_keys=liked_keys,
+        reviewed_keys=reviewed_keys,
+        force_worst=force_worst,
+    )
+    count_paths = {
+        "watches_by_genre": "watches_by_genre.png",
+        "watches_by_country": "watches_by_country.png",
+        "watches_by_director": "watches_by_director.png",
+        "watches_by_actor": "watches_by_actor.png",
+        "watches_by_language": "watches_by_language.png",
+        "watches_by_studio": "watches_by_studio.png",
     }
+    rating_paths = {
+        "average_rating_by_country": "average_rating_by_country.png",
+        "worst_average_rating_by_country": "worst_average_rating_by_country.png",
+        "average_rating_by_director": "average_rating_by_director.png",
+        "worst_average_rating_by_director": "worst_average_rating_by_director.png",
+        "average_rating_by_actor": "average_rating_by_actor.png",
+        "worst_average_rating_by_actor": "worst_average_rating_by_actor.png",
+        "average_rating_by_language": "average_rating_by_language.png",
+        "worst_average_rating_by_language": "worst_average_rating_by_language.png",
+        "average_rating_by_studio": "average_rating_by_studio.png",
+        "worst_average_rating_by_studio": "worst_average_rating_by_studio.png",
+    }
+    avg_maps = dict(deep.get("avg_maps") or {})
+    avg_maps["genres"] = genre_avgs
+
+    def _count_top(key):
+        return chart_deep_count_tops(
+            diary,
+            cache,
+            {key: count_paths[key]},
+            catalog=catalog,
+            top_n=opts.top_n,
+            min_rated=opts.min_rated,
+            avg_maps=avg_maps,
+            include_usa=opts.include_usa,
+            include_english=opts.include_english,
+            include_drama=opts.include_drama,
+            include_comedy=opts.include_comedy,
+            exclude_keywords=opts.exclude_keywords,
+            liked_keys=liked_keys,
+            reviewed_keys=reviewed_keys,
+            reviewed_films=top_review_films,
+            show_top_review=opts.show_top_review,
+            rating_scale=opts.rating_scale,
+        )
+
+    def _rating_tops(*keys):
+        return chart_deep_rating_tops(
+            deep,
+            {key: rating_paths[key] for key in keys},
+            top_n=opts.top_n,
+            min_rated=opts.min_rated,
+            allow_short_worst=force_worst,
+            reviewed_films=top_review_films,
+            show_top_review=opts.show_top_review,
+            film_ratings=film_ratings,
+            liked_keys=liked_keys,
+            rating_scale=opts.rating_scale,
+        )
+
+    made_counts = {}
+    made_ratings = {}
+    begin_chart_progress("genres", 6)
+    pace_titles["viewing_pace_genres.png"] = chart_viewing_pace_stack(
+        diary,
+        Path("viewing_pace_genres.png"),
+        diary["Genre list"],
+        by="genre",
+        legend="10 most common genres",
+        missing="No genre",
+        colors=genre_colors,
+        top_n=10,
+        hidden=lambda name: not _chart_genres([name]),
+        **pace_window,
+    )
     # Frequency picks which genres appear, by name when equal; stack/legend order is spectral.
     genre_counts = Counter(all_genres_diary)
     top_genres = genres_in_spectrum_order(
@@ -1837,34 +1925,6 @@ def main():
         save_dark_figure(fig, "genre_by_release_decade.png")
         plt.close(fig)
 
-    # Rating tops: catalog counts + ratings.csv ∪ diary (best + worst).
-    # (genre_share_by_viewing_year.png removed — not sent to Telegram.)
-    # show_likes / show_reviews off → empty sets (omit ♥ / ≡ everywhere).
-    # Top review loads reviews.csv for text even when ≡ marks are off.
-    liked_films = load_liked_films(sys.argv[1]) if opts.show_likes else None
-    liked_keys = liked_film_keys(liked_films)
-    reviews_frame = (
-        load_reviewed_films(sys.argv[1])
-        if (opts.show_reviews or opts.show_top_review)
-        else None
-    )
-    reviewed_films = reviews_frame if opts.show_reviews else None
-    reviewed_keys = reviewed_film_keys(reviewed_films)
-    top_review_films = reviews_frame if opts.show_top_review else None
-    force_worst = bool(opts.show_top_review)
-    top_for_report, genres_by_rating, genres_by_rating_worst, genre_avgs = rank_genres(
-        catalog,
-        film_ratings=film_ratings,
-        diary=diary,
-        watched_only=watched_only,
-        limit_count=opts.top_n,
-        limit_rating=opts.top_n,
-        min_rated=opts.min_rated,
-        liked_keys=liked_keys,
-        reviewed_keys=reviewed_keys,
-        force_worst=force_worst,
-    )
-    gate = rated_gate_phrase(opts.min_rated)
     made_genre_best = chart_rating_hbar(
         genres_by_rating,
         Path("average_rating_by_genre.png"),
@@ -1892,75 +1952,55 @@ def main():
         liked_keys=liked_keys,
         rating_scale=opts.rating_scale,
     )
+    made_counts.update(_count_top("watches_by_genre"))
+    finish_chart_progress()
 
-    deep = aggregate_person_stats(
-        catalog,
-        cache,
-        film_ratings=film_ratings,
-        diary=diary,
-        watched_only=watched_only,
-        top_n=opts.top_n,
-        min_rated=opts.min_rated,
-        include_usa=opts.include_usa,
-        include_english=opts.include_english,
-        liked_keys=liked_keys,
-        reviewed_keys=reviewed_keys,
-        force_worst=force_worst,
-    )
-    # Count tops: catalog hits stacked by watch year (No date = watched-only).
-    count_paths = {
-        "watches_by_genre": "watches_by_genre.png",
-        "watches_by_country": "watches_by_country.png",
-        "watches_by_director": "watches_by_director.png",
-        "watches_by_actor": "watches_by_actor.png",
-        "watches_by_language": "watches_by_language.png",
-        "watches_by_studio": "watches_by_studio.png",
-    }
-    avg_maps = dict(deep.get("avg_maps") or {})
-    avg_maps["genres"] = genre_avgs
-    made_counts = chart_deep_count_tops(
+    begin_chart_progress("countries", 4)
+    pace_titles["viewing_pace_countries.png"] = chart_viewing_pace_stack(
         diary,
-        cache,
-        count_paths,
-        catalog=catalog,
-        top_n=opts.top_n,
-        min_rated=opts.min_rated,
-        avg_maps=avg_maps,
-        include_usa=opts.include_usa,
-        include_english=opts.include_english,
-        include_drama=opts.include_drama,
-        include_comedy=opts.include_comedy,
-        exclude_keywords=opts.exclude_keywords,
-        liked_keys=liked_keys,
-        reviewed_keys=reviewed_keys,
-        reviewed_films=top_review_films,
-        show_top_review=opts.show_top_review,
-        rating_scale=opts.rating_scale,
+        Path("viewing_pace_countries.png"),
+        diary["Countries"],
+        by="country",
+        legend="10 most common countries",
+        missing="No country",
+        colors=country_color_map,
+        top_n=10,
+        hidden=lambda name: (is_usa_country(name) and not opts.include_usa)
+        or label_matches_exclude_keywords(name, exclude_keywords),
+        **pace_window,
     )
-    rating_paths = {
-        "average_rating_by_country": "average_rating_by_country.png",
-        "worst_average_rating_by_country": "worst_average_rating_by_country.png",
-        "average_rating_by_director": "average_rating_by_director.png",
-        "worst_average_rating_by_director": "worst_average_rating_by_director.png",
-        "average_rating_by_actor": "average_rating_by_actor.png",
-        "worst_average_rating_by_actor": "worst_average_rating_by_actor.png",
-        "average_rating_by_language": "average_rating_by_language.png",
-        "worst_average_rating_by_language": "worst_average_rating_by_language.png",
-        "average_rating_by_studio": "average_rating_by_studio.png",
-        "worst_average_rating_by_studio": "worst_average_rating_by_studio.png",
-    }
-    made_ratings = chart_deep_rating_tops(
-        deep,
-        rating_paths,
-        top_n=opts.top_n,
-        min_rated=opts.min_rated,
-        allow_short_worst=force_worst,
-        reviewed_films=top_review_films,
-        show_top_review=opts.show_top_review,
-        film_ratings=film_ratings,
-        liked_keys=liked_keys,
-        rating_scale=opts.rating_scale,
+    made_counts.update(_count_top("watches_by_country"))
+    made_ratings.update(
+        _rating_tops("average_rating_by_country", "worst_average_rating_by_country")
     )
+    finish_chart_progress()
+
+    for step, count_key, rating_keys in (
+        (
+            "directors",
+            "watches_by_director",
+            ("average_rating_by_director", "worst_average_rating_by_director"),
+        ),
+        (
+            "actors",
+            "watches_by_actor",
+            ("average_rating_by_actor", "worst_average_rating_by_actor"),
+        ),
+        (
+            "languages",
+            "watches_by_language",
+            ("average_rating_by_language", "worst_average_rating_by_language"),
+        ),
+        (
+            "studios",
+            "watches_by_studio",
+            ("average_rating_by_studio", "worst_average_rating_by_studio"),
+        ),
+    ):
+        begin_chart_progress(step, 3)
+        made_counts.update(_count_top(count_key))
+        made_ratings.update(_rating_tops(*rating_keys))
+        finish_chart_progress()
 
     genre_summary = {
         "unique_titles": int(total),

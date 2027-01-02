@@ -12,6 +12,11 @@ export const APP_PROGRESS_STEPS = new Set([
   "calendar",
   "tmdb",
   "genres",
+  "countries",
+  "directors",
+  "actors",
+  "languages",
+  "studios",
   "animations",
   "save",
   "publish",
@@ -143,6 +148,11 @@ const STEP_LABELS_POSTED = {
   calendar: "Building calendar charts",
   tmdb: "Loading TMDB details",
   genres: "Building genre charts",
+  countries: "Building country charts",
+  directors: "Building directors charts",
+  actors: "Building actors charts",
+  languages: "Building language charts",
+  studios: "Building studio charts",
   animations: "Making animations",
   save: "Saving film details",
   publish: "Publishing the charts",
@@ -159,13 +169,16 @@ export function chartProgressLabel(progress) {
   return withPostedCount(STEP_LABELS_POSTED[clean.step] || "", clean);
 }
 
+const TMDB_CHART_STEPS = ["genres", "countries", "directors", "actors", "languages", "studios"];
+
 function chartFraction(progress) {
   const clean = cleanChartProgress(progress);
   if (!clean) return 0;
   const inner = clean.total > 1 ? clean.done / clean.total : clean.total > 0 && clean.done >= clean.total ? 1 : 0;
   if (clean.step === "calendar") return inner * 0.15;
   if (clean.step === "tmdb") return 0.15 + inner * 0.6;
-  if (clean.step === "genres") return 0.75 + inner * 0.1;
+  const tmdbChartAt = TMDB_CHART_STEPS.indexOf(clean.step);
+  if (tmdbChartAt >= 0) return 0.75 + ((tmdbChartAt + inner) / TMDB_CHART_STEPS.length) * 0.1;
   if (clean.step === "animations") return 0.85 + inner * 0.1;
   return 0;
 }
@@ -253,7 +266,9 @@ function furtherProgress(left, right) {
 }
 
 function postedStageId(step) {
-  if (step === "calendar" || step === "tmdb" || step === "genres" || step === "animations") return "charts";
+  if (step === "calendar" || step === "tmdb" || TMDB_CHART_STEPS.includes(step) || step === "animations") {
+    return "charts";
+  }
   return step;
 }
 
