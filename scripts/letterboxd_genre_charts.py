@@ -1548,7 +1548,7 @@ def main():
 
     progress.finish(f"TMDB: {resolved}/{total}. Building charts…")
     app_progress.update(done, total, force=True)
-    begin_chart_progress("genres", 19)
+    begin_chart_progress("genres", 22)
 
     # Dark theme already applied via apply_dark_chart_theme().
     footer = "Source: Letterboxd diary/watched + TMDB metadata"

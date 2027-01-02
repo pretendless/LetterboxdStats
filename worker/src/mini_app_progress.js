@@ -142,7 +142,7 @@ const STEP_LABELS_POSTED = {
   cache: "Loading saved film details",
   calendar: "Building calendar charts",
   tmdb: "Loading TMDB details",
-  genres: "Building genre charts",
+  genres: "Building charts",
   animations: "Making animations",
   save: "Saving film details",
   publish: "Publishing the charts",

@@ -1250,8 +1250,8 @@ test("chart progress follows GitHub steps and TMDB counts, and stays below 100 w
   assert.ok(later.percent > half.percent);
   assert.ok(later.percent < 99);
 
-  const genres = progressFromSteps(zipSteps, { step: "genres", done: 7, total: 19 });
-  assert.equal(genres.label, "Building genre charts: 7/19");
+  const genres = progressFromSteps(zipSteps, { step: "genres", done: 7, total: 22 });
+  assert.equal(genres.label, "Building charts: 7/22");
   const publishingCount = progressFromSteps(
     zipSteps.map((step) =>
       step.name === "Build charts and send to Telegram" || step.name === "Save new films to the cache"
