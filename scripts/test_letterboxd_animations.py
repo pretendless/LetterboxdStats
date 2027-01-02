@@ -270,17 +270,38 @@ def test_last_pictures_are_reused_when_they_match():
     assert again.sent("sendAnimation")
 
 
+def test_mini_app_stats_animates_the_rebuilt_library():
+    """STATS charts a rebuilt ZIP with no profile.csv. That library is saved, not a sent export."""
+    from letterboxd_history import read_snapshot, write_chart_zip
+
+    old, new = exports()
+    rebuilt = TMP / "rebuilt-stats.zip"
+    write_chart_zip(read_snapshot(new).state, rebuilt)
+    job = Job(saved_before(old), after=rebuilt, LETTERBOXD_APP_ZIP="1", LETTERBOXD_SAVED_LIBRARY="1")
+    assert job.said() == [], job.log
+    assert job.sent("sendAnimation")
+    # Without the saved-library flag the rebuilt ZIP is treated as a sent export and nothing animates.
+    broken = Job(saved_before(old), after=rebuilt, LETTERBOXD_APP_ZIP="1")
+    assert not broken.sent("sendAnimation")
+
+
 def test_the_dates_and_what_may_be_compared():
     old, new = exports()
     now = datetime(2026, 12, 30, 18, 17, tzinfo=timezone.utc)
     assert a.dates(saved_before(old), new, "saved", now) == ["1 December 2026", "30 December 2026"]
     assert a.dates(saved_before(old), new, "sent", now) == ["1 December 2026", "20 December 2026"]
-    # The feed was read after this export was made. A day without a time counts from its start.
+    # An older ZIP still compares: previous for a ZIP is the last full export, without RSS.
     sent = lambda as_of: a.dates(saved_before(old, as_of), new, "sent", now)
-    assert sent("2026-12-20T09:00:01") is None and sent("2026-12-21") is None and sent("2026-12-20T21:00:00") is None
+    assert sent("2026-12-20T09:00:01") == ["20 December 2026, 09:00 UTC"] * 2
+    assert sent("2026-12-21") == ["21 December 2026", "20 December 2026"]
+    assert sent("2026-12-20T21:00:00") == ["20 December 2026, 21:00 UTC", "20 December 2026, 09:00 UTC"]
     assert sent("2026-12-20T09:00:00") == ["20 December 2026, 09:00 UTC"] * 2
     assert sent("2026-12-20T08:30:00") == ["20 December 2026, 08:30 UTC", "20 December 2026, 09:00 UTC"]
     assert sent("2026-12-20") is not None
+    older = as_letterboxd_sorts(small_library(20)).zip(D1)
+    assert a.dates(saved_before(new, "2026-12-20T09:00:00"), older, "sent", now) == [
+        "20 December 2026", "1 December 2026",
+    ]
     # A ZIP that changed nothing is compared: each chart finds that out for itself.
     assert a.dates(saved_before(new), new, "saved", now) is None
     assert a.dates(saved_before(old), as_letterboxd_sorts(small_library(20)).zip(D3), "sent", now)

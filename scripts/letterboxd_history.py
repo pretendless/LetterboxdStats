@@ -894,11 +894,14 @@ def process_export(db, owner: str, snapshot: Snapshot, env, now: datetime | None
                 )
             seen = any(e["zip_sha256"] == snapshot.zip_sha256 for e in exports)
             if seen or _is_older(snapshot.exported_at, head["exported_at"]):
-                this, last = _export_dates(snapshot.exported_at, head["exported_at"])
-                return "older", [
-                    f"{HEADER}\nThis export (<b>{this}</b>) is older than the last saved one (<b>{last}</b>). "
-                    "It was not compared, and the saved history did not change."
-                ]
+                # A Mini App ZIP replaces the saved library, even when that export is older.
+                # Chat still keeps the newer baseline: an older ZIP there is not saved.
+                if not app_run(env):
+                    this, last = _export_dates(snapshot.exported_at, head["exported_at"])
+                    return "older", [
+                        f"{HEADER}\nThis export (<b>{this}</b>) is older than the last saved one (<b>{last}</b>). "
+                        "It was not compared, and the saved history did not change."
+                    ]
 
         old = _state_after(exports, _load_changes(db, owner)) if head else {kind: {} for kind in KINDS}
         lost = [FILES[kind] for kind in snapshot.missing if old[kind]]
@@ -1141,9 +1144,7 @@ def remember_export(db, owner: str, snapshot: Snapshot, env, now: datetime | Non
         if head:
             if head["zip_sha256"] == snapshot.zip_sha256:
                 return "repeated", []
-            seen = any(e["zip_sha256"] == snapshot.zip_sha256 for e in exports)
-            if seen or _is_older(snapshot.exported_at, head["exported_at"]):
-                return "older", []
+            # An older ZIP still replaces the Mini App library, so the next STATS uses it.
         old = _state_after(exports, _load_changes(db, owner)) if head else {kind: {} for kind in KINDS}
         lost = [FILES[kind] for kind in snapshot.missing if old[kind]]
         if lost:

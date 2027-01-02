@@ -30,8 +30,6 @@ from letterboxd_history import Item, film_key
 MAX_FEED_BYTES = 5_000_000  # 50 long reviews stay well under 1 MB
 MAX_ELEMENTS = 20_000
 MAX_DEPTH = 32
-MISS_AFTER = timedelta(hours=1)
-
 TOO_LARGE = "too large"
 NOT_XML = "not xml"
 DOCTYPE = "doctype"
@@ -281,8 +279,8 @@ def apply_feed(sync: Sync, entries: list[Entry], library: dict, exported_at: str
 
     Known entries are updated, new ones are matched with the export. An entry that only
     the feed had is removed when it is missing, but only while the feed still reaches
-    further back than that entry. Within an hour of seeing it, the copy without it may be
-    an outdated one, so the entry stays. Entries of the export are never removed.
+    further back than that entry. A copy older than the last check is ignored before this.
+    Entries of the export are never removed.
 
     A gap is possible when even the oldest entry in the feed is newer than the last check
     or export: others may have left the feed in between.
@@ -301,7 +299,7 @@ def apply_feed(sync: Sync, entries: list[Entry], library: dict, exported_at: str
     for id_, row in sync.rows.items():
         if id_ in seen:
             rows[id_] = Row(seen[id_], row.zip_key, now)
-        elif row.zip_key or row.entry.published <= edge or now - row.seen_at < MISS_AFTER:
+        elif row.zip_key or row.entry.published <= edge:
             rows[id_] = row
     # Only entries never seen before are matched: an edit must not tie a new watch to an old one.
     new = [id_ for id_ in seen if id_ not in sync.rows]

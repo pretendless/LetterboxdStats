@@ -431,16 +431,12 @@ def test_outdated_copies():
     # A cache that says how old its copy is.
     feed(ALPHA, age=3600)
     assert check(db) == (["read (ok)", "older copy, nothing saved"], True) and db.dump() == before
-    # A cache that does not: several /charts in an hour get the same old copy and delete nothing.
+    # Without Age, the first check that no longer has the entry deletes it, if the feed still reaches further back.
     db = start()
     feed(gamma, BETA, ALPHA)
     check(db, now=at(24))
     feed(BETA, ALPHA)
-    for minutes in (10, 20, 59):
-        check(db, now=at(24) + timedelta(minutes=minutes))
-        assert "3" in s.load(db, ANN).sync.rows
-    # Later it is a deletion.
-    check(db, now=at(24, 13))
+    check(db, now=at(24) + timedelta(minutes=10))
     assert "3" not in s.load(db, ANN).sync.rows
 
 

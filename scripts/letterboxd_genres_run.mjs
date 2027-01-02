@@ -885,7 +885,10 @@ export async function main() {
   const animations = startAnimations({
     before: env("PREVIOUS_LIBRARY_ZIP"),
     after: zipPath,
-    saved: Boolean(libraryZip) && env("LETTERBOXD_APP_ZIP") !== "1",
+    // A Mini App STATS run still fetches the uploaded ZIP, so LETTERBOXD_APP_ZIP is set.
+    // The rebuilt library is the charted ZIP then, and it is not a Letterboxd export.
+    saved: env("LETTERBOXD_SAVED_LIBRARY") === "1"
+      || (Boolean(libraryZip) && env("LETTERBOXD_APP_ZIP") !== "1"),
     workdir,
     setting: env("LETTERBOXD_ANIMATIONS"),
     earlier: env("PREVIOUS_CHART_PICTURES"),

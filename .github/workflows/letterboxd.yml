@@ -291,8 +291,10 @@ jobs:
           LIBRARY_ZIP: ${{ steps.library.outputs.zip || steps.appzip.outputs.zip }}
           LETTERBOXD_APP: ${{ steps.appzip.outputs.app }}
           LETTERBOXD_APP_ZIP: ${{ steps.appzip.outputs.zip != '' && '1' || '' }}
+          # The rebuilt library, including Mini App STATS. A ZIP upload leaves this empty.
+          LETTERBOXD_SAVED_LIBRARY: ${{ steps.library.outputs.zip != '' && '1' || '' }}
           # What the charts are animated from. Empty for a ZIP that was not saved as the next state
-          # of that library: the first, someone else's, a repeated or an older one.
+          # of that library: the first, someone else's, a repeated one, or a chat ZIP that is older.
           PREVIOUS_LIBRARY_ZIP: ${{ (inputs.source == 'library' || inputs.source == 'test' || steps.compare.outputs.compared == 'true') && steps.previous.outputs.zip || '' }}
           # Last Mini App pictures, when that run drew the earlier library with these settings.
           PREVIOUS_CHART_PICTURES: ${{ steps.prevcharts.outputs.dir }}
